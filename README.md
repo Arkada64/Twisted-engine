@@ -237,7 +237,7 @@ Clone the repository, then use the same pipeline as the launcher (it fetches the
 ```bat
 git clone https://github.com/TheBozos/TMB_Recomp.git
 cd TMB_Recomp
-python tools\tmb_build.py --disc "D:\Discs\Twisted Metal - Black (USA).iso" --out D:\TMB-build --kit D:\tmb_kit_bozo\kit
+python tools\tmb_build.py --disc "D:\Discs\Twisted Metal - Black (USA).iso" --out D:\TMB-build --kit D:\bozo_kit\kit
 "D:\TMB-build\TMB\Play TMB.cmd"
 ```
 
@@ -262,7 +262,7 @@ Use the **matching BozoEngine kit (v2)**. The published v0.3.2 kit contains the 
 The package includes its kit; maintainers can assemble one from the pinned source/tool versions:
 
 ```bat
-python tools\make_build_kit.py --out D:\tmb_kit_bozo\kit --zip D:\tmb_kit_bozo\kit.zip
+python tools\make_build_kit.py --out D:\bozo_kit\kit --zip D:\bozo_kit\kit.zip
 rem with this repository in TMB_Recomp and the kit next to it:
 kit\python\python.exe -I -X utf8 TMB_Recomp\tools\tmb_build.py --disc "D:\Discs\Twisted Metal - Black (USA).iso" --out D:\TMB-build --kit kit
 ```
@@ -319,7 +319,7 @@ rem          -DLAUNCHER_FONT_DIR=<folder containing Exo2[wght].ttf and OFL.txt>
 `tools/make_release.py` exports **committed files**, builds the launcher with the kit, audits the payload and writes hashes:
 
 ```bat
-python tools\make_release.py --version <version> --kit D:\tmb_kit_bozo\kit --out D:\TMB-release --with-sources
+python tools\make_release.py --version <version> --kit D:\bozo_kit\kit --out D:\TMB-release --with-sources
 python tools\make_release.py --verify-zip D:\TMB-release\TMB_Recomp-<version>-bozo.zip
 ```
 
@@ -360,7 +360,7 @@ All retained shortcuts use the same BozoEngine pipeline:
 
 ```bash
 export TMB_DISC="D:/Discs/Twisted Metal - Black (USA).iso"
-export TMB_KIT="D:/tmb_kit_bozo/kit"
+export TMB_KIT="D:/bozo_kit/kit"
 export TMB_BUILD_DIR="D:/TMB-build"
 bash scripts/extract_iso.sh       # verify and extract the disc
 bash scripts/build_tools.sh       # configure and build native tools
@@ -375,7 +375,7 @@ For an already extracted ELF and a development toolchain:
 cmake -S . -B D:/TMB-dev -G Ninja \
   -DTMB_ELF="D:/TMB-build/disc/SCUS_971.01" \
   -DTMB_ISO="D:/Discs/Twisted Metal - Black (USA).iso" \
-  -DBOZO_BUILD_TOOLS=OFF -DBOZO_FFMPEG_ROOT=D:/tmb_kit_bozo/kit/ffmpeg
+  -DBOZO_BUILD_TOOLS=OFF -DBOZO_FFMPEG_ROOT=D:/bozo_kit/kit/ffmpeg
 cmake --build D:/TMB-dev -j 8
 D:/TMB-dev/tmb.exe --iso "D:/Discs/Twisted Metal - Black (USA).iso"
 ```

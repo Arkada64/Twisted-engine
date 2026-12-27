@@ -4,8 +4,8 @@ built on BozoEngine; its folder TMB_Recomp_Bozo, so it can sit beside the fork b
 launcher, the code and the build kit, its SHA-256, the licences and the corresponding sources of what the kit
 redistributes.
 
-  python tools/make_release.py --version 0.1.0 --kit D:/tmb_kit/kit --out D:/tmb_release [--with-sources]
-  python tools/make_release.py --out D:/tmb_release --publish --dry-run       (the version from the commit's tag)
+  python tools/make_release.py --version 0.1.0 --kit D:/bozo_kit/kit --out D:/TMB-release [--with-sources]
+  python tools/make_release.py --out D:/TMB-release --publish --dry-run       (the version from the commit's tag)
 
 What it does, from <commit> (default HEAD; only committed files count, the working tree is never read):
   export     git archive of the commit -> source\\ (no .git, no build/, nothing generated), and the BozoEngine
