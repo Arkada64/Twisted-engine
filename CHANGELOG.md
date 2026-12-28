@@ -7,8 +7,10 @@ under "Unreleased" as they land, then move them under the new version's heading 
 
 ## [Unreleased]
 
+## [0.12.5] - 2026-12-28
+
 ### Changed
-- Online: everyone in a session needs the same new version.
+- Online: everyone in a session needs 0.12.5.
 - Building the game from the disc takes less time: SDL and BozoEngine come already compiled.
 - BozoEngine 0.7.112 (from 0.7.101).
 
