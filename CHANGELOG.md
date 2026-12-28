@@ -7,6 +7,18 @@ under "Unreleased" as they land, then move them under the new version's heading 
 
 ## [Unreleased]
 
+### Changed
+- Online: everyone in a session needs the same new version.
+- Building the game from the disc takes less time: SDL and BozoEngine come already compiled.
+- BozoEngine 0.7.112 (from 0.7.101).
+
+### Fixed
+- Sound no longer cuts during short waits, a load for example.
+- How hard R1 and L2 are pressed was swapped. It shows only with the brake or the turbo moved to one of them.
+- Loading a save state while something could not be saved could end the game. It now waits for a safe moment, and a
+  damaged file is refused.
+- On Intel graphics, blending is done in the shaders, against flickering water and light shafts (not tried on such a card).
+
 ## [0.12.4] - 2026-12-24
 
 ### Changed
