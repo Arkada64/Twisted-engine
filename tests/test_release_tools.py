@@ -312,6 +312,27 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(any('source/tool: an ELF file' in p for p in problems), problems)
             self.assertTrue(any('SCUS_971.01' in p for p in problems), problems)
 
+    def test_only_the_engines_compiled_objects_may_be_elf(self):
+        ident = b'\x7fELF\x02\x01\x01' + b'\0' * 9
+        good = ident + b'\x01\x00\x3e\x00' + b'\0' * 44                             # x86-64, relocatable
+        program = ident + b'\x02\x00\x3e\x00' + b'\0' * 44                          # x86-64, a program
+        ps2 = b'\x7fELF\x01\x01\x01' + b'\0' * 9 + b'\x02\x00\x08\x00' + b'\0' * 32  # as SCUS_971.01's
+        there = 'BozoEngine/compiled/linux-x64/bozo_render/'
+        cases = [(there + 'gl.cpp.o', good, True), (there + 'gl.cpp.o', ps2, False), (there + 'gl.cpp.o', program, False),
+                 (there + 'gl.cpp', good, False), ('BozoEngine/runtime/gl.cpp.o', good, False), ('gl.cpp.o', good, False)]
+        for name, data, accepted in cases:
+            with self.subTest(name=name, data=data[:20]), tempfile.TemporaryDirectory() as folder:
+                file = Path(folder) / 'tree' / name
+                file.parent.mkdir(parents=True)
+                file.write_bytes(data)
+                path = Path(folder) / 'r.zip'
+                with zipfile.ZipFile(path, 'w') as archive:
+                    archive.writestr('TMB_Recomp_Bozo/source/' + name, data)
+                tar = self.linux_release(folder, [('source/' + name, data)])
+                for problems in (make_release.audit_tree(str(Path(folder) / 'tree')), make_release.verify_zip(path),
+                                 make_release.verify_tar(str(tar))):
+                    self.assertEqual(any('an ELF file' in p for p in problems), not accepted, problems)
+
     def test_linux_release_is_reproducible(self):
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
             self.assertEqual(self.linux_release(a).read_bytes(), self.linux_release(b).read_bytes())
