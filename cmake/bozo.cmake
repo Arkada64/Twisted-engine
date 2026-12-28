@@ -175,8 +175,9 @@ target_compile_options(tmb_runtime PRIVATE -Wall -Wno-unused-function -Wno-unuse
 # (-ffp-contract=fast, its default outside ISO mode), and the matrices the runtime computes for the draws are those
 # results. BozoEngine's renderer keeps the engine's own flags: its release has it compiled, and objects take no flags.
 # Until 0.12.4 it had these too, so the draw lists (the PS2XREF1 `draws` field) differ from 0.12.4's and the fork's in
-# the last digits of its vertices, and are now the same on Windows and Linux. Nothing the game computes depends on
-# either. A CPU without FMA (before 2013's Haswell, 2011's Bulldozer) cannot run TMB.
+# the last digits of its vertices. What GCC fuses here also depends on its version: Ubuntu 24.04's 13.3 gives other
+# last digits than the kit's 16.2. Nothing the game computes depends on either. A CPU without FMA (before 2013's
+# Haswell, 2011's Bulldozer) cannot run TMB.
 set(TMB_RUNTIME_ARCH "-mavx2;-mfma" CACHE STRING "Instruction set flags of TMB's runtime (the reference build's)")
 set(TMB_RUNTIME_OPT "-O2" CACHE STRING "Optimisation of TMB's runtime (the reference build's)")
 target_compile_options(tmb_runtime PRIVATE ${TMB_RUNTIME_ARCH} ${TMB_RUNTIME_OPT})

@@ -3,6 +3,29 @@
 Use a scratch `PS2X_USER_DIR` for every automated run. Keep game data and generated code out of Git and release ZIPs.
 Publication is separate from a successful build; this checklist records what was actually verified.
 
+v0.12.5 was published on 2026-12-28 (12:26 UTC) after tagged CI and the owner's release request, to move TMB to
+BozoEngine 0.7.112. The tag was moved once before any draft existed: its first build stopped at the audit, which took
+the engine's compiled Linux objects for game files (PR 185). Its draft assets were checked before publication, and the
+published files are the checked ones:
+- all four files match their SHA-256; the bozo ZIP and the Linux archive pass the package audit; both player ZIPs carry
+  the same 10,540 entries;
+- TMB's own menus (a window build, scripted pads, pictures looked at): Options and its pages; on Windows the pauses of
+  1, 2 (player 2), 3 (player 3) and 4 players (players 1 and 4), on Linux those of 1, 2 (player 2) and 4 players
+  (player 4), the match going on after;
+- Windows: a fresh install in a path with a space and an accent was built by the launcher's self-test with only the
+  bundled kit (stopped at compile 40 % and resumed; 1:35), played 25 s and exited with code 0; a built v0.12.4 install
+  was updated by its own updater, Play rebuilt it and started the game, the player's files were kept;
+- both installs have byte-identical `tmb.exe` and `tmb-headless.exe`; the two played each other online for 2,400 frames,
+  and joins while the guest, then the host, was in the 88 s story movie: 0 desyncs each time;
+- the 1P and 4P records are new (6004df24c460, 85f03a56d5e5): the pads' R1 and L2 pressure bytes changed places in RAM,
+  and the renderer is no longer built with FMA, which moves the last digits of the draw lists. With the old pad order
+  put back, RAM, sound, calls and timing are 0.12.4's in every frame;
+- Linux: the archive in an Ubuntu 24.04 container without a graphics card passes `--self-check`, was built by the
+  launcher's self-test (stopped and resumed; 5:01), played 60 s and exited with code 0; in the 1P and 4P records RAM,
+  sound, calls and timing are Windows' in every frame, the draw lists differ in their last digits (GCC 13's FMA);
+- not tested: Intel graphics, where the engine now blends in the shaders, and a Linux PC with a graphics card;
+- after publication: a fresh v0.12.4 folder updated itself from the public release; its files equal the tested ones.
+
 v0.12.4 was published on 2026-12-24 (14:48 UTC) after tagged CI and the owner's release request, to fix Darkside's
 special (issue 175) and joining during a long movie. Its draft assets were checked locally before publication, and the
 published files are the checked ones:
