@@ -1294,9 +1294,14 @@ def verify_zip(path, top=TOP):
     return problems
 
 
-# kit/python3 (Linux): what recomplauncher.json's prepare runs after kit/python/python.exe, the system's python3.
+# kit/python3 (Linux): what recomplauncher.json's prepare runs after kit/python/python.exe, the system's python3, or the
+# AppImage's.
 LINUX_PYTHON3 = '''#!/bin/sh
-# The system's Python 3, for recomplauncher.json's prepare (Windows: kit/python/python.exe).
+# Python 3 for recomplauncher.json's prepare (Windows: kit/python/python.exe): the AppImage's (kit/toolchain) or the system's.
+own="$(dirname "$0")/toolchain/bin/python3"
+if [ -x "$own" ]; then
+    exec "$own" "$@"
+fi
 exec python3 "$@"
 '''
 
