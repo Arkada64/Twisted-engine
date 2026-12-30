@@ -3,6 +3,24 @@
 Use a scratch `PS2X_USER_DIR` for every automated run. Keep game data and generated code out of Git and release ZIPs.
 Publication is separate from a successful build; this checklist records what was actually verified.
 
+v0.13.0 was published on 2026-12-30 after tagged CI and the owner's release request; the first release with the AppImage
+(PR 188, 189). Its draft assets were checked before publication, and the public update after it:
+- all six files match their SHA-256; the bozo ZIP and the Linux archive pass the package audit; both player ZIPs carry
+  the same 10,541 files;
+- Windows: a clean install in a path with a space and an accent was built by the launcher (stopped at 40 % and resumed),
+  played and closed with exit code 0; the 0.12.5 install took the update, rebuilt and played, its player files kept, and
+  its `tmb.exe` is the clean install's; the 1P and 4P records are 0.12.5's; Options and the pauses of 1, 2 (player 2),
+  3 (player 3) and 4 players (players 1 and 4) open with their pages; a hosted 2P session ran 2,400 frames without a
+  desync. After publication an installed 0.12.5 updated itself from GitHub to the same files;
+- Linux: the archive in an Ubuntu 24.04 container without a graphics card passes `--self-check`, was built by the
+  launcher (stopped and resumed), played 60 s and closed with exit code 0; its records are 0.12.5's; Options and the
+  pauses of 1, 2 (player 2) and 4 players (player 4) open;
+- the AppImage in an Arch container without compiler, Python or headers, through a real FUSE mount: built by the launcher
+  (stopped and resumed), played 60 s, exit code 0; a second install elsewhere is the same `tmb` byte for byte; `--play`
+  starts the game; its 1P and 4P records are the Windows ones; Options and the 1P pause open. A newer AppImage over an
+  older folder, an older one and an unpacking cut short were tested on the test builds;
+- not tested: a real Steam Deck, and a Linux PC with a graphics card.
+
 v0.12.5 was published on 2026-12-28 (12:26 UTC) after tagged CI and the owner's release request, to move TMB to
 BozoEngine 0.7.112. The tag was moved once before any draft existed: its first build stopped at the audit, which took
 the engine's compiled Linux objects for game files (PR 185). Its draft assets were checked before publication, and the
@@ -329,7 +347,7 @@ remain documented limitations; publication does not turn them into passing check
 - [x] Test the migration ZIP through the previous updater; source files removed by this release disappear, saves/settings survive, rebuild starts the BozoEngine executable.
 - [x] Test future updates of both folder layouts with the BozoEngine updater, including replacement of its own bundled Python DLLs.
 
-- [ ] The AppImage's own programs are GPL too (GCC, binutils): `TMB_Recomp-<version>-x86_64.AppImage-sources.tar` (the
+- [x] The AppImage's own programs are GPL too (GCC, binutils): `TMB_Recomp-<version>-x86_64.AppImage-sources.tar` (the
   release workflow makes it) is attached beside it.
 - [ ] The AppImage on a system without a compiler: unpacks, builds from the disc, plays; `--play`; a newer one updates
   the folder. A real Steam Deck, in Desktop and Gaming Mode.
