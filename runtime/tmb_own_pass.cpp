@@ -47,7 +47,8 @@ namespace tmb::twod
 }
 namespace tmb::widescreen
 {
-    bool ownWide();
+    float ownWidth();
+    float ownHudWidth();
 }
 namespace tmb::ownpass
 {
@@ -109,7 +110,7 @@ namespace tmb::ownpass
     }
 
     // How the own view's picture is laid out on the whole screen (see Layout in tmb_port.h's declaration below): its
-    // split-screen view scaled evenly to fit the one-player screen (640 x 224, widescreen 853 x 224), the room left
+    // split-screen view scaled evenly to fit the one-player screen (640 x 224, widescreen 853 x 224 or wider), the room left
     // beside and above it.
     bool ownLayout(Layout &layout)
     {
@@ -119,9 +120,10 @@ namespace tmb::ownpass
         if (!tmb::twod::ownView(rect) || !(rect[2] > 0.0f) || !(rect[3] > 0.0f))
             return false;
         layout.view[0] = rect[0], layout.view[1] = rect[1], layout.view[2] = rect[2], layout.view[3] = rect[3];
-        layout.screenWidth = tmb::widescreen::ownWide() ? 853.0f : 640.0f;
+        layout.screenWidth = tmb::widescreen::ownWidth();
         layout.scale = std::min(640.0f / rect[2], 224.0f / rect[3]);
         layout.roomX = (layout.screenWidth - layout.scale * rect[2]) * 0.5f;
+        layout.hudRoomX = std::max(0.0f, (tmb::widescreen::ownHudWidth() - layout.scale * rect[2]) * 0.5f);
         layout.roomY = (224.0f - layout.scale * rect[3]) * 0.5f;
         return true;
     }
@@ -439,7 +441,7 @@ namespace tmb::ownpass
         const Clock::time_point t1 = timing ? Clock::now() : Clock::time_point{};
 
         // The view as one player's: the whole screen's viewport definition and kind (TMB_OWN_PASS_LENS=0: as the game's),
-        // widescreen 853 pixels wide about the same centre (as tmb_widescreen.cpp widens a one-player match's).
+        // widescreen 853 pixels or more wide about the same centre (as tmb_widescreen.cpp widens a one-player match's).
         if (lens())
         {
             const uint32_t info = kViews + static_cast<uint32_t>(view) * 16u;
@@ -505,7 +507,7 @@ namespace tmb::ownpass
                     float o[3];
                     std::memcpy(o, at(rdram, hud + piece, 12), 12);
                     o[1] *= focal0 / (focal * layout.scale);
-                    o[0] += (o[0] < 0.0f ? -1.0f : 1.0f) * layout.roomX * o[1] / focal0;
+                    o[0] += (o[0] < 0.0f ? -1.0f : 1.0f) * layout.hudRoomX * o[1] / focal0;
                     o[2] += (o[2] < 0.0f ? -1.0f : 1.0f) * layout.roomY * o[1] / (focal0 * aspect0);
                     std::memcpy(at(rdram, hud + piece, 12), o, 12);
                 }
@@ -521,7 +523,7 @@ namespace tmb::ownpass
                 int32_t level = 0;
                 std::memcpy(&level, at(rdram, game + 0x1b3db0u, 4), 4);
                 std::fprintf(stderr, "[tmb:own] level %d, radar at %d %d, the layout's %.1f %.1f (scale %.2f, room %.1f %.1f)\n", level, own[0], own[1],
-                             2048.0f + layout.scale * static_cast<float>(gameRadar[0] - centre[0]) + (gameRadar[0] < centre[0] ? -layout.roomX : layout.roomX),
+                             2048.0f + layout.scale * static_cast<float>(gameRadar[0] - centre[0]) + (gameRadar[0] < centre[0] ? -layout.hudRoomX : layout.hudRoomX),
                              2048.0f + layout.scale * static_cast<float>(gameRadar[1] - centre[1]) + (gameRadar[1] < centre[1] ? -layout.roomY : layout.roomY),
                              layout.scale, layout.roomX, layout.roomY);
             }

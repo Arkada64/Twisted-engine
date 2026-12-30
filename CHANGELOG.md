@@ -7,7 +7,19 @@ under "Unreleased" as they land, then move them under the new version's heading 
 
 ## [Unreleased]
 
+### Added
+- Ultrawide: Widescreen can be 21:9, 32:9 or 48:9, in the Video tab (F2) and in PC SETTINGS. One- and two-player matches,
+  their pause and results, and online each player's own view show more at the sides, with nothing stretched.
+- HUD row in the Video tab: the radar and the weapon panel at the screen's edges, or kept within a narrower shape.
+
+### Changed
+- Widescreen: the menus, movies and loading screens fill the screen too. Their picture keeps its shape in the middle and
+  goes on, blurred and darker, to the sides.
+
 ### Fixed
+- Widescreen: the messages at the top of a match (KILL 7 ENEMIES TO ADVANCE) are in the middle again, not cut at the right.
+- Widescreen: the results over a match (NO LIVES LEFT) keep the match's shape instead of going back to 4:3.
+- A save state made with widescreen on opens in 4:3 when widescreen is off.
 - Widescreen: the pause menu keeps the match's widescreen picture instead of going back to 4:3 with black bars, and
   switching Widescreen in its PC SETTINGS shows at once.
 - Resuming from the pause no longer shows its text on an empty picture for a frame.

@@ -68,6 +68,7 @@ namespace tmb::menu
 namespace tmb::widescreen
 {
     void update(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, bool match);
+    void dialogFrame();
     void install(tmb::Registry &runtime);
 }
 
@@ -397,7 +398,7 @@ namespace
     }
 
     constexpr uint32_t kVblankHandler = 0x001C1890u;
-    constexpr uint32_t kHier = 0x001D2EA0u;
+    constexpr uint32_t kHier = 0x001D2EA0u, kDialogHierReturn = 0x001637B4u; // hier; its call in displayDialog
 
     double g_hierMs = 0, g_updateMs = 0;
     uint32_t g_theGame = 0;              // `this` of TheGame::Update
@@ -408,6 +409,8 @@ namespace
     void hierOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         tmb::native::setGuestMemory(rdram); // the native frame reads the game's fog packet
+        if (getRegU32(ctx, 31) == kDialogHierReturn)
+            tmb::widescreen::dialogFrame();
         const auto start = std::chrono::steady_clock::now();
         timelineEvent('H');
         tmb::ownpass::beforeHier(rdram, ctx, runtime); // online: this PC's own view, as one player's (tmb_own_pass.cpp)

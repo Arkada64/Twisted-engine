@@ -144,7 +144,7 @@ those comparisons from actual native play. [docs/RECOMP_NOTES.md](docs/RECOMP_NO
 | Multi-player split-screen, 2 to 4 players; frame-keyed scripts for unattended checks | ✅ |
 | Settings (F2): controls, video, cheats; windowed / fullscreen / borderless | ✅ |
 | PC SETTINGS in the game's Options screen and pause menu: video, cheats and save states with the pad | ✅ |
-| Widescreen 16:9 in one- and two-player matches (more at the sides, HUD unstretched; menus stay 4:3) | ✅ |
+| Widescreen 16:9 and ultrawide 21:9, 32:9, 48:9 in one- and two-player matches (more at the sides, HUD unstretched), menus filled to the sides | ✅ |
 | Save states (F5 save, F7 load, ten slots; `--save-state` / `--load-state` for scripted runs) | ✅ |
 | Higher internal resolution (2× by default; Video's render scale) | ✅ |
 | Interpolated presentation above 60 Hz; rain, snow, flares and some trails still update at game rate | 🧪 |
@@ -454,11 +454,13 @@ menu during a match, have the same Video, Cheats and Save states with the pad: U
 Save states' LOAD and SAVE), Triangle or Circle to go back. The controls are rebound in F2. **QUIT GAME** at the
 bottom of PC SETTINGS closes the game (press Cross twice).
 
-**Widescreen** (Video: Widescreen, off by default; `widescreen = on` in `video.ini`, `PS2X_WIDESCREEN=1`): one- and
-two-player matches are drawn 16:9, showing more at the sides with nothing stretched, the HUD at the screen's edges. Menus, movies, loading screens
-and three- or four-player split screens stay 4:3.
+**Widescreen** (Video: Widescreen, off by default; `widescreen = on`, `21:9`, `32:9` or `48:9` in `video.ini`, or
+`PS2X_WIDESCREEN`): one- and two-player matches, their pause and results are drawn in that shape, showing more at the sides
+with nothing stretched. The HUD is at the screen's edges, or within a narrower shape (Video: HUD, `widescreen_hud`). Menus,
+movies and loading screens keep their 4:3 picture in the middle, continued blurred and darker to the sides. Three- and
+four-player split screens, and an online session's pause, stay 4:3.
 
-The picture stays 4:3 inside the window. Video can present at game rate, a fixed higher rate, or the monitor's rate
+Without widescreen the picture stays 4:3 inside the window. Video can present at game rate, a fixed higher rate, or the monitor's rate
 with interpolation; the game itself keeps its 60 Hz timing. Interpolation adds about one game frame of latency and
 remains experimental for effects that only update at game rate.
 
