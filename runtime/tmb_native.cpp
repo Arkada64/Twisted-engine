@@ -127,7 +127,7 @@ namespace tmb::native
             // A match draws fields (the frame's every other line), the shell's menus whole frames.
             const float lines = shellMenus() ? 2.0f : 1.0f;
             screen.originY = 2048.0f - 112.0f * lines; // NTSC: a 640 x 224 field
-            // Widescreen: the views 853 wide about the same centre (runtime/tmb_widescreen.cpp).
+            // Widescreen: the views 853 wide (or more) about the same centre (runtime/tmb_widescreen.cpp).
             screen.width = tmb::widescreen::screenWidth();
             screen.originX = 2048.0f - screen.width * 0.5f;
             screen.height = 224.0f * lines;

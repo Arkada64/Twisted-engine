@@ -101,6 +101,10 @@ namespace tmb::textures::dump
     bool enabled();
 }
 
+namespace tmb::widescreen
+{
+    float clipWidening();
+}
 namespace tmb::ownpass
 {
     bool muted();
@@ -1465,6 +1469,9 @@ namespace tmb::meshes
                     for (int k = 0; k < 4; ++k)
                         clip[j * 4 + k] = parameters.clipCamera[0][k] * parameters.object[j][0] + parameters.clipCamera[1][k] * parameters.object[j][1] + parameters.clipCamera[2][k] * parameters.object[j][2] +
                                           parameters.clipCamera[3][k] * parameters.object[j][3];
+                if (const float widening = tmb::widescreen::clipWidening(); widening != 1.0f)
+                    for (int j = 0; j < 4; ++j)
+                        clip[j * 4] /= widening;
             }
             buildStrips(parameters, ee, obj, fileBase, *it, drawPc, drawn, screen, it->kind == 4u ? bones : 0u);
             std::memcpy(drawn.clip, clip, sizeof(clip));

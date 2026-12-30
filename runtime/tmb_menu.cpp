@@ -284,6 +284,14 @@ namespace tmb::menu
             return std::string(text) + " PERCENT";
         }
         std::string timesText(int n) { return std::to_string(n) + "X"; }
+        // Off, then 16:9 and the ultrawide shapes by Settings::widescreenUltrawide (video::ultrawideName's, which the headless
+        // program does not have).
+        const std::vector<int> kWideShapes = {-1, 0, 1, 2, 3};
+        constexpr const char *kWideNames[] = {"16:9", "21:9", "32:9", "48:9"};
+        std::string wideText(const bozo::app::video::Settings &v)
+        {
+            return v.widescreen ? kWideNames[std::clamp(v.widescreenUltrawide, 0, 3)] : "OFF";
+        }
         std::string onOff(bool on) { return on ? "ON" : "OFF"; }
         bool packOn(const std::string &pack) { return pack != "off" && pack != "0"; }
 
@@ -340,7 +348,7 @@ namespace tmb::menu
             rows[VFilter] = {"UPSCALING FILTER", v.textureUpscale.filter == bozo::render::UpscaleFilter::Smooth ? "SMOOTH" : "EDGE"};
             const bool pack = h.texturePackFolder && !h.texturePackFolder(packOn(v.texturePack) ? v.texturePack : "").empty();
             rows[VPack] = {"TEXTURE PACK", pack ? onOff(packOn(v.texturePack)) : "NONE"};
-            rows[VWide] = {"WIDESCREEN", onOff(v.widescreen)};
+            rows[VWide] = {"WIDESCREEN", wideText(v)};
             rows[VPause] = {"PAUSE IN BACKGROUND", onOff(v.pauseInBackground)};
             rows[VFast] = {"FAST FORWARD", v.fastForward == 0 ? "UNLIMITED" : timesText(v.fastForward / 100)};
             rows[VApply] = {"APPLY AND SAVE", ""};
@@ -394,7 +402,13 @@ namespace tmb::menu
                 v.texturePack = packOn(v.texturePack) ? "off" : s_lastOn;
                 return true;
             }
-            case VWide: v.widescreen = !v.widescreen; return true;
+            case VWide:
+            {
+                const int shape = step(kWideShapes, !v.widescreen ? -1 : v.widescreenUltrawide, delta);
+                v.widescreen = shape >= 0;
+                v.widescreenUltrawide = std::max(shape, 0);
+                return true;
+            }
             case VPause: v.pauseInBackground = !v.pauseInBackground; return true;
             case VFast: v.fastForward = step(kFastForwards, v.fastForward, delta); return true;
             default: return false;
