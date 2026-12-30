@@ -7,6 +7,23 @@ under "Unreleased" as they land, then move them under the new version's heading 
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-30
+
+### Added
+- The settings window (F2) can be dragged, resized and made less dark behind; it stays as you leave it.
+- Save states can be deleted there.
+
+### Changed
+- Online: everyone in a session needs 0.13.1.
+- BozoEngine 0.7.122 (from 0.7.112).
+
+### Fixed
+- Above 60 fps, trees and lamp posts hardly flicker or slide any more, and a fast turn stays smooth (issue 192).
+  Measured at 144 fps in a Suburbs match: wrongly placed 10 times instead of 139.
+- After an online session, saves go to your own memory cards again; before, they were lost until the game was restarted.
+- A disc image on a drive that dropped out for a moment, after sleep for example, is opened again.
+- Changing the render scale no longer leaves the old size's images in the graphics card's memory.
+
 ## [0.13.0] - 2026-12-30
 
 ### Added
