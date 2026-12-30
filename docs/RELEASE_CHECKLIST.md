@@ -3,6 +3,24 @@
 Use a scratch `PS2X_USER_DIR` for every automated run. Keep game data and generated code out of Git and release ZIPs.
 Publication is separate from a successful build; this checklist records what was actually verified.
 
+v0.13.1 was published on 2026-12-30 (19:53 UTC) after tagged CI and the owner's release request; the first release whose
+AppImage RecompLauncher can set up (PR 196, 197, 198). Its draft assets were checked before publication, and the public
+update after it:
+- all six files match their SHA-256; the bozo ZIP and the Linux archive pass the package audit;
+- Windows: a clean install in a path with a space and an accent was built by the launcher (stopped at 42 % and resumed),
+  played and closed with exit code 0; the 0.13.0 install took the update, rebuilt and played, its player files kept, and
+  its `tmb.exe` is the clean install's; the 1P and 4P records are 0.13.0's. After publication an installed 0.13.0 updated
+  itself from GitHub to the same files, and a hosted 2P session ran 2,400 frames without a desync. Options and the pauses
+  of 1 to 4 players were looked at on the first draft (81629d1), whose game code is the same;
+- the AppImage on Arch without compiler, Python or headers: unpacked by RecompLauncher's own reader, prepared through
+  `recomplauncher.json` in 5 min 25 s and started by it; also started by hand, over 0.13.0's folder, by the launcher's
+  own test and with `--play`; both installs are the same `tmb` byte for byte and its records are the Windows ones;
+- Linux: the archive in an Ubuntu 24.04 container without a graphics card was built by the launcher (stopped and
+  resumed), played 60 s and closed with exit code 0; its records are 0.13.0's; Options and the pauses of 1 and 4 players
+  open. The 2-player pause was not reached there: that match was over before it;
+- known: the launcher's Settings page is a little taller than a small window and covers the bottom line, as in 0.13.0;
+- not tested: a real Steam Deck, the RecompLauncher application itself, and a Linux PC with a graphics card.
+
 v0.13.0 was published on 2026-12-30 after tagged CI and the owner's release request; the first release with the AppImage
 (PR 188, 189). Its draft assets were checked before publication, and the public update after it:
 - all six files match their SHA-256; the bozo ZIP and the Linux archive pass the package audit; both player ZIPs carry
