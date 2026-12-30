@@ -18,6 +18,8 @@ under "Unreleased" as they land, then move them under the new version's heading 
 - BozoEngine 0.7.122 (from 0.7.112).
 
 ### Fixed
+- Steam Deck: RecompLauncher can set the game up from the AppImage, which brings its own compiler. The plain Linux archive
+  now says to use the AppImage there, instead of naming packages SteamOS cannot install.
 - Above 60 fps, trees and lamp posts hardly flicker or slide any more, and a fast turn stays smooth (issue 192).
   Measured at 144 fps in a Suburbs match: wrongly placed 10 times instead of 139.
 - After an online session, saves go to your own memory cards again; before, they were lost until the game was restarted.
