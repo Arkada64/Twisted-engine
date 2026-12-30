@@ -4,5 +4,5 @@
   "launcher": "tmb-launcher",
   "play": "game/play_tmb.sh",
   "icon": "source/launcher/tmb.ico",
-  "engine_commit": "874b4b44dc4fd0a8bc1dcfa74c721104b084360c"
+  "engine_commit": "359979caaae7fb3ba65eba795bf101ad45748704"
 }
