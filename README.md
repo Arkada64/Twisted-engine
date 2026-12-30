@@ -73,6 +73,12 @@ with about 10 GB free, run `TMB_Recomp_Bozo/tmb-launcher` and follow steps 4 to 
 desktop's file dialog (xdg-desktop-portal) or zenity. Saves and settings are in `~/.local/share/tmb_recomp`; Update
 installs the next Linux release. Enhanced textures need a Vulkan driver, as on Windows.
 
+**Steam Deck, or Linux without installing packages.** Download `TMB_Recomp-<version>-x86_64.AppImage` instead: the same
+Linux version with the compiler and every library the build needs inside. Put it in a folder with about 10 GB free (on
+a Steam Deck, in Desktop Mode), make it executable (`chmod +x`, or its Properties) and open it: it unpacks
+`TMB_Recomp_Bozo/` beside itself, once, and starts the launcher. For Gaming Mode, add the AppImage to Steam as a
+non-Steam game with `--play` as its launch options. It has not been tried on a real Steam Deck yet.
+
 Requires **Windows 10 version 1903 or newer / Windows 11, an AVX2 and FMA capable CPU, and OpenGL 3.3**.
 Original heat haze around fire and explosions is enabled by default. `BOZO_HEAT_HAZE=0` disables it for comparisons
 with the older PC port. Menus and movies use their native timing, independently of the presentation frame rate.
@@ -481,7 +487,8 @@ TMB's side in [`bozo/tmb_netplay.h`](bozo/tmb_netplay.h)). Each PC runs the whol
 1. Every player needs **the same release**, prepared by its launcher (or `tools/tmb_build.py`), on the same system.
    The game only lets in players whose `tmb.exe` is byte for byte the same. On Windows the release's build kit makes the
    same `tmb.exe` in any folder, so any two installs of a release match. On Linux the game is built with the system's
-   compiler, so players need the same distribution and compiler version.
+   compiler, so players need the same distribution and compiler version, or the same release's AppImage, which brings
+   its compiler.
 2. The host opens **F2 → Online co-op** at the main menu and clicks **Host a session**. The tab shows an **invite code**
    (like `3512322-pedigree-belfast`): **Copy the code** and send it to the others (a message, a chat). Nothing to set up on
    the router: the games find each other through the public magic-wormhole mailbox and connect directly, or through a

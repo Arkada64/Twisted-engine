@@ -7,6 +7,16 @@ under "Unreleased" as they land, then move them under the new version's heading 
 
 ## [Unreleased]
 
+### Added
+- **An AppImage for the Steam Deck** and other Linux systems, `TMB_Recomp-<version>-x86_64.AppImage`: the Linux version
+  with the compiler and everything else the build needs inside, so nothing has to be installed. It unpacks beside
+  itself once, then opens the launcher; with `--play` it starts the game, for Steam's Gaming Mode. After an AppImage of
+  VP2S by SylphiaWindy.
+
+### Fixed
+- Preparing the game again after an update could stop at "tmb_no_generated.cpp: No such file or directory" (a second try
+  got past it).
+
 ## [0.12.5] - 2026-12-28
 
 ### Changed

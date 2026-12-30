@@ -124,12 +124,16 @@ add_custom_target(tmb_recompile DEPENDS ${gen_files})
 # TMB_DECOMP=on can run it, the decompiled routines in their place.
 option(TMB_NO_GENERATED "Build the game without its recompiled code (TMB_DECOMP=on only)" OFF)
 if(TMB_NO_GENERATED)
+    # Not in gen_dir: the recompiler removes the tmb_*.cpp there that are not its own, and Ninja does not make this one
+    # again when the recompiled code came out unchanged.
+    set(stand_ins "${CMAKE_BINARY_DIR}/tmb_stand_ins")
+    file(MAKE_DIRECTORY "${stand_ins}")
     add_custom_command(
-        OUTPUT ${gen_dir}/tmb_no_generated.cpp
-        COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tools/tmb_no_generated.py" ${gen_dir}/tmb_functions.h ${gen_dir}/tmb_no_generated.cpp
+        OUTPUT ${stand_ins}/tmb_no_generated.cpp
+        COMMAND Python3::Interpreter "${CMAKE_SOURCE_DIR}/tools/tmb_no_generated.py" ${gen_dir}/tmb_functions.h ${stand_ins}/tmb_no_generated.cpp
         DEPENDS ${gen_files} "${CMAKE_SOURCE_DIR}/tools/tmb_no_generated.py"
         COMMENT "Writing the generated functions' stand-ins")
-    add_library(tmb_generated OBJECT ${gen_dir}/tmb_functions.h ${gen_dir}/tmb_table.cpp ${gen_dir}/tmb_no_generated.cpp)
+    add_library(tmb_generated OBJECT ${gen_dir}/tmb_functions.h ${gen_dir}/tmb_table.cpp ${stand_ins}/tmb_no_generated.cpp)
     target_compile_definitions(tmb_generated PUBLIC TMB_NO_GENERATED=1)
 else()
     add_library(tmb_generated OBJECT ${gen_files})

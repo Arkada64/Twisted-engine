@@ -1,0 +1,8 @@
+{
+  "name": "TMB_Recomp",
+  "title": "Twisted Metal: Black",
+  "launcher": "tmb-launcher",
+  "play": "game/play_tmb.sh",
+  "icon": "source/launcher/tmb.ico",
+  "engine_commit": "7211b6cdaf1a22a5c0e7b770783de6c58a36b2fe"
+}
