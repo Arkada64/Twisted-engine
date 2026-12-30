@@ -7,6 +7,12 @@ under "Unreleased" as they land, then move them under the new version's heading 
 
 ## [Unreleased]
 
+### Fixed
+- Widescreen: the pause menu keeps the match's widescreen picture instead of going back to 4:3 with black bars, and
+  switching Widescreen in its PC SETTINGS shows at once.
+- Resuming from the pause no longer shows its text on an empty picture for a frame.
+- Online: the pause of any player but the first shows the match behind it instead of black.
+
 ## [0.13.1] - 2026-12-30
 
 ### Added

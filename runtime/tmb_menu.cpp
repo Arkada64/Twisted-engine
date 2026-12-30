@@ -61,6 +61,11 @@ namespace tmb::cheats
     void setValues(const Values &v);
 }
 
+namespace tmb::widescreen
+{
+    void pauseShown(bool shown);
+}
+
 namespace tmb::menu
 {
     namespace
@@ -861,6 +866,8 @@ namespace tmb::menu
             const uint32_t ra = getRegU32(ctx, 31);
             const bool pause = (ra == kPauseReturn0 || ra == kPauseReturn16) && active(runtime);
             if (pause)
+                tmb::widescreen::pauseShown(true); // (a save state made in a pause has no dialog start)
+            if (pause)
             {
                 // A new pause (the overlay not called for a while) starts on the game's menu.
                 const auto now = std::chrono::steady_clock::now();
@@ -879,13 +886,22 @@ namespace tmb::menu
             }
             g_pauseMenuShown = false;
             tmb::original(pauseLevelOverlay__Fv_0x166960, rdram, ctx, runtime);
-            if (!pause || ctx->leaving || !g_pauseMenuShown)
+            if (!pause || ctx->leaving)
                 return;
+            const bool closed = getRegU32(ctx, 2) != 0u;
+            if (!g_pauseMenuShown)
+            {
+                if (closed)
+                    tmb::widescreen::pauseShown(false);
+                return;
+            }
             Guest g(rdram, ctx, runtime);
             g.pause = true;
             g.call(&setMenuFont__Fi_0x167810, kSetMenuFont, {g_pauseCount}); // highlighted as the game's lines
             g.call(&fontSpritePrintCenteredXY__FiiiPc_0x1c44d8, kFontPrintCenteredXY,
                    {0u, 0x140u, 0x61u + 0xBu * g_pauseCount, g.string("PC SETTINGS")});
+            if (closed)
+                tmb::widescreen::pauseShown(false);
         }
     }
 
