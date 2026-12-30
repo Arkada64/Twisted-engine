@@ -925,7 +925,8 @@ class Release:
              % self.name) +
             (' The AppImage redistributes conda-forge\'s GCC, binutils and other tools and libraries the same way: '
              '`LICENSES/toolchain/PACKAGES.txt` in the folder it makes lists each package, its licence and its source\'s '
-             'address.' if appimage else '') +
+             'address, and `%s-sources.tar` here has the GPL and LGPL ones.' % os.path.basename(appimage)
+             if appimage else '') +
             ' For three years from this release we also provide it on request (GitHub issues).',
             '',
             'Twisted Metal: Black © Sony Interactive Entertainment, developed by Incognito Entertainment. An unofficial '
@@ -960,7 +961,7 @@ class Release:
             log('  WARNING: no %s: the release would have no Linux download' % linux_archive_name(self.version))
         appimage = self.appimage()
         if appimage:
-            assets += [appimage, appimage + '.sha256']
+            assets += [p + x for p in (appimage, appimage + '-sources.tar') for x in ('', '.sha256')]
         else:
             log('  WARNING: no %s: the release would have none' % appimage_name(self.version))
         cmd = ['gh', 'release', 'create', 'v' + self.version, '--repo', REPO, '--draft', '--target', self.commit,
@@ -1009,8 +1010,9 @@ class Release:
             if not sha256_matches(linux):
                 raise ReleaseError('%s does not match its .sha256' % linux)
         appimage = self.appimage()
-        if appimage and not sha256_matches(appimage):
-            raise ReleaseError('%s does not match its .sha256' % appimage)
+        for p in (appimage, appimage + '-sources.tar') if appimage else ():  # its licences ask for the sources
+            if not os.path.isfile(p) or not os.path.isfile(p + '.sha256') or not sha256_matches(p):
+                raise ReleaseError('%s is missing or does not match its .sha256' % p)
         self.publish()
 
     def main(self):
@@ -1267,7 +1269,8 @@ def appimage_download_lines(name, digest):
         '2. Put it in a folder with about 10 GB free (on a Steam Deck, in Desktop Mode), make it executable (its '
         'Properties, or `chmod +x`) and open it. It unpacks `%s/` beside itself, once, then starts the launcher: select '
         'your disc image, **Prepare the game**, **Play**.' % TOP,
-        '3. For Gaming Mode, add the AppImage to Steam as a non-Steam game, with `--play` as its launch options.', '']
+        '3. For Gaming Mode, add the AppImage to Steam as a non-Steam game, with `--play` as its launch options.', '',
+        'Tested on Linux without a compiler installed, not yet on a real Steam Deck: please tell us how it goes.', '']
 
 
 LINUX_APT = ('sudo apt install build-essential cmake ninja-build pkg-config python3 libavcodec-dev libavutil-dev '

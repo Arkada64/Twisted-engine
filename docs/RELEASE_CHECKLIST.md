@@ -329,8 +329,8 @@ remain documented limitations; publication does not turn them into passing check
 - [x] Test the migration ZIP through the previous updater; source files removed by this release disappear, saves/settings survive, rebuild starts the BozoEngine executable.
 - [x] Test future updates of both folder layouts with the BozoEngine updater, including replacement of its own bundled Python DLLs.
 
-- [ ] The AppImage's own programs are GPL too (GCC, binutils): their sources attached to the release that first carries
-  it, from the addresses in its `LICENSES/toolchain/PACKAGES.txt`.
+- [ ] The AppImage's own programs are GPL too (GCC, binutils): `TMB_Recomp-<version>-x86_64.AppImage-sources.tar` (the
+  release workflow makes it) is attached beside it.
 - [ ] The AppImage on a system without a compiler: unpacks, builds from the disc, plays; `--play`; a newer one updates
   the folder. A real Steam Deck, in Desktop and Gaming Mode.
 

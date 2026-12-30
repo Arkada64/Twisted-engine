@@ -136,7 +136,7 @@ jobs:
           git -C "$WORK/engine" fetch -q --depth 1 https://github.com/TheBozos/BozoEngine "$commit"
           git -C "$WORK/engine" checkout -q FETCH_HEAD
           sudo apt-get install -y -q squashfs-tools
-          echo "TOOLSET=$(cat "$WORK"/engine/tools/appimage/packages.lock "$WORK"/engine/tools/appimage/toolset.sh | sha256sum | cut -c1-20)" >> "$GITHUB_ENV"
+          echo "TOOLSET=$(cat "$WORK"/engine/tools/appimage/packages.lock "$WORK"/engine/tools/appimage/toolset.sh "$WORK"/engine/tools/appimage/sources.lock | sha256sum | cut -c1-20)" >> "$GITHUB_ENV"
 
       - name: Cache the AppImage's compiler set
         uses: actions/cache@v4
@@ -151,8 +151,8 @@ jobs:
           name="TMB_Recomp-$VERSION-x86_64.AppImage"
           "$WORK/engine/tools/appimage/toolset.sh" /var/tmp/bozo-appimage
           python "$WORK/engine/tools/appimage/appimage.py" --release "$rel/TMB_Recomp-$VERSION-linux.tar.gz" \
-            --toolset /var/tmp/bozo-appimage --port tools/appimage.json --out "$rel"
-          (cd "$rel" && sha256sum -c "$name.sha256")
+            --toolset /var/tmp/bozo-appimage --port tools/appimage.json --out "$rel" --sources
+          (cd "$rel" && sha256sum -c "$name.sha256" "$name-sources.tar.sha256")
           t="$WORK/smoke/App Jérôme"
           rm -rf "$t" && mkdir -p "$t/user"
           cp "$rel/$name" "$t/"
@@ -180,6 +180,8 @@ jobs:
             ${{ runner.temp }}/tmb/release/TMB_Recomp-${{ env.VERSION }}-linux.tar.gz.sha256
             ${{ runner.temp }}/tmb/release/TMB_Recomp-${{ env.VERSION }}-x86_64.AppImage
             ${{ runner.temp }}/tmb/release/TMB_Recomp-${{ env.VERSION }}-x86_64.AppImage.sha256
+            ${{ runner.temp }}/tmb/release/TMB_Recomp-${{ env.VERSION }}-x86_64.AppImage-sources.tar
+            ${{ runner.temp }}/tmb/release/TMB_Recomp-${{ env.VERSION }}-x86_64.AppImage-sources.tar.sha256
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
