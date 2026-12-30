@@ -13,7 +13,8 @@ under "Unreleased" as they land, then move them under the new version's heading 
 - **An AppImage for the Steam Deck** and other Linux systems, `TMB_Recomp-<version>-x86_64.AppImage`: the Linux version
   with the compiler and everything else the build needs inside, so nothing has to be installed. It unpacks beside
   itself once, then opens the launcher; with `--play` it starts the game, for Steam's Gaming Mode. After an AppImage of
-  VP2S by SylphiaWindy. Not tried on a real Steam Deck yet.
+  VP2S by SylphiaWindy. A player ran a test build on a real Steam Deck: working
+  controls, 60 fps.
 
 ### Changed
 - Online: everyone in a session needs 0.13.0.

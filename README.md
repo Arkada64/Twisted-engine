@@ -77,7 +77,8 @@ installs the next Linux release. Enhanced textures need a Vulkan driver, as on W
 Linux version with the compiler and every library the build needs inside. Put it in a folder with about 10 GB free (on
 a Steam Deck, in Desktop Mode), make it executable (`chmod +x`, or its Properties) and open it: it unpacks
 `TMB_Recomp_Bozo/` beside itself, once, and starts the launcher. For Gaming Mode, add the AppImage to Steam as a
-non-Steam game with `--play` as its launch options. It has not been tried on a real Steam Deck yet.
+non-Steam game with `--play` as its launch options. A player ran a test build of it on a real
+Steam Deck: about 4 minutes to prepare, working controls, 60 fps.
 
 Requires **Windows 10 version 1903 or newer / Windows 11, an AVX2 and FMA capable CPU, and OpenGL 3.3**.
 Original heat haze around fire and explosions is enabled by default. `BOZO_HEAT_HAZE=0` disables it for comparisons

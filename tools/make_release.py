@@ -1270,7 +1270,7 @@ def appimage_download_lines(name, digest):
         'Properties, or `chmod +x`) and open it. It unpacks `%s/` beside itself, once, then starts the launcher: select '
         'your disc image, **Prepare the game**, **Play**.' % TOP,
         '3. For Gaming Mode, add the AppImage to Steam as a non-Steam game, with `--play` as its launch options.', '',
-        'Tested on Linux without a compiler installed, not yet on a real Steam Deck: please tell us how it goes.', '']
+        'Tested on Linux without a compiler installed; a player ran a test build on a real Steam Deck, with working controls and 60 fps.', '']
 
 
 LINUX_APT = ('sudo apt install build-essential cmake ninja-build pkg-config python3 libavcodec-dev libavutil-dev '
