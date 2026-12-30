@@ -554,8 +554,16 @@ namespace tmb::ownpass
     // hier__Fi(view) is about to run on the game thread: at the frame's first view, the own view's scene.
     void beforeHier(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        if (g_inPass || getRegU32(ctx, 4) != 0u)
+        if (g_inPass)
             return;
+        if (getRegU32(ctx, 4) != 0u)
+        {
+            // A dialog over the match (displayDialog) draws one view, the pausing player's: with it the first view drawn
+            // is not always view 0, and the game's own drawing is the picture.
+            if (g_active && !on())
+                g_active = false;
+            return;
+        }
         g_active = on() && localView() >= 0 && localView() <= 3;
         if (g_active)
             withOwnLens(rdram, ctx, runtime, [](uint8_t *ram, R5900Context *call, PS2Runtime *rt) {

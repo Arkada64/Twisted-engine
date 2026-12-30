@@ -13,9 +13,12 @@
 // one ends them narrow again when widescreen is switched off or the layout is split in four.
 //
 // The dialogs over a match (displayDialog 0x163500: the pause, the results, won and lost) lay their text and darkening
-// out for a 640-wide view (centred at x 320 from the view's left edge, the band 640 wide), and with one player the
-// pause keeps the match's view: so the views go back to 640 before the dialog starts (its picture 4:3, centred), and the
-// match's next frame end widens them again.
+// out for a 640-wide view (centred at x 320 from the view's left edge). The pause (types 0 and 16) stays wide: with one
+// player it keeps the match's view, with two it makes the pausing player's full screen again on definition 0, widened
+// here first; the native font draws its text half the width gained further right (dialogShift, tmb_2d.cpp), and the
+// native darkening covers the view. For the other dialogs the views go back to 640 before the dialog starts (its picture
+// 4:3, centred), and the match's next frame end widens them again. A match left from the pause goes to the menus: the
+// views go back to 640 at their first frames' ends.
 //
 // The HUD (a match's, one or two players over and under): its two clusters are hier meshes on coordinate systems the
 // game hangs in front of the camera each frame (Hud::updateHUDPosition 0x13CC90: the view's matrix, its translation
@@ -44,6 +47,11 @@
 #include <vector>
 #include <cstring>
 
+namespace tmb::native
+{
+    void holdEmptyFrames();
+}
+
 namespace tmb::twod
 {
     bool ownView(float (&rect)[4]);
@@ -54,7 +62,7 @@ namespace tmb::widescreen
     namespace
     {
         constexpr uint32_t kViews = 0x004DFCD0u, kNumViews = 0x004FBC44u, kViewTweakSetFov = 0x001FDEA0u,
-                           kDisplayDialog = 0x00163500u, kHudPositionCall = 0x0015BD20u, kHudUpdateCall = 0x0015BD40u,
+                           kViewDef0 = 0x004DEF80u, kDisplayDialog = 0x00163500u, kHudPositionCall = 0x0015BD20u, kHudUpdateCall = 0x0015BD40u,
                            kFontPrintXY = 0x001C44A8u, kFontPrintCenteredXY = 0x001C44D8u;
         constexpr uint32_t kViewFovH = 0x004FBC04u, kHuds = 0x001ABE50u, kHudStride = 0xA00u, kRadarOffset = 0x810u,
                            kWeaponOffset = 0x820u;
@@ -65,7 +73,16 @@ namespace tmb::widescreen
         // Every viewport widened (the views' records point at a few fixed ones, which viewCreate hands out again: the
         // pause's full-screen view may be one widened earlier in the match and not shown since), narrowed together.
         std::vector<uint32_t> g_widened;
-        float g_aspectSet = -1.0f;
+        float g_aspectSet = -1.0f, g_aspectWanted = 0.0f; // the window's picture shape: shown, and for the frames drawn now
+        // The pause menu over a match is running (pauseShown), and it may be wide: the match's views had the full width.
+        bool g_pausing = false, g_pauseMayWiden = false;
+        // Frame ends still counted as a match's: its own (timer1Handler's follows timerEndOfRealTimeProcessing's), and a
+        // pause's last one before the match goes on.
+        int g_matchFrames = 0;
+        constexpr int kMatchFrameEnds = 2;
+        // Frame ends since the pause's overlay was last called: it is each frame, so a few without it end the pause.
+        int g_pauseIdle = 0;
+        constexpr int kPauseIdleEnds = 3;
 
         uint32_t word(const uint8_t *rdram, uint32_t address)
         {
@@ -122,6 +139,37 @@ namespace tmb::widescreen
             g_widened.clear();
             return changed;
         }
+
+        void noteWidened(uint32_t vp)
+        {
+            if (std::find(g_widened.begin(), g_widened.end(), vp) == g_widened.end())
+                g_widened.push_back(vp);
+        }
+        // A viewport of the screen's full width widened; whether it was not yet.
+        bool widen(uint8_t *rdram, uint32_t vp)
+        {
+            const uint16_t w = half(rdram, vp + 4u);
+            if (w == kWide)
+                noteWidened(vp); // (a loaded save state's too)
+            if (w != kNarrow)
+                return false;
+            setHalf(rdram, vp + 4u, kWide);
+            noteWidened(vp);
+            return true;
+        }
+        bool wanted(const tmb::menu::Hooks &h) { return !bozo::net::live() && h.widescreen && h.widescreen(); }
+        // Each view the screen's full width: one player, or two one above the other.
+        bool fullWidthViews(const uint8_t *rdram, uint32_t count)
+        {
+            bool full = count > 0u;
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                const uint32_t vp = viewport(rdram, i);
+                const uint16_t w = vp ? half(rdram, vp + 4u) : 0;
+                full = full && (w == kNarrow || w == kWide);
+            }
+            return full;
+        }
     }
 
     bool wide() { return g_wide.load(std::memory_order_relaxed); }
@@ -132,6 +180,19 @@ namespace tmb::widescreen
         const tmb::menu::Hooks h = tmb::menu::currentHooks();
         return h.setPictureAspect && h.widescreen && h.widescreen();
     }
+    // The pause menu's frame begins (its overlay called) or ends the pause (it answered: the match or the menus go on).
+    void pauseShown(bool shown)
+    {
+        if (shown || g_pausing) // (not the other dialogs')
+            tmb::native::holdEmptyFrames();
+        g_pausing = shown;
+        g_pauseIdle = 0;
+        if (!shown)
+            g_matchFrames = kMatchFrameEnds;
+    }
+    // How far right of its 640 layout a pause's text goes, in GS pixels.
+    float dialogShift() { return g_pausing && wide() ? (kWide - kNarrow) * 0.5f : 0.0f; }
+
     float screenWidth() { return wide() ? kNarrow * 4.0f / 3.0f : static_cast<float>(kNarrow); }
 
     // At a frame's end: in a match (`match`), the views widened or narrowed as the setting and the layout want; at
@@ -146,31 +207,39 @@ namespace tmb::widescreen
         const uint32_t count = std::min<uint32_t>(word(rdram, kNumViews), 4u);
         if (match)
         {
-            bool fullWidth = count > 0u;
-            for (uint32_t i = 0; i < count; ++i)
-            {
-                const uint32_t vp = viewport(rdram, i);
-                const uint16_t w = vp ? half(rdram, vp + 4u) : 0;
-                fullWidth = fullWidth && (w == kNarrow || w == kWide);
-            }
+            g_pausing = false;
+            g_matchFrames = kMatchFrameEnds;
             // Online (bozo::net::live()): the views stay 4:3 on every machine, since widening them writes the game's memory and
             // each player's setting is their own.
-            const bool want = fullWidth && !bozo::net::live() && h.widescreen && h.widescreen();
+            const bool want = wanted(h) && fullWidthViews(rdram, count);
             bool changed = false;
-            for (uint32_t i = 0; i < count; ++i)
+            for (uint32_t i = 0; want && i < count; ++i)
                 if (const uint32_t vp = viewport(rdram, i))
-                {
-                    const uint16_t w = half(rdram, vp + 4u);
-                    if (want && w == kNarrow)
-                    {
-                        setHalf(rdram, vp + 4u, kWide), changed = true;
-                        if (std::find(g_widened.begin(), g_widened.end(), vp) == g_widened.end())
-                            g_widened.push_back(vp);
-                    }
-                }
+                    changed = widen(rdram, vp) || changed;
             if (!want)
-                changed = narrowAll(rdram) || changed;
+                changed = narrowAll(rdram);
             if (changed)
+                rebuildViews(rdram, ctx, runtime);
+        }
+        else if (g_pausing && ++g_pauseIdle <= kPauseIdleEnds)
+        {
+            // Widescreen switched on or off in the pause's own PC SETTINGS: shown at once.
+            bool changed = false;
+            if (!wanted(h))
+                changed = narrowAll(rdram);
+            else if (g_pauseMayWiden)
+                for (uint32_t i = 0; i < 4u; ++i) // (a pause's one view is the pausing player's, not always view 0)
+                    if (const uint32_t vp = viewport(rdram, i); vp == kViewDef0 || (vp && i < count))
+                        changed = widen(rdram, vp) || changed;
+            if (changed)
+                rebuildViews(rdram, ctx, runtime);
+        }
+        else if (g_matchFrames > 0)
+            --g_matchFrames;
+        else
+        {
+            g_pausing = false;
+            if (narrowAll(rdram)) // the menus after a match left from the pause
                 rebuildViews(rdram, ctx, runtime);
         }
         bool anyWide = false;
@@ -189,27 +258,43 @@ namespace tmb::widescreen
             const float shape = (own[2] / static_cast<float>(kNarrow)) / (own[3] / 224.0f) * (4.0f / 3.0f);
             aspect = std::fabs(shape - 4.0f / 3.0f) < 0.01f ? 0.0f : shape;
         }
-        if (aspect != g_aspectSet)
-        {
-            g_aspectSet = aspect;
-            h.setPictureAspect(aspect);
-        }
+        g_aspectWanted = aspect; // shown with its first picture (tmb_native.cpp's publish)
+    }
+
+    float pictureShape() { return g_aspectWanted; }
+    void showPictureShape(float aspect)
+    {
+        if (aspect == g_aspectSet)
+            return;
+        const tmb::menu::Hooks h = tmb::menu::currentHooks();
+        if (!h.setPictureAspect)
+            return;
+        g_aspectSet = aspect;
+        h.setPictureAspect(aspect);
     }
 
     namespace
     {
-        // displayDialog(type): the views narrow again first (above), then the game's dialog.
+        // displayDialog(type): the pause stays wide; for the others the views narrow again first (above). Then the
+        // game's dialog.
         void displayDialogOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
-            if (bozo::port::nativeGraphics(runtime))
+            const uint32_t type = getRegU32(ctx, 4);
+            if (bozo::port::nativeGraphics(runtime) && (type == 0u || type == 16u))
             {
+                pauseShown(true);
+                g_pauseMayWiden = fullWidthViews(rdram, std::min<uint32_t>(word(rdram, kNumViews), 4u));
+                if (wide())
+                    widen(rdram, kViewDef0); // the full-screen view a two-player pause makes (viewCreate computes from it)
+            }
+            else if (bozo::port::nativeGraphics(runtime))
+            {
+                pauseShown(false);
                 if (narrowAll(rdram))
                 {
                     rebuildViews(rdram, ctx, runtime);
                     g_wide.store(false, std::memory_order_relaxed);
-                    const tmb::menu::Hooks h = tmb::menu::currentHooks();
-                    if (h.setPictureAspect)
-                        h.setPictureAspect(0.0f), g_aspectSet = 0.0f;
+                    g_aspectWanted = 0.0f;
                 }
             }
             tmb::original(displayDialog__F13_shellOverlay_0x163500, rdram, ctx, runtime);

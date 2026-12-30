@@ -39,6 +39,7 @@ namespace tmb::native
 namespace tmb::widescreen
 {
     float screenWidth();
+    float dialogShift();
 }
 
 namespace tmb::menu
@@ -239,7 +240,8 @@ namespace tmb::twod
 
             // The sprite as two triangles: positions in GS pixels (12.4 / 16), texture coordinates over the 128 x 128 font.
             bozo::render::Vertex corners[4];
-            const float xs[2] = {x0 / 16.0f, x1 / 16.0f}, ys[2] = {y0 / 16.0f, y1 / 16.0f};
+            const float shift = tmb::widescreen::dialogShift(); // a widescreen pause: its 640 layout centred
+            const float xs[2] = {x0 / 16.0f + shift, x1 / 16.0f + shift}, ys[2] = {y0 / 16.0f, y1 / 16.0f};
             const float us[2] = {u0 / 16.0f / 128.0f, u1 / 16.0f / 128.0f}, vs[2] = {v0 / 16.0f / 128.0f, v1 / 16.0f / 128.0f};
             for (int i = 0; i < 4; ++i)
             {
