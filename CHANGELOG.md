@@ -19,8 +19,8 @@ under "Unreleased" as they land, then move them under the new version's heading 
 - Online: everyone in a session needs 0.13.0.
 
 ### Fixed
-- Preparing the game again after an update could stop at "tmb_no_generated.cpp: No such file or directory" (a second try
-  got past it).
+- Linux: preparing the game again could stop at "tmb_no_generated.cpp: No such file or directory" (a second try got past
+  it).
 
 ## [0.12.5] - 2026-12-28
 
