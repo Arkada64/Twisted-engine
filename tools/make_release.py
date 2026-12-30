@@ -889,6 +889,9 @@ class Release:
         linux = self.linux_archive()
         if linux:
             lines += linux_download_lines(os.path.basename(linux), sha256_of_file_record(linux))
+        appimage = self.appimage()
+        if appimage:
+            lines += appimage_download_lines(os.path.basename(appimage), sha256_of_file_record(appimage))
         lines += [
             '## Build information', '',
             '- Code: %s (`%s`), BozoEngine %s' % (REPO, self.commit, self.engine_version),
@@ -907,6 +910,9 @@ class Release:
         if linux:
             lines.append('- `%s`: %.1f MB, SHA-256 `%s`' % (os.path.basename(linux), os.path.getsize(linux) / 1e6,
                                                            sha256_of_file_record(linux)))
+        if appimage:
+            lines.append('- `%s`: %.1f MB, SHA-256 `%s`' % (os.path.basename(appimage), os.path.getsize(appimage) / 1e6,
+                                                           sha256_of_file_record(appimage)))
         lines += [
             '', '## Source code and licences', '',
             'The code is in the zip (`source\\`) and at the commit above: our own code and BozoEngine (the recompiler '
@@ -917,6 +923,9 @@ class Release:
             (' Their corresponding source is attached to this release as `%s-sources.zip`.' % self.name
              if sources else ' **Attach `%s-sources.zip` (make_release.py --with-sources) before publishing.**'
              % self.name) +
+            (' The AppImage redistributes conda-forge\'s GCC, binutils and other tools and libraries the same way: '
+             '`LICENSES/toolchain/PACKAGES.txt` in the folder it makes lists each package, its licence and its source\'s '
+             'address.' if appimage else '') +
             ' For three years from this release we also provide it on request (GitHub issues).',
             '',
             'Twisted Metal: Black © Sony Interactive Entertainment, developed by Incognito Entertainment. An unofficial '
@@ -927,6 +936,11 @@ class Release:
     def linux_archive(self):
         """The Linux release a run with --linux left in --out (with its .sha256), else None."""
         path = os.path.join(self.out, linux_archive_name(self.version))
+        return path if os.path.isfile(path) and os.path.isfile(path + '.sha256') else None
+
+    def appimage(self):
+        """The AppImage BozoEngine's tools/appimage made of the Linux release, in --out (with its .sha256), else None."""
+        path = os.path.join(self.out, appimage_name(self.version))
         return path if os.path.isfile(path) and os.path.isfile(path + '.sha256') else None
 
     def pkg_version(self, name):
@@ -944,6 +958,11 @@ class Release:
             assets += [linux, linux + '.sha256']
         else:
             log('  WARNING: no %s: the release would have no Linux download' % linux_archive_name(self.version))
+        appimage = self.appimage()
+        if appimage:
+            assets += [appimage, appimage + '.sha256']
+        else:
+            log('  WARNING: no %s: the release would have none' % appimage_name(self.version))
         cmd = ['gh', 'release', 'create', 'v' + self.version, '--repo', REPO, '--draft', '--target', self.commit,
                '--title', '%s %s' % (NAME, self.version), '--notes-file', os.path.join(self.out, 'RELEASE_NOTES.md')]
         if '-' in self.version:
@@ -989,6 +1008,9 @@ class Release:
                 raise ReleaseError('%s:\n  %s' % (linux, '\n  '.join(problems[:40])))
             if not sha256_matches(linux):
                 raise ReleaseError('%s does not match its .sha256' % linux)
+        appimage = self.appimage()
+        if appimage and not sha256_matches(appimage):
+            raise ReleaseError('%s does not match its .sha256' % appimage)
         self.publish()
 
     def main(self):
@@ -1230,6 +1252,22 @@ def linux_download_lines(archive, digest):
         '3. `tar xzf %s`, then run `%s/%s`, select your disc image, **Prepare the game**, **Play**.'
         % (archive, TOP, LINUX_LAUNCHER), '',
         'Saves and settings are in `~/.local/share/tmb_recomp`.', '']
+
+
+def appimage_name(version):
+    return '%s-%s-x86_64.AppImage' % (NAME, version)
+
+
+def appimage_download_lines(name, digest):
+    return [
+        '## Steam Deck, and Linux without installing packages', '',
+        '1. `%s` below: the same Linux version with the compiler and everything else the build needs inside. '
+        'Check it: `sha256sum %s` must print' % (name, name), '',
+        '   ```', '   %s' % digest, '   ```', '',
+        '2. Put it in a folder with about 10 GB free (on a Steam Deck, in Desktop Mode), make it executable (its '
+        'Properties, or `chmod +x`) and open it. It unpacks `%s/` beside itself, once, then starts the launcher: select '
+        'your disc image, **Prepare the game**, **Play**.' % TOP,
+        '3. For Gaming Mode, add the AppImage to Steam as a non-Steam game, with `--play` as its launch options.', '']
 
 
 LINUX_APT = ('sudo apt install build-essential cmake ninja-build pkg-config python3 libavcodec-dev libavutil-dev '

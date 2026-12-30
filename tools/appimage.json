@@ -3,5 +3,6 @@
   "title": "Twisted Metal: Black",
   "launcher": "tmb-launcher",
   "play": "game/play_tmb.sh",
-  "icon": "source/launcher/tmb.ico"
+  "icon": "source/launcher/tmb.ico",
+  "engine_commit": "0b8f65e13b36250ab891918a724c9f96c1999d5a"
 }
