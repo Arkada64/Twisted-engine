@@ -14,10 +14,13 @@ under "Unreleased" as they land, then move them under the new version's heading 
 - Save states can be deleted there.
 
 ### Changed
+- The launcher asks about a quarter as much of the processor and the graphics card while it is open: it draws 20 times a
+  second when nothing is touched, 4 with Background motion off, not at all minimised.
 - Online: everyone in a session needs 0.13.1.
 - BozoEngine 0.7.122 (from 0.7.112).
 
 ### Fixed
+- The launcher's messages have an even border: no coloured bar sticking out of their left side.
 - Steam Deck: RecompLauncher can set the game up from the AppImage, which brings its own compiler. The plain Linux archive
   now says to use the AppImage there, instead of naming packages SteamOS cannot install.
 - Above 60 fps, trees and lamp posts hardly flicker or slide any more, and a fast turn stays smooth (issue 192).
