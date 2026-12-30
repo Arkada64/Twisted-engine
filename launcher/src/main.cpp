@@ -1094,7 +1094,7 @@ static void drawTitle(float x, float y)
 static void noteBox(const char *title, const std::string &detail, unsigned rgb, float width)
 {
     // Measured first, then drawn: it sits inside a card, whose draw list is already split in channels.
-    const float padX = S(18), padY = S(12), wrap = width - 2 * padX;
+    const float padX = S(18), padY = S(14), dot = S(20), wrap = width - 2 * padX - dot;
     const ImVec2 titleSz = ui::fonts.text->CalcTextSizeA(S(19), FLT_MAX, wrap, title);
     const ImVec2 detailSz = detail.empty() ? ImVec2(0, 0) : ui::fonts.mono->CalcTextSizeA(S(15), FLT_MAX, wrap, detail.c_str());
     const float h = padY * 2 + titleSz.y + (detail.empty() ? 0 : S(6) + detailSz.y);
@@ -1102,10 +1102,10 @@ static void noteBox(const char *title, const std::string &detail, unsigned rgb, 
     ImDrawList *dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(a, b, ui::rgba(rgb, 0.08f), S(12));
     dl->AddRect(a, b, ui::rgba(rgb, 0.45f), S(12), 0, S(1));
-    dl->AddRectFilled(a, ImVec2(a.x + S(4), b.y), ui::rgba(rgb, 0.9f), S(12), ImDrawFlags_RoundCornersLeft);
-    dl->AddText(ui::fonts.text, S(19), ImVec2(a.x + padX, a.y + padY), ui::rgba(rgb), title, nullptr, wrap);
+    dl->AddCircleFilled(ImVec2(a.x + padX + S(5), a.y + padY + S(19) * 0.5f), S(5), ui::rgba(rgb));
+    dl->AddText(ui::fonts.text, S(19), ImVec2(a.x + padX + dot, a.y + padY), ui::rgba(rgb), title, nullptr, wrap);
     if (!detail.empty())
-        dl->AddText(ui::fonts.mono, S(15), ImVec2(a.x + padX, a.y + padY + titleSz.y + S(6)), ui::rgba(ui::color::inkDim),
+        dl->AddText(ui::fonts.mono, S(15), ImVec2(a.x + padX + dot, a.y + padY + titleSz.y + S(6)), ui::rgba(ui::color::inkDim),
                     detail.c_str(), nullptr, wrap);
     ImGui::Dummy(ImVec2(width, h));
 }
@@ -2360,7 +2360,8 @@ int main(int argc, char **argv)
     double playSeconds = 40, crashSeconds = 0;
     float uiScale = 0;
     std::string updateUrl, selfCheckFile, reportPath, downloadPrefix;
-    bool versionOnly = false, updateNow = false;
+    bool versionOnly = false, updateNow = false, hiddenWindow = false;
+    double quitAfter = 0;
     (void)argc;
     (void)argv;
     const std::vector<std::string> args = plat::arguments(); // UTF-8, from the wide command line
@@ -2398,6 +2399,10 @@ int main(int argc, char **argv)
             downloadPrefix = next();
         else if (a == "--update-now") // a test: presses Update once the check finds a newer release
             updateNow = true;
+        else if (a == "--hidden-window") // a test: drawn as usual, never shown
+            hiddenWindow = true;
+        else if (a == "--quit-after") // a test: closes after so many seconds and prints the frames drawn
+            quitAfter = std::atof(next().c_str());
         else if (a == "--self-check") // no window: the release folder and the disc check on a file (see selfCheck)
             selfCheckFile = next();
         else if (a == "--report")
@@ -2414,7 +2419,7 @@ int main(int argc, char **argv)
     app.init(release);
 
     std::string error;
-    if (!win::open("TMB Launcher", 1120, 760, uiScale, error))
+    if (!win::open("TMB Launcher", 1120, 760, uiScale, hiddenWindow, error))
     {
         plat::messageBox("TMB Launcher", error);
         return 1;
@@ -2458,8 +2463,11 @@ int main(int argc, char **argv)
     }
 
     const double t0 = plat::now();
+    uint64_t frames = 0;
     while (!app.quit)
     {
+        if (quitAfter > 0 && plat::now() - t0 > quitAfter)
+            break;
         if (win::pollEvents()) // the window's close button (or Alt+F4)
         {
             if (app.building)
@@ -2484,7 +2492,7 @@ int main(int argc, char **argv)
         app.pollGame();
         if (!selftestIso.empty())
             test.tick(app);
-        if (app.hidden)
+        if (app.hidden || (win::minimized() && selftestIso.empty()))
         {
             win::idle(0.1);
             continue;
@@ -2492,9 +2500,15 @@ int main(int argc, char **argv)
         win::beginFrame();
         ui::drawBackground(app.time, app.cfg.motion);
         drawFrame(app);
-        win::endFrame(app.pendingShot); // the selftest's screenshot of this frame, when asked
+        // Everything on the screen moves slowly (the towers, a progress bar's shine): 20 frames a second show it, 4 a still
+        // window. The selftest keeps its 60: its steps count frames.
+        const bool working = app.building || app.checking || app.enhancing || app.updating();
+        win::endFrame(app.pendingShot, !selftestIso.empty() ? 60 : working || app.cfg.motion ? 20 : 4);
         app.pendingShot.clear();
+        ++frames;
     }
+    if (quitAfter > 0)
+        std::printf("%llu frames in %.1f s\n", static_cast<unsigned long long>(frames), plat::now() - t0);
     app.cancelBuild();
     win::close();
     if (test.log)
