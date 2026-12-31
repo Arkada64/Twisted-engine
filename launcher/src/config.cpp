@@ -62,6 +62,8 @@ bool LauncherConfig::load(const std::string &file)
     disc = v["disc"];
     language = v["language"];
     playerName = v["player_name"];
+    if (!validPlayerName(playerName))
+        playerName.clear(); // an edited or old file must not carry an invalid name into the next save
     motion = v.count("motion") ? v["motion"] != "0" : true;
     buildPending = v["build_pending"] == "1";
     built = v["built"] == "1";

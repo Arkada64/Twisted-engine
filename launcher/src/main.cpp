@@ -1914,10 +1914,17 @@ static int selfCheck(const std::string &release, const std::string &file, const 
         const bool loaded = back.load(temp);
         std::error_code ec;
         fs::remove(plat::path(temp), ec);
+        // An edited or old launcher.ini with a name that breaks the rule: it is dropped, not written back.
+        trial.playerName = "bad name";
+        const bool badSaved = trial.save(temp);
+        LauncherConfig badBack;
+        const bool badLoaded = badBack.load(temp);
+        fs::remove(plat::path(temp), ec);
         const bool rule = validPlayerName("Arkada64") && validPlayerName("Player-1") && validPlayerName("abc") &&
                           !validPlayerName("ab") && !validPlayerName("-abc") && !validPlayerName("a b c") &&
                           !validPlayerName("this-name-is-too-long") && !validPlayerName("");
-        const bool round = saved && loaded && back.playerName == "Player-1";
+        const bool round = saved && loaded && back.playerName == "Player-1" && badSaved && badLoaded &&
+                           badBack.playerName.empty();
         say(std::string("player name: ") + (rule && round ? "OK" : "FAIL"));
         if (!(rule && round))
             ok = false;

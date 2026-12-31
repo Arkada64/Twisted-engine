@@ -3,7 +3,6 @@
 // The launcher's operating-system layer (platform_win.cpp, platform_linux.cpp): everything that needs <windows.h> or
 // POSIX, kept out of the ImGui translation units. Strings are UTF-8.
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -79,23 +78,6 @@ namespace plat
     // The files of a folder with their write times (UTC 100 ns ticks): crash reports appearing.
     std::vector<std::pair<std::string, uint64_t>> listFiles(const std::string &folder, const std::string &suffix);
     uint64_t freeBytes(const std::string &folder);
-
-    // An HTTP(S) GET through WinHTTP (the system's proxy settings and certificate store; nothing else linked), or the
-    // system's libcurl on Linux (loaded when first used, so the launcher starts without it): the
-    // body (at most maxBytes) and the status code. False with error set when the server could not be reached.
-    // Blocking, with short timeouts: call it from a thread.
-    bool httpGet(const std::string &url, const std::string &userAgent, std::string &body, long &status,
-                 std::string &error, size_t maxBytes = 1 << 20);
-
-    // The same GET streamed into a file (a release's zip, through GitHub's redirect to its storage): bytes written so
-    // far and the size the server announced (0 when it did not) into done and total, stopped when cancel turns true.
-    // False with error set on a failure, a status other than 200 or a stop; the file is then removed.
-    bool httpDownload(const std::string &url, const std::string &userAgent, const std::string &file, std::atomic<uint64_t> &done,
-                      std::atomic<uint64_t> &total, const std::atomic<bool> &cancel, std::string &error,
-                      uint64_t maxBytes = uint64_t(1) << 31);
-
-    // This program's own file (the launcher's exe, to start it again after an update).
-    std::string exePath();
 
     // A message box (the window could not open).
     void messageBox(const std::string &title, const std::string &text);

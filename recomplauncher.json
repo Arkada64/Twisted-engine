@@ -2,7 +2,7 @@
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
   "name": "Twisted Metal: Black",
-  "repo": "TheBozos/TMB_Recomp",
+  "repo": "Arkada64/Twisted-engine",
   "inputs": [
     {
       "id": "game",

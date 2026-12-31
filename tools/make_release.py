@@ -8,10 +8,10 @@ redistributes.
   python tools/make_release.py --out D:/TMB-release --publish --dry-run       (the version from the commit's tag)
 
 What it does, from <commit> (default HEAD; only committed files count, the working tree is never read):
-  export     git archive of the commit -> source\\ (no .git, no build/, nothing generated), and the BozoEngine
-             release its cmake/bozo_engine.json pins -> source\\BozoEngine (cmake/bozo_engine_fetch.cmake: the
-             release's archive, SHA-256 checked); source\\release.ini stamps the version, the commit and the
-             engine's version. The tree is audited: no ELF, IRX, disc image,
+  export     git archive of the commit -> source\\ (no .git, no build/, nothing generated), and our BozoEngine
+             tree (BOZO_ENGINE_DIR, ../BozoEngine, or an in-tree checkout of ours) -> source\\BozoEngine;
+             source\\release.ini stamps the version, the commit and the backed-up engine's version. The tree is
+             audited: no ELF, IRX, disc image,
              pack, generated code or disc file name may be in it.
   kit        the build kit (--kit <dir>: an existing one, hard-linked into the release; else assembled by
              tools/make_build_kit.py, which needs MSYS2 and the network): a BozoEngine kit (kit_version 2: SDL3 and
@@ -19,8 +19,7 @@ What it does, from <commit> (default HEAD; only committed files count, the worki
              packages are checked against the exported make_build_kit.py.
   launcher   launcher/ configured and built with the kit's toolchain alone (PATH = the kit and Windows), offline (the
              kit's SDL3 and ImGui, BozoEngine's PNG writer; the Exo 2 font from --font-dir or downloaded and SHA-256
-             checked), with LAUNCHER_VERSION / LAUNCHER_COMMIT: the footer, the update check, the exe's version
-             information.
+             checked), with LAUNCHER_VERSION / LAUNCHER_COMMIT: the footer, the exe's version information.
   licences   LICENSES\\: each component's licence files (TMB_Recomp's own code: MIT, the repository's LICENSE;
              BozoEngine: MIT; the kit's components, the libraries and the launcher's font) and SOURCES.txt: every MSYS2
              package the kit holds files of, with its version and its source package on repo.msys2.org, FFmpeg's

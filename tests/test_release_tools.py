@@ -14,7 +14,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
-import apply_update
 import check_timing
 import make_release
 import tmb_build
@@ -342,31 +341,6 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
             self.assertEqual(self.linux_release(a).read_bytes(), self.linux_release(b).read_bytes())
 
-    def test_update_installs_a_linux_release_with_its_launcher_executable(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = self.linux_release(folder)
-            make_release.write_sha256(str(path))
-            install = Path(folder) / 'install'
-            (install / 'game').mkdir(parents=True)
-            (install / 'game/keep.txt').write_bytes(b'player')
-            out = subprocess.run([sys.executable, '-I', str(ROOT / 'tools/apply_update.py'), '--zip', str(path),
-                                  '--sha256', str(path) + '.sha256', '--version', '0.1.1', '--install', str(install),
-                                  '--keep-zip'], stdout=subprocess.PIPE, universal_newlines=True)
-            self.assertEqual(out.returncode, 0, out.stdout)
-            self.assertIn('done 0.1.1', out.stdout)
-            self.assertTrue(os.access(install / 'tmb-launcher', os.X_OK) or sys.platform == 'win32')
-            self.assertEqual((install / 'game/keep.txt').read_bytes(), b'player')
-
-    def test_update_refuses_a_link_in_a_linux_release(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'linked.tar.gz'
-            with tarfile.open(path, 'w:gz') as tf:
-                link = tarfile.TarInfo('TMB_Recomp_Bozo/source/escape')
-                link.type, link.linkname = tarfile.SYMTYPE, '/etc'
-                tf.addfile(link)
-            with self.assertRaises(apply_update.UpdateError):
-                apply_update.Archive(str(path))
-
 
 class LinuxBuildTests(unittest.TestCase):
     def test_missing_tools_are_named_with_the_distribution_command(self):
@@ -487,7 +461,7 @@ class RecompLauncherTests(unittest.TestCase):
     def test_manifest_runs_what_the_release_ships(self):
         m = self.manifest()
         self.assertEqual(m['format'], 1)
-        self.assertEqual(m['repo'], 'TheBozos/TMB_Recomp')
+        self.assertEqual(m['repo'], 'Arkada64/Twisted-engine')
         disc = m['inputs'][0]
         self.assertEqual(disc['id'], 'game')
         self.assertEqual(disc['check']['iso9660'], tmb_build.ELF_NAME)

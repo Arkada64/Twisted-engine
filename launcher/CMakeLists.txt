@@ -122,7 +122,7 @@ if(WIN32)
 
     add_executable(tmb_launcher WIN32 ${LAUNCHER_SOURCES} src/platform_win.cpp "${CMAKE_BINARY_DIR}/launcher.rc")
     set_target_properties(tmb_launcher PROPERTIES OUTPUT_NAME "TMB Launcher")
-    target_link_libraries(tmb_launcher PRIVATE launcher_imgui comdlg32 shell32 ole32 winhttp)
+    target_link_libraries(tmb_launcher PRIVATE launcher_imgui comdlg32 shell32 ole32)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         # No DLL besides Windows' own: libstdc++, libgcc and winpthread linked in; no debug information.
         target_link_options(tmb_launcher PRIVATE -static -s)
