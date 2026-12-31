@@ -28,14 +28,15 @@
 
 extern "C"
 {
-    extern const unsigned char tmb_res_exo2[], tmb_res_exo2_end[];
+    extern const unsigned char tmb_res_textfont[], tmb_res_textfont_end[], tmb_res_headfont[], tmb_res_headfont_end[];
     extern const unsigned char tmb_res_ofl[], tmb_res_ofl_end[];
 }
 
 #define TMB_INCBIN(symbol, file)                                                                                       \
     asm(".section .rodata\n.global " #symbol "\n.balign 16\n" #symbol ":\n.incbin \"" file "\"\n.global " #symbol      \
         "_end\n" #symbol "_end:\n.byte 0\n.previous\n")
-TMB_INCBIN(tmb_res_exo2, TMB_EXO2_FILE);
+TMB_INCBIN(tmb_res_textfont, TMB_TEXTFONT_FILE);
+TMB_INCBIN(tmb_res_headfont, TMB_HEADFONT_FILE);
 TMB_INCBIN(tmb_res_ofl, TMB_OFL_FILE);
 
 namespace plat
@@ -274,10 +275,15 @@ namespace plat
     const void *resource(const char *name, size_t &size)
     {
         size = 0;
-        if (std::strcmp(name, "EXO2") == 0)
+        if (std::strcmp(name, "TEXTFONT") == 0)
         {
-            size = static_cast<size_t>(tmb_res_exo2_end - tmb_res_exo2);
-            return tmb_res_exo2;
+            size = static_cast<size_t>(tmb_res_textfont_end - tmb_res_textfont);
+            return tmb_res_textfont;
+        }
+        if (std::strcmp(name, "HEADFONT") == 0)
+        {
+            size = static_cast<size_t>(tmb_res_headfont_end - tmb_res_headfont);
+            return tmb_res_headfont;
         }
         if (std::strcmp(name, "OFL") == 0)
         {

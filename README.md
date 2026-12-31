@@ -297,7 +297,6 @@ cmake -S launcher -B D:\TMB-launcher-build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build D:\TMB-launcher-build
 rem offline: -DFETCHCONTENT_SOURCE_DIR_SDL3=<kit>/deps/sdl3-src
 rem          -DFETCHCONTENT_SOURCE_DIR_IMGUI=<kit>/deps/imgui-src
-rem          -DLAUNCHER_FONT_DIR=<folder containing Exo2[wght].ttf and OFL.txt>
 ```
 
 - It expects the release layout: `TMB Launcher.exe`, `source/`, `kit/`. It creates `build/` for preparation and `game/`
@@ -312,8 +311,8 @@ rem          -DLAUNCHER_FONT_DIR=<folder containing Exo2[wght].ttf and OFL.txt>
 - Enhanced textures (Settings): `source/tools/tmb_texture_enhance.py` with the kit's Python dumps the textures with
   `game/tmb-headless.exe`, then `game/tmb-texture-pack.exe` upscales them with `kit/realesrgan` into
   `%APPDATA%\TMB_Recomp\texture_pack` (resumed when stopped; Remove deletes it).
-- The team's RecompWatcher styling remains: PS2 BIOS blue, glowing boot towers, glass cards, Exo 2 (SIL OFL), and TMB's
-  flaming-clown icon (`launcher/tmb.ico`, `runtime/app/tmb.ico`). No game art is used for the icon.
+- Twisted Engine's own look: a tyre in front of a fire, Special Elite and Barlow (`launcher/fonts`, with their licences), and
+  its own icon (`launcher/twisted.ico`, drawn by `launcher/make_icon.py`). No game art is used.
 - Update checks use GitHub's latest-release API. The native updater fetches `TMB_Recomp-<version>-bozo.zip` and its
   SHA-256, verifies names/version, stages the full archive and installs it. Loaded files are set aside as `*.tmb-old`.
   The old launcher's unsuffixed download is provided separately as the migration ZIP. Both layouts retain their user data.

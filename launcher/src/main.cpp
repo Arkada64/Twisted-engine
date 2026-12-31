@@ -26,6 +26,7 @@
 
 #include "window.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <algorithm>
 #include <atomic>
@@ -45,9 +46,6 @@
 namespace fs = std::filesystem;
 using ui::S;
 
-// The team's wordmark and the credits under it.
-#define TEAM_NAME "The Bozos"
-#define TEAM_CREDITS "by boubou666 & Arzaroth"
 // Credit to The Bozos, shown in the footer without a link to their pages.
 static const char *kCredit = "Built on TMB_Recomp and BozoEngine by The Bozos (MIT)";
 // The release's version and source commit (CMake's LAUNCHER_VERSION / LAUNCHER_COMMIT, from tools/make_release.py).
@@ -720,53 +718,68 @@ static void heading(const char *s, unsigned rgb = ui::color::ink)
 {
     const ImVec2 pos = ImGui::GetCursorScreenPos();
     ui::glowText(pos, s, 30, rgb, 0.5f, true, 0.5f);
-    ImGui::Dummy(ui::measure(s, 30, 0.5f));
+    ImGui::Dummy(ui::measure(s, 30, 0.5f, true));
 }
 
 static void gap(float px) { ImGui::Dummy(ImVec2(1, S(px))); }
 
-static void drawHeader(App &app, float W)
+static void drawRail(App &app, float H)
 {
-    const float gutter = S(44);
-    ImGui::SetCursorScreenPos(ImVec2(gutter, S(26)));
-    ui::glowText(ImGui::GetCursorScreenPos(), TEAM_NAME, 24, ui::color::ink, 5.0f, true, 0.9f);
-    const ImVec2 mark = ui::measure(TEAM_NAME, 24, 5.0f);
-    ui::glowText(ImVec2(gutter, S(26) + mark.y + S(2)), TEAM_CREDITS, 14, ui::color::inkDim, 1.6f, false, 0);
+    ui::drawRailPanel(H);
+    ui::glowText(ImVec2(S(28), S(38)), "Twisted", 34, ui::color::ink, 0.5f, true, 0.6f);
+    ui::glowText(ImVec2(S(28), S(72)), "Engine", 34, ui::color::cross, 0.5f, true, 0.6f);
 
-    // The tabs and the language, on the right.
+    const ImVec2 item(S(ui::railWidth) - S(1), S(50));
     if (app.phase == Phase::Incomplete || app.phase == Phase::Welcome)
     {
-        ImGui::SetCursorScreenPos(ImVec2(W - gutter - S(110), S(30)));
-        if (ui::pill(g_fr ? "English##lang" : "Français##lang", false, 16))
+        // Nothing to go to yet: only the language.
+        ImGui::SetCursorScreenPos(ImVec2(0, S(140)));
+        if (ui::railItem(g_fr ? "English##lang" : "Français##lang", false, item))
         {
             g_fr = !g_fr;
             app.cfg.language = g_fr ? "fr" : "en";
             app.saveConfig();
         }
-        return;
     }
-    const char *names[3] = {L("Play", "Jouer"), L("Settings", "Réglages"), L("Maintenance", "Maintenance")};
-    float total = 0;
-    for (const char *n : names)
-        total += ui::measure(n, 17).x + S(30) + S(8);
-    ImGui::SetCursorScreenPos(ImVec2(W - gutter - total, S(30)));
-    for (int i = 0; i < 3; ++i)
+    else
     {
-        if (i)
-            ImGui::SameLine(0, S(8));
-        char id[64];
-        std::snprintf(id, sizeof(id), "%s##tab%d", names[i], i);
-        if (ui::pill(id, static_cast<int>(app.tab) == i, 17))
-            app.tab = static_cast<Tab>(i);
+        const char *names[3] = {L("Play", "Jouer"), L("Settings", "Réglages"), L("Maintenance", "Maintenance")};
+        for (int i = 0; i < 3; ++i)
+        {
+            ImGui::SetCursorScreenPos(ImVec2(0, S(140) + S(54) * i));
+            char id[64];
+            std::snprintf(id, sizeof(id), "%s##tab%d", names[i], i);
+            if (ui::railItem(id, static_cast<int>(app.tab) == i, item))
+                app.tab = static_cast<Tab>(i);
+        }
     }
+
+    // The build's progress, seen from the other pages too; the changelog and the version.
+    if (app.building && app.tab != Tab::Play)
+    {
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), L("Preparing\xE2\x80\xA6 %d %%", "Préparation\xE2\x80\xA6 %d %%"), static_cast<int>(app.model.fraction() * 100));
+        ImGui::SetCursorScreenPos(ImVec2(S(28), H - S(132)));
+        ui::text(buf, 16, ui::color::cross);
+        ImGui::SetCursorScreenPos(ImVec2(S(28), H - S(106)));
+        ui::progressBar(static_cast<float>(app.model.fraction()), ImVec2(S(ui::railWidth - 56), S(6)), app.time);
+    }
+    if (!app.whatsNew.empty())
+    {
+        ImGui::SetCursorScreenPos(ImVec2(S(26), H - S(80)));
+        if (ui::button(L("What's new##whatsnew-footer", "Nouveautés##whatsnew-footer"), ImVec2(0, 0), ui::Kind::Quiet, true, 16))
+            app.openWhatsNew = true;
+    }
+    std::string ver = std::string("Version ") + kVersion;
+    if (*kCommit)
+        ver += std::string("  \xC2\xB7  ") + std::string(kCommit).substr(0, 7);
+    ImGui::SetCursorScreenPos(ImVec2(S(28), H - S(46)));
+    ui::text(ver.c_str(), 15, ui::color::inkFaint);
 }
 
 static void drawTitle(float x, float y)
 {
-    ui::glowText(ImVec2(x, y), "Twisted Metal: Black", 52, ui::color::ink, 1.0f, true, 1.0f);
-    const float h = ui::measure("Twisted Metal: Black", 52, 1.0f).y;
-    ui::glowText(ImVec2(x + S(2), y + h + S(2)), L("PC port \xE2\x80\x94 your own disc required", "Portage PC \xE2\x80\x94 votre propre disque requis"),
-                 19, ui::color::inkDim, 1.2f, false, 0);
+    ui::glowText(ImVec2(x, y), "Twisted Metal: Black", 50, ui::color::ink, 0.5f, true, 0.7f);
 }
 
 static void noteBox(const char *title, const std::string &detail, unsigned rgb, float width)
@@ -778,8 +791,10 @@ static void noteBox(const char *title, const std::string &detail, unsigned rgb, 
     const float h = padY * 2 + titleSz.y + (detail.empty() ? 0 : S(6) + detailSz.y);
     const ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + width, a.y + h);
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(a, b, ui::rgba(rgb, 0.08f), S(12));
-    dl->AddRect(a, b, ui::rgba(rgb, 0.45f), S(12), 0, S(1));
+    dl->AddRectFilled(a, b, IM_COL32(17, 13, 11, 225), S(4));
+    dl->AddRectFilled(a, b, ui::rgba(rgb, 0.08f), S(4));
+    dl->AddRectFilled(a, ImVec2(a.x + S(3), b.y), ui::rgba(rgb, 0.9f), S(2));
+    dl->AddRect(a, b, ui::rgba(rgb, 0.30f), S(4), 0, S(1));
     dl->AddCircleFilled(ImVec2(a.x + padX + S(5), a.y + padY + S(19) * 0.5f), S(5), ui::rgba(rgb));
     dl->AddText(ui::fonts.text, S(19), ImVec2(a.x + padX + dot, a.y + padY), ui::rgba(rgb), title, nullptr, wrap);
     if (!detail.empty())
@@ -936,36 +951,49 @@ static void drawFailed(App &app, float inner)
         app.pickDisc();
 }
 
+// The player's name, saved in launcher.ini as it is typed (once it is valid).
+static void drawPlayerName(App &app)
+{
+    ui::text(L("Player name", "Nom du joueur"), 16, ui::color::inkDim);
+    ImGui::SetNextItemWidth(S(310));
+    ImGui::PushFont(ui::fonts.text, S(21));
+    const bool edited = ImGui::InputTextWithHint("##player_name", L("Choose a name", "Choisissez un nom"), app.playerNameEdit,
+                                                 sizeof(app.playerNameEdit),
+                                                 ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_CharsNoBlank);
+    ImGui::PopFont();
+    const std::string typed = app.playerNameEdit;
+    const bool valid = validPlayerName(typed);
+    if (edited && valid)
+    {
+        app.cfg.playerName = typed;
+        app.saveConfig();
+    }
+    ui::text(valid ? L("Other players will see this name when online opens.", "Les autres joueurs verront ce nom quand le jeu en ligne ouvrira.")
+                   : L("3 to 16 letters, digits or -, starting with a letter or a digit.",
+                       "3 à 16 lettres, chiffres ou -, en commençant par une lettre ou un chiffre."),
+             15, valid || typed.empty() ? ui::color::inkFaint : ui::color::early);
+}
+
 static void drawReady(App &app, float inner)
 {
     const bool built = app.built();
     if (built && !app.cfg.buildPending)
     {
-        const ImVec2 start = ImGui::GetCursorScreenPos();
         const bool stale = app.codeChanged();
-        if (ui::button(L("Play##play", "Jouer##play"), ImVec2(S(300), S(84)), ui::Kind::Primary, !app.gameRunning, 34))
+        ui::text(stale ? L("Play rebuilds the game first, then starts it.", "Jouer reconstruit d'abord le jeu, puis le lance.")
+                       : L("Ready to play.", "Prêt à jouer."),
+                 21, stale ? ui::color::wip : ui::color::good);
+        gap(6);
+        if (ui::button(L("PLAY##play", "JOUER##play"), ImVec2(S(310), S(82)), ui::Kind::Primary, !app.gameRunning, 36))
             app.playOrRebuild();
         ImGui::SetItemDefaultFocus();
-        ImGui::SetCursorScreenPos(ImVec2(start.x + S(330), start.y + S(4)));
-        ImGui::BeginGroup();
-        if (stale)
-            ui::text(L("Play rebuilds the game first", "Jouer reconstruit d'abord le jeu"), 22, ui::color::wip);
-        else
-            ui::text(L("Ready to play", "Prêt à jouer"), 22, ui::color::good);
-        ui::text(fileName(app.cfg.disc).c_str(), 16, ui::color::inkFaint);
-        ImGui::EndGroup();
-        ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + S(84)));
-        gap(14);
-        // F2 as a key cap.
-        const ImVec2 k = ImGui::GetCursorScreenPos();
-        ImDrawList *dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(k, ImVec2(k.x + S(38), k.y + S(30)), IM_COL32(30, 50, 120, 110), S(7));
-        dl->AddRect(k, ImVec2(k.x + S(38), k.y + S(30)), ui::rgba(ui::color::cross, 0.6f), S(7), 0, S(1));
-        dl->AddText(ui::fonts.text, S(16), ImVec2(k.x + S(10), k.y + S(5)), ui::rgba(ui::color::cross), "F2");
-        ImGui::SetCursorScreenPos(ImVec2(k.x + S(50), k.y + S(3)));
-        ui::text(L("In the game, F2 opens the settings: controls, video and cheats.",
-                   "En jeu, F2 ouvre les réglages : commandes, vidéo et astuces."),
-                 18, ui::color::inkDim);
+        gap(16);
+        drawPlayerName(app);
+        gap(12);
+        const std::string disc = std::string(L("Disc: ", "Disque : ")) + fileName(app.cfg.disc);
+        ui::text(disc.c_str(), 16, ui::color::inkDim);
+        ui::text(L("Press F2 in the game for controls, video and cheats.", "En jeu, F2 ouvre les commandes, la vidéo et les astuces."), 16,
+                 ui::color::inkDim);
     }
     else
     {
@@ -1137,10 +1165,10 @@ static void drawSettings(App &app, float inner)
     VideoConfig &v = app.video;
     bool changed = false;
     const ImVec2 columns = ImGui::GetCursorPos(); // Window and Resolution on the left, Enhanced textures on the right
-    const float half = inner * 0.5f;
+    const float half = inner * 0.5f; // each column
     ui::text(L("Window", "Fenêtre"), 17, ui::color::inkFaint);
     const char *modes[3] = {"windowed", "fullscreen", "borderless"};
-    const char *modeNames[3] = {L("Windowed", "Fenêtré"), L("Full screen", "Plein écran"), L("Borderless window", "Fenêtre sans bordure")};
+    const char *modeNames[3] = {L("Windowed", "Fenêtré"), L("Full screen", "Plein écran"), L("Borderless", "Sans bordure")};
     for (int i = 0; i < 3; ++i)
     {
         if (i)
@@ -1207,25 +1235,6 @@ static void drawSettings(App &app, float inner)
     ImGui::SetCursorPos(ImVec2(columns.x + half + S(12), columns.y));
     ImGui::BeginGroup();
     drawEnhancedTextures(app, half - S(12));
-    gap(12);
-    ui::text(L("Player name", "Nom du joueur"), 17, ui::color::inkFaint);
-    ImGui::SetNextItemWidth(S(320));
-    ImGui::PushFont(ui::fonts.text, S(18));
-    const bool nameEdited = ImGui::InputText("##player_name", app.playerNameEdit, sizeof(app.playerNameEdit),
-                                             ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_CharsNoBlank);
-    ImGui::PopFont();
-    const std::string typedName = app.playerNameEdit;
-    if (nameEdited && validPlayerName(typedName))
-    {
-        app.cfg.playerName = typedName;
-        app.saveConfig();
-    }
-    if (validPlayerName(typedName))
-        ui::text(L("Saved in launcher.ini.", "Enregistré dans launcher.ini."), 15, ui::color::inkFaint);
-    else
-        ui::text(L("3 to 16 characters: A-Z, a-z, 0-9 and -, starting with a letter or a digit.",
-                   "3 à 16 caractères : A-Z, a-z, 0-9 et -, en commençant par une lettre ou un chiffre."),
-                 15, typedName.empty() ? ui::color::inkFaint : ui::color::early);
     ImGui::EndGroup();
     ImGui::SetCursorPos(ImVec2(columns.x, std::max(leftBottom, ImGui::GetItemRectMax().y - ImGui::GetWindowPos().y + ImGui::GetScrollY())));
     gap(12);
@@ -1259,7 +1268,7 @@ static void drawMaintenance(App &app, float inner)
 {
     heading(L("Maintenance", "Maintenance"));
     gap(6);
-    const float bw = S(270);
+    const float bw = S(236);
     auto row = [&](const char *label, const char *what, bool enabled, ui::Kind kind = ui::Kind::Normal)
     {
         // Fixed rows (the button's height and a small gap, more only when the text wraps): six rows fit the card at
@@ -1323,15 +1332,21 @@ static void drawFrame(App &app)
     ImGui::Begin("##root", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus);
-    drawHeader(app, W);
-    const float gutter = S(44);
-    drawTitle(gutter, S(100));
-
-    const float cardW = std::min(W - 2 * gutter, S(1040));
-    const float pad = 30;
+    drawRail(app, H);
+    // The page: open (on the background) for playing, on a plate for reading and settings.
+    const float gutter = S(46), left = S(ui::railWidth) + gutter;
+    const float cardW = std::min(W - left - gutter, S(860));
+    const bool play = app.tab == Tab::Play || app.phase == Phase::Welcome || app.phase == Phase::Incomplete;
+    const bool open = app.tab == Tab::Play && app.phase == Phase::Ready && app.built() && !app.cfg.buildPending;
+    if (play)
+        drawTitle(left, S(46));
+    const float pad = open ? 0 : 30;
     const float inner = cardW - 2 * S(pad);
-    ImGui::SetCursorScreenPos(ImVec2(gutter, S(208)));
-    ui::beginCard(cardW, pad);
+    ImGui::SetCursorScreenPos(ImVec2(left, play ? S(open ? 122 : 130) : S(46)));
+    if (open)
+        ImGui::BeginGroup();
+    else
+        ui::beginCard(cardW, pad);
     switch (app.phase)
     {
     case Phase::Incomplete:
@@ -1353,31 +1368,14 @@ static void drawFrame(App &app)
             drawReady(app, inner);
         break;
     }
-    ui::endCard();
+    if (open)
+        ImGui::EndGroup();
+    else
+        ui::endCard();
 
-    // The footer: credit to The Bozos (no link to their pages), the version.
-    ImGui::SetCursorScreenPos(ImVec2(gutter, H - S(46)));
+    // Credit to The Bozos (no link to their pages).
+    ImGui::SetCursorScreenPos(ImVec2(left, H - S(46)));
     ui::text(kCredit, 15, ui::color::inkFaint);
-    ImGui::SameLine(0, S(16));
-    std::string ver = std::string("  \xC2\xB7  Twisted Engine ") + kVersion;
-    if (*kCommit)
-        ver += std::string("  \xC2\xB7  ") + std::string(kCommit).substr(0, 10);
-    ui::text(ver.c_str(), 15, ui::color::inkFaint);
-    if (!app.whatsNew.empty())
-    {
-        ImGui::SameLine(0, S(16));
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - S(2));
-        if (ui::button(L("What's new \xE2\x80\xBA##whatsnew-footer", "Nouveautés \xE2\x80\xBA##whatsnew-footer"), ImVec2(0, 0),
-                       ui::Kind::Quiet, true, 16))
-            app.openWhatsNew = true;
-    }
-    if (app.building && app.tab != Tab::Play)
-    {
-        char buf[96];
-        std::snprintf(buf, sizeof(buf), L("Preparing\xE2\x80\xA6 %d %%", "Préparation\xE2\x80\xA6 %d %%"), static_cast<int>(app.model.fraction() * 100));
-        const float tw = ui::measure(buf, 16).x;
-        ImGui::GetWindowDrawList()->AddText(ui::fonts.text, S(16), ImVec2(W - gutter - tw, H - S(42)), ui::rgba(ui::color::cross), buf);
-    }
 
     // Esc: back to Play from the other tabs.
     if (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && app.tab != Tab::Play)
@@ -1449,7 +1447,7 @@ static void drawFrame(App &app)
             if (line.rfind("### ", 0) == 0)
             {
                 gap(4);
-                ui::text(plainMarkdown(line.substr(4)).c_str(), 19, ui::color::accent);
+                ui::text(plainMarkdown(line.substr(4)).c_str(), 19, ui::color::cross);
                 continue;
             }
             if (line.rfind("- ", 0) == 0)
@@ -1564,6 +1562,39 @@ struct Selftest
                              return true;
                          }});
         steps.push_back(shot("s6-whats-new"));
+        // The pages of a first run, with made-up progress (nothing is built or changed).
+        steps.push_back({"welcome", [](App &app, double)
+                         {
+                             ImGui::ClosePopupsOverWindow(nullptr, false);
+                             app.phase = Phase::Welcome;
+                             app.discError = L("This is not the USA disc.", "Ce n'est pas le disque américain.");
+                             app.discErrorDetail = "SCES-50360 (Europe)";
+                             return true;
+                         }});
+        steps.push_back(shot("s7-welcome"));
+        steps.push_back({"building", [](App &app, double)
+                         {
+                             app.discError.clear();
+                             app.phase = Phase::Building;
+                             app.model.startedAt = plat::now() - 95;
+                             for (size_t i = 0; i < app.model.steps.size(); ++i)
+                             {
+                                 app.model.steps[i].state = i < 5 ? BuildStep::State::Done : i == 5 ? BuildStep::State::Running : BuildStep::State::Pending;
+                                 app.model.steps[i].seconds = 7.0 * static_cast<double>(i + 1);
+                                 app.model.steps[i].percent = i == 5 ? 42 : 0;
+                             }
+                             return true;
+                         }});
+        steps.push_back(shot("s8-building"));
+        steps.push_back({"failed", [](App &app, double)
+                         {
+                             g_fr = true;
+                             app.phase = Phase::Failed;
+                             app.model.errorStep = "compile";
+                             app.model.errorMessage = "ninja: build stopped: subcommand failed (a made-up error for this test).";
+                             return true;
+                         }});
+        steps.push_back(shot("s9-failed-fr"));
         steps.push_back({"quit", [this](App &app, double)
                          {
                              say("updater: off (nothing contacts The Bozos' releases)");

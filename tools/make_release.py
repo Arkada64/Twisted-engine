@@ -18,8 +18,7 @@ What it does, from <commit> (default HEAD; only committed files count, the worki
              ImGui sources, no prebuilt recompilers). The pins of FFmpeg, Python, the library archives and the MSYS2
              packages are checked against the exported make_build_kit.py.
   launcher   launcher/ configured and built with the kit's toolchain alone (PATH = the kit and Windows), offline (the
-             kit's SDL3 and ImGui, BozoEngine's PNG writer; the Exo 2 font from --font-dir or downloaded and SHA-256
-             checked), with LAUNCHER_VERSION / LAUNCHER_COMMIT: the footer, the exe's version information.
+             kit's SDL3 and ImGui, BozoEngine's PNG writer; the fonts in launcher/fonts), with LAUNCHER_VERSION / LAUNCHER_COMMIT: the footer, the exe's version information.
   licences   LICENSES\\: each component's licence files (TMB_Recomp's own code: MIT, the repository's LICENSE;
              BozoEngine: MIT; the kit's components, the libraries and the launcher's font) and SOURCES.txt: every MSYS2
              package the kit holds files of, with its version and its source package on repo.msys2.org, FFmpeg's
@@ -84,9 +83,6 @@ def release_manifest(manifest, version):
     return manifest.replace(RECOMPLAUNCHER_DONE, b'"{install}/game/built_%s.ini"' % version.encode())
 VERSION_RE = re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$')
 MSYS2_SOURCES = 'https://repo.msys2.org/mingw/sources/'
-# The launcher's font (launcher/CMakeLists.txt pins the same commit and hash).
-EXO2_COMMIT = '1796e34455b893092713d206e7f23e3e07699f00'
-EXO2_SHA256 = '205a448676a2586f9c57c25f3d5c58ca8db7e6cf5edf7506783a010c6fe2bfb5'
 
 # Nothing derived from the game may be in a release: file names and contents that would be.
 GAME_EXTENSIONS = ('.elf', '.irx', '.iso', '.bin', '.cue', '.img', '.mdf', '.nrg', '.chd', '.pack', '.pss', '.vag',
@@ -552,14 +548,12 @@ class Release:
 
     # -- the launcher
 
-    def font_dir(self):
-        if self.args.font_dir:
-            return os.path.abspath(self.args.font_dir)
-        d = os.path.join(self.downloads, 'exo2-' + EXO2_COMMIT[:8])
-        raw = 'https://raw.githubusercontent.com/google/fonts/%s/ofl/exo2/' % EXO2_COMMIT
-        download(raw + 'Exo2%5Bwght%5D.ttf', os.path.join(d, 'Exo2[wght].ttf'), EXO2_SHA256)
-        download(raw + 'OFL.txt', os.path.join(d, 'OFL.txt'))
-        return d
+    def copy_font_licenses(self, lic):
+        """The launcher's fonts are in the source (launcher/fonts), each with its licence."""
+        d = os.path.join(lic, 'launcher-fonts')
+        os.makedirs(d)
+        for n in ('Barlow-OFL.txt', 'SpecialElite-LICENSE.txt'):
+            shutil.copy2(os.path.join(self.source, 'launcher', 'fonts', n), d)
 
     def step_launcher(self):
         build = os.path.join(self.work, 'launcher-build')
@@ -575,7 +569,6 @@ class Release:
              '-DFETCHCONTENT_FULLY_DISCONNECTED=ON',
              '-DFETCHCONTENT_SOURCE_DIR_SDL3=' + os.path.join(deps, 'sdl3-src').replace('\\', '/'),
              '-DFETCHCONTENT_SOURCE_DIR_IMGUI=' + os.path.join(deps, 'imgui-src').replace('\\', '/'),
-             '-DLAUNCHER_FONT_DIR=' + self.font_dir().replace('\\', '/'),
              '-DLAUNCHER_VERSION=' + self.version, '-DLAUNCHER_COMMIT=' + self.commit] + self.rc_flags(),
             env=env, logfile=logf)
         run([b('cmake'), '--build', build, '-j', str(self.args.jobs)], env=env, logfile=logf)
@@ -585,7 +578,6 @@ class Release:
         if local:
             raise ReleaseError('the launcher loads %s (it must be static)' % ', '.join(local))
         shutil.copy2(exe, os.path.join(self.stage, 'TMB Launcher.exe'))
-        self.launcher_fonts = os.path.join(build, 'fonts')
         log('  TMB Launcher.exe: %.1f MB, imports %s' % (os.path.getsize(exe) / 1e6, ', '.join(sorted(imports))))
 
     def rc_flags(self):
@@ -648,8 +640,7 @@ class Release:
                 os.makedirs(d, exist_ok=True)
                 for n in files:
                     shutil.copy2(os.path.join(src, n), d)
-        os.makedirs(os.path.join(lic, 'launcher-font-exo2'))
-        shutil.copy2(os.path.join(self.launcher_fonts, 'OFL.txt'), os.path.join(lic, 'launcher-font-exo2', 'OFL.txt'))
+        self.copy_font_licenses(lic)
         self.missing_licenses = missing
         self.write_sources_txt(lic)
         write_text(os.path.join(lic, 'README.txt'), LICENSES_README.format(name=self.name), crlf=True)
@@ -1118,7 +1109,6 @@ class LinuxRelease(Release):
              '-DCMAKE_BUILD_TYPE=Release', '-DFETCHCONTENT_FULLY_DISCONNECTED=ON',
              '-DFETCHCONTENT_SOURCE_DIR_SDL3=' + os.path.join(deps, 'sdl3-src'),
              '-DFETCHCONTENT_SOURCE_DIR_IMGUI=' + os.path.join(deps, 'imgui-src'),
-             '-DLAUNCHER_FONT_DIR=' + self.font_dir(),
              '-DLAUNCHER_VERSION=' + self.version, '-DLAUNCHER_COMMIT=' + self.commit], logfile=logf)
         run([cmake, '--build', build, '-j', str(self.args.jobs)], logfile=logf)
         exe = os.path.join(build, LINUX_LAUNCHER)
@@ -1155,8 +1145,7 @@ class LinuxRelease(Release):
         esrgan = os.path.join(self.kit, 'licenses', 'realesrgan')
         if os.path.isdir(esrgan):
             shutil.copytree(esrgan, os.path.join(lic, 'realesrgan'))
-        os.makedirs(os.path.join(lic, 'launcher-font-exo2'))
-        shutil.copy2(os.path.join(self.font_dir(), 'OFL.txt'), os.path.join(lic, 'launcher-font-exo2', 'OFL.txt'))
+        self.copy_font_licenses(lic)
         write_text(os.path.join(lic, 'README.txt'), LINUX_LICENSES_README.format(name=self.name))
         log('  LICENSES: %d files' % sum(len(f) for _d, _s, f in os.walk(lic)))
 
@@ -1454,7 +1443,7 @@ BozoEngine\\LICENSE    BozoEngine, the recompiler and runtime in source\\BozoEng
 kit\\                 the build kit's components: toolchain\\<MSYS2 package> (GCC, binutils, mingw-w64,
                       winpthreads, CMake, Ninja and the DLLs they load), ffmpeg\\, python\\
 libraries\\            the libraries compiled into the game and the launcher (SDL3, Dear ImGui)
-launcher-font-exo2\\   the launcher's font, Exo 2 (SIL Open Font License 1.1)
+launcher-fonts\\       the launcher's fonts, Barlow (SIL Open Font License 1.1) and Special Elite (Apache License 2.0)
 SOURCES.txt           where the source of every component is, with the exact MSYS2 source packages
 
 Twisted Metal: Black is (c) Sony Interactive Entertainment. No game files are in this download.
@@ -1574,7 +1563,7 @@ libraries/            the libraries compiled into the game and the launcher (SDL
                       kit/deps
 realesrgan/           Real-ESRGAN ncnn-vulkan and its model in kit/realesrgan (MIT, BSD-3-Clause), the
                       optional enhanced textures
-launcher-font-exo2/   the launcher's font, Exo 2 (SIL Open Font License 1.1)
+launcher-fonts/       the launcher's fonts, Barlow (SIL Open Font License 1.1) and Special Elite (Apache License 2.0)
 
 No GPL program is redistributed: the compiler, Python and FFmpeg are your system's.
 Twisted Metal: Black is (c) Sony Interactive Entertainment. No game files are in this download.
@@ -1650,8 +1639,7 @@ def main():
     ap.add_argument('--out', help='the folder for the zips and the work (outside the repository)')
     ap.add_argument('--kit', help='an existing build kit to ship (default: assembled with make_build_kit.py)')
     ap.add_argument('--msys', default='C:/msys64', help='MSYS2 (the kit\'s toolchain, its licence files)')
-    ap.add_argument('--downloads', help='download cache: the font, the MSYS2 source packages (default <out>/downloads)')
-    ap.add_argument('--font-dir', help='a folder with Exo2[wght].ttf and OFL.txt (default: downloaded, SHA-256 checked)')
+    ap.add_argument('--downloads', help='download cache: the MSYS2 source packages (default <out>/downloads)')
     ap.add_argument('--with-sources', action='store_true', help='download the MSYS2 source packages and write '
                     '<name>-sources.zip (the GPL / LGPL corresponding source, attached to the release)')
     ap.add_argument('--publish', action='store_true', help='create a DRAFT GitHub release with gh (never published, '

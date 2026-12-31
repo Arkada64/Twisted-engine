@@ -14,8 +14,8 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 #   cmake -S launcher -B build/launcher -G Ninja -DCMAKE_BUILD_TYPE=Release
 #   cmake --build build/launcher        -> build/launcher/TMB Launcher.exe, or build/launcher/tmb-launcher
 #
-# Offline (the build kit): -DFETCHCONTENT_SOURCE_DIR_SDL3=<kit>/deps/sdl3-src -DFETCHCONTENT_SOURCE_DIR_IMGUI=<kit>/deps/
-# imgui-src and -DLAUNCHER_FONT_DIR=<dir with Exo2[wght].ttf and OFL.txt>.
+# Offline (the build kit): -DFETCHCONTENT_SOURCE_DIR_SDL3=<kit>/deps/sdl3-src and -DFETCHCONTENT_SOURCE_DIR_IMGUI=<kit>/deps/
+# imgui-src.
 
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
@@ -70,30 +70,14 @@ target_compile_definitions(launcher_imgui PUBLIC IMGUI_DISABLE_DEMO_WINDOWS IMGU
 target_link_libraries(launcher_imgui PUBLIC SDL3::SDL3-static)
 target_compile_options(launcher_imgui PRIVATE -w)
 
-# The type: Exo 2 (SIL Open Font License 1.1) from google/fonts at a pinned commit, embedded as a resource with its
-# licence. Downloaded at configure time (never committed) unless LAUNCHER_FONT_DIR has the two files.
-set(LAUNCHER_FONT_COMMIT "1796e34455b893092713d206e7f23e3e07699f00")
-set(LAUNCHER_FONT_SHA256 "205a448676a2586f9c57c25f3d5c58ca8db7e6cf5edf7506783a010c6fe2bfb5")
-set(LAUNCHER_FONT_DIR "" CACHE PATH "A folder with Exo2[wght].ttf and OFL.txt (google/fonts ofl/exo2) instead of the download")
-set(_font_dir "${CMAKE_BINARY_DIR}/fonts")
-if(LAUNCHER_FONT_DIR)
-    file(COPY "${LAUNCHER_FONT_DIR}/Exo2[wght].ttf" "${LAUNCHER_FONT_DIR}/OFL.txt" DESTINATION "${_font_dir}")
-elseif(NOT EXISTS "${_font_dir}/Exo2[wght].ttf")
-    set(_raw "https://raw.githubusercontent.com/google/fonts/${LAUNCHER_FONT_COMMIT}/ofl/exo2")
-    file(DOWNLOAD "${_raw}/Exo2%5Bwght%5D.ttf" "${_font_dir}/Exo2[wght].ttf"
-        EXPECTED_HASH SHA256=${LAUNCHER_FONT_SHA256} STATUS _st)
-    file(DOWNLOAD "${_raw}/OFL.txt" "${_font_dir}/OFL.txt")
-endif()
-file(SHA256 "${_font_dir}/Exo2[wght].ttf" _got)
-if(NOT _got STREQUAL LAUNCHER_FONT_SHA256)
-    message(FATAL_ERROR "Exo2[wght].ttf: SHA-256 ${_got}, expected ${LAUNCHER_FONT_SHA256} (google/fonts ${LAUNCHER_FONT_COMMIT})")
-endif()
-# windres does not like brackets in names.
-configure_file("${_font_dir}/Exo2[wght].ttf" "${_font_dir}/exo2.ttf" COPYONLY)
+# The type: Barlow (SIL Open Font License 1.1) and Special Elite (Apache License 2.0), from google/fonts, in fonts/ with their
+# licences and embedded as resources.
+set(LAUNCHER_TEXTFONT "${CMAKE_CURRENT_SOURCE_DIR}/fonts/Barlow-Medium.ttf")
+set(LAUNCHER_HEADFONT "${CMAKE_CURRENT_SOURCE_DIR}/fonts/SpecialElite-Regular.ttf")
+set(LAUNCHER_OFL "${CMAKE_CURRENT_SOURCE_DIR}/fonts/Barlow-OFL.txt")
 
-# The icon: Twisted Metal: Black's variant of The Bozos' logo, the clown with its head on fire
-# (docs/branding/tmb_icon_1024.png, drawn by `python docs/branding/make_logo.py tmb`), as a multi-size .ico (16 to 256 px).
-set(_icon "${CMAKE_CURRENT_SOURCE_DIR}/tmb.ico")
+# The icon: a tyre in front of a fire, drawn by launcher/make_icon.py (16 to 256 px).
+set(_icon "${CMAKE_CURRENT_SOURCE_DIR}/twisted.ico")
 
 # The release's version and source commit (tools/make_release.py passes them): shown in the footer, compared with
 # GitHub's latest release by the update check, in the exe's version information. "dev" builds skip the check at start.
@@ -108,8 +92,6 @@ if(LAUNCHER_VERSION MATCHES "^v?([0-9]+)[.]([0-9]+)[.]([0-9]+)")
 endif()
 list(JOIN LAUNCHER_VERSION_NUMBERS "," LAUNCHER_FILEVERSION)
 
-set(LAUNCHER_EXO2 "${_font_dir}/exo2.ttf")
-set(LAUNCHER_OFL "${_font_dir}/OFL.txt")
 set(LAUNCHER_SOURCES src/main.cpp src/ui.cpp src/window.cpp src/build_model.cpp src/config.cpp
     "${LAUNCHER_BOZO_DIR}/runtime/render/png_write.cpp")
 
@@ -117,7 +99,7 @@ if(WIN32)
     set(LAUNCHER_ICON "${_icon}")
     set(LAUNCHER_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/launcher.manifest")
     configure_file(launcher.rc.in "${CMAKE_BINARY_DIR}/launcher.rc" @ONLY)
-    set_source_files_properties("${CMAKE_BINARY_DIR}/launcher.rc" PROPERTIES OBJECT_DEPENDS "${_icon};${LAUNCHER_EXO2};${LAUNCHER_MANIFEST}")
+    set_source_files_properties("${CMAKE_BINARY_DIR}/launcher.rc" PROPERTIES OBJECT_DEPENDS "${_icon};${LAUNCHER_TEXTFONT};${LAUNCHER_HEADFONT};${LAUNCHER_MANIFEST}")
     enable_language(RC)
 
     add_executable(tmb_launcher WIN32 ${LAUNCHER_SOURCES} src/platform_win.cpp "${CMAKE_BINARY_DIR}/launcher.rc")
@@ -132,8 +114,8 @@ else()
     add_executable(tmb_launcher ${LAUNCHER_SOURCES} src/platform_linux.cpp)
     set_target_properties(tmb_launcher PROPERTIES OUTPUT_NAME "tmb-launcher")
     set_source_files_properties(src/platform_linux.cpp PROPERTIES
-        COMPILE_DEFINITIONS "TMB_EXO2_FILE=\"${LAUNCHER_EXO2}\";TMB_OFL_FILE=\"${LAUNCHER_OFL}\""
-        OBJECT_DEPENDS "${LAUNCHER_EXO2};${LAUNCHER_OFL}")
+        COMPILE_DEFINITIONS "TMB_TEXTFONT_FILE=\"${LAUNCHER_TEXTFONT}\";TMB_HEADFONT_FILE=\"${LAUNCHER_HEADFONT}\";TMB_OFL_FILE=\"${LAUNCHER_OFL}\""
+        OBJECT_DEPENDS "${LAUNCHER_TEXTFONT};${LAUNCHER_HEADFONT};${LAUNCHER_OFL}")
     find_package(Threads REQUIRED)
     target_link_libraries(tmb_launcher PRIVATE launcher_imgui Threads::Threads ${CMAKE_DL_LIBS})
     target_link_options(tmb_launcher PRIVATE -static-libstdc++ -static-libgcc -s)

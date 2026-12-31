@@ -1,10 +1,11 @@
-// TMB Launcher's resources: its icon (TMB's variant of The Bozos' logo, launcher/tmb.ico; GLFW_ICON is the name GLFW gives the
-// window's class, so the window and the taskbar show it too), the Exo 2 font and its licence, and version information.
+// TMB Launcher's resources: its icon (launcher/twisted.ico; GLFW_ICON is the name GLFW gives the
+// window's class, so the window and the taskbar show it too), the two fonts and a licence, and version information.
 #include <winver.h>
 
 GLFW_ICON ICON "@LAUNCHER_ICON@"
 1 24 "@LAUNCHER_MANIFEST@"
-EXO2 RCDATA "@LAUNCHER_EXO2@"
+TEXTFONT RCDATA "@LAUNCHER_TEXTFONT@"
+HEADFONT RCDATA "@LAUNCHER_HEADFONT@"
 OFL RCDATA "@LAUNCHER_OFL@"
 
 VS_VERSION_INFO VERSIONINFO
@@ -17,9 +18,9 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "The Bozos"
-            VALUE "FileDescription", "TMB Launcher"
-            VALUE "ProductName", "Twisted Metal: Black PC port (TMB_Recomp), by boubou666 & Arzaroth"
+            VALUE "CompanyName", "Twisted Engine"
+            VALUE "FileDescription", "Twisted Engine Launcher"
+            VALUE "ProductName", "Twisted Engine, built on TMB_Recomp by The Bozos"
             VALUE "InternalName", "TMB Launcher"
             VALUE "OriginalFilename", "TMB Launcher.exe"
             VALUE "FileVersion", "@LAUNCHER_VERSION@"
