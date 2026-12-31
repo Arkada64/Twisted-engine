@@ -26,6 +26,8 @@ under "Unreleased" as they land, then move them under the new version's heading 
   switching Widescreen in its PC SETTINGS shows at once.
 - Resuming from the pause no longer shows its text on an empty picture for a frame.
 - Online: the pause of any player but the first shows the match behind it instead of black.
+- Online: a sound played on one PC only no longer puts the PCs out of step for a moment in a match (one resend of the
+  game's state, at about 90 seconds in the test session).
 
 ## [0.13.1] - 2026-12-30
 

@@ -9,6 +9,7 @@
 // (the guest code there never stops and its time stays on the copy: BozoEngine kernel.md section 3b), the PC's own view
 // gets the one-player viewport (viewDef 0: 640 x 224, focal 608) and is updated and drawn; every byte of guest memory
 // it wrote is then put back. The game's memory and clock are untouched by it. The particles get a second such pass.
+// The drawing also sends sounds, to the sound driver, whose state is outside that memory: a pass sends none (install).
 //
 // TMB_OWN_PASS=0: the earlier behaviour (the split screen's own quarter, enlarged). TMB_OWN_PASS_VIEW=n: a test outside
 // a session, this PC showing view n. TMB_OWN_PASS_LENS=0: the own view with the game's quarter lens. TMB_OWN_PASS_TIMING:
@@ -551,6 +552,28 @@ namespace tmb::ownpass
                 save = draw = restore = pages = faulted = 0, passes = 0;
             }
         }
+    }
+
+    namespace
+    {
+        // The sound driver's routines, which nothing of a pass may reach: a sound played there took a voice on this PC
+        // only, and the voices' handles, in the game's memory, then differed between the PCs. The game's own drawing of
+        // the views sends the same sounds. A pass gets 0, as from a driver with no voice left.
+        template <void (*Original)(uint8_t *, R5900Context *, PS2Runtime *)>
+        void notInPass(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (!g_inPass)
+                return tmb::original(Original, rdram, ctx, runtime);
+            SET_GPR_U32(ctx, 2, 0);
+            ctx->pc = getRegU32(ctx, 31); // jr $ra
+        }
+    }
+
+    void install(tmb::Registry &runtime)
+    {
+        runtime.registerFunction(0x1bae00u, &notInPass<snd_FlushSoundCommands_0x1bae00>);
+        runtime.registerFunction(0x1bbfc0u, &notInPass<snd_SendIOPCommandAndWait_0x1bbfc0>);
+        runtime.registerFunction(0x1bc188u, &notInPass<snd_SendIOPCommandNoWait_0x1bc188>);
     }
 
     // hier__Fi(view) is about to run on the game thread: at the frame's first view, the own view's scene.

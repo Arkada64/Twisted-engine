@@ -24,6 +24,7 @@ namespace tmb::ownpass
     bool inPass();
     int localView();
     bool ownLayout(Layout &layout);
+    void install(tmb::Registry &runtime);
     void beforeHier(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void withOwnLens(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, void (*body)(uint8_t *, R5900Context *, PS2Runtime *));
 }
