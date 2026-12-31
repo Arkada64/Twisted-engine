@@ -1063,11 +1063,44 @@ namespace tmb::twod
             }
             return frame;
         }
-        void showOnCircuit2(const bozo::render::Texture &picture)
+        // The films' first column is darker than the rest (the last of a few too): unseen at a 4:3 screen's edge, a line
+        // across the wider picture. Such a border column takes the one inside it.
+        std::shared_ptr<const bozo::render::Texture> withoutDarkEdges(const bozo::render::Texture &picture)
+        {
+            auto even = std::make_shared<bozo::render::Texture>(picture);
+            const uint32_t width = picture.width, height = picture.height;
+            if (width < 16u)
+                return even;
+            const auto light = [&](uint32_t x)
+            {
+                uint64_t sum = 0;
+                for (uint32_t y = 0; y < height; ++y)
+                {
+                    const uint32_t c = picture.rgba[y * width + x];
+                    sum += (c & 0xffu) + ((c >> 8) & 0xffu) + ((c >> 16) & 0xffu);
+                }
+                return sum;
+            };
+            for (const bool right : {false, true})
+            {
+                const auto column = [&](uint32_t in) { return right ? width - 1u - in : in; };
+                const uint64_t inside = light(column(4u));
+                uint32_t dark = 0;
+                while (dark < 3u && light(column(dark)) * 4u < inside * 3u)
+                    ++dark;
+                for (uint32_t in = 0; in < dark; ++in)
+                    for (uint32_t y = 0; y < height; ++y)
+                        even->rgba[y * width + column(in)] = picture.rgba[y * width + column(dark)];
+            }
+            return even;
+        }
+        void showOnCircuit2(const bozo::render::Texture &shown)
         {
             constexpr uint32_t kFrameHeight = 448u;
             g_menuPictureWidth = tmb::widescreen::menuWidth();
             const uint32_t kFrameWidth = (static_cast<uint32_t>(g_menuPictureWidth + 0.5f) + 1u) & ~1u;
+            const auto even = kFrameWidth > 640u ? withoutDarkEdges(shown) : nullptr;
+            const bozo::render::Texture &picture = even ? *even : shown;
             auto frame = kFrameWidth > 640u ? widePicture(picture, kFrameWidth, kFrameHeight)
                                             : std::make_shared<std::vector<uint32_t>>(static_cast<size_t>(kFrameWidth) * kFrameHeight, 0x80000000u);
             const uint32_t width = std::min(picture.width, 640u), height = std::min(picture.height, kFrameHeight);

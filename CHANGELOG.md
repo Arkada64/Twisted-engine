@@ -15,6 +15,8 @@ under "Unreleased" as they land, then move them under the new version's heading 
 ### Changed
 - Widescreen: the menus, movies and loading screens fill the screen too. Their picture keeps its shape in the middle and
   goes on, blurred and darker, to the sides.
+- Widescreen: a level's intro shows the driver's whole head, not the half a 4:3 screen has room for; the sign, the words and
+  the head slide in from the screen's edge; the LOADING wall covers the whole screen.
 
 ### Fixed
 - Widescreen: the messages at the top of a match (KILL 7 ENEMIES TO ADVANCE) are in the middle again, not cut at the right.
