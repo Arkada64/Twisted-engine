@@ -27,8 +27,14 @@
 namespace tmb::widescreen
 {
     float screenWidth();
+    float menuWidth();
     float pictureShape();
     void showPictureShape(float aspect);
+}
+
+namespace tmb::native
+{
+    float menuSides();
 }
 
 namespace tmb::twod
@@ -100,7 +106,13 @@ namespace tmb::native
         {
             float clip[4];
             if (g_rdram && tmb::twod::viewClip(g_rdram, clip))
+            {
+                // A menu's things pass its 640: a level intro's driver, whose head the 4:3 screen shows half of. In a
+                // wider picture they are cut at its sides.
+                if (const float past = menuSides(); past > 0.0f && clip[2] - clip[0] >= 640.0f)
+                    clip[0] -= past, clip[2] += past;
                 bozo::render::Renderer::instance().setClip(clip[0], clip[1], clip[2], clip[3]);
+            }
             else
                 bozo::render::Renderer::instance().clearClip();
         }
@@ -196,6 +208,9 @@ namespace tmb::native
     }
 
     void setGuestMemory(const uint8_t *rdram) { g_rdram = rdram; }
+
+    // How much wider than the game's 640 a menu's picture is, on each side (0: 4:3, or no menu now).
+    float menuSides() { return g_rdram && shellMenus() ? std::max(0.0f, (tmb::widescreen::menuWidth() - 640.0f) * 0.5f) : 0.0f; }
 
     bool enabled()
     {

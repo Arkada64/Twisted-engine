@@ -69,7 +69,7 @@ namespace tmb::widescreen
         constexpr uint32_t kViews = 0x004DFCD0u, kNumViews = 0x004FBC44u, kViewTweakSetFov = 0x001FDEA0u,
                            kViewDef0 = 0x004DEF80u, kDisplayDialog = 0x00163500u, kHudPositionCall = 0x0015BD20u, kHudUpdateCall = 0x0015BD40u,
                            kFontPrintXY = 0x001C44A8u, kFontPrintCenteredXY = 0x001C44D8u,
-                           kClosestEnemyInfo = 0x00140098u;
+                           kClosestEnemyInfo = 0x00140098u, kCharBlurb = 0x0019ded0u;
         constexpr uint32_t kViewFovH = 0x004FBC04u, kHuds = 0x001ABE50u, kHudStride = 0xA00u, kRadarOffset = 0x810u,
                            kWeaponOffset = 0x820u;
         constexpr uint16_t kNarrow = 640;
@@ -87,6 +87,7 @@ namespace tmb::widescreen
             return 0.0f;
         }
 
+        float g_blurbShift = 0.0f; // how much further right the driver's words being printed go (a level intro)
         bool g_inTargetName = false; // in Hud::updateClosestEnemyInfo (below)
         std::atomic<float> g_shape{0.0f}; // the shape of the widened views now (0: none)
         std::atomic<float> g_menuShape{0.0f}; // the shape the shell's menus are shown in now (0: 4:3, or not in the menus)
@@ -237,9 +238,11 @@ namespace tmb::widescreen
             g_pausing = true, g_pauseIdle = 0;
     }
     // How far right of its 640 layout text drawn now goes, in GS pixels: a pause's to the middle, the target's name with
-    // the radar's panel when the HUD is kept within a narrower shape than the picture.
+    // the radar's panel when the HUD is kept within a narrower shape than the picture, a level intro's words on their way in.
     float textShift()
     {
+        if (g_blurbShift != 0.0f)
+            return g_blurbShift;
         if (!wide())
             return 0.0f;
         const float width = widthOf(g_shape.load(std::memory_order_relaxed));
@@ -266,6 +269,16 @@ namespace tmb::widescreen
     {
         const float shape = g_menuShape.load(std::memory_order_relaxed);
         return shape > 0.0f ? exactWidth(shape) : static_cast<float>(kNarrow);
+    }
+
+    // A level intro's things slide in from just past the 640's right edge: in a wider picture they would appear in the
+    // middle of its side. How much further out they are shown: `out` the middle's distance past that edge, `start` where
+    // the game starts it, `half` half its width. All of it at the start (just past the wide picture's side), none at the edge.
+    float slideShift(float out, float start, float half)
+    {
+        constexpr float kSettled = 16.0f;
+        const float t = std::clamp((out - kSettled) / (start - kSettled), 0.0f, 1.0f);
+        return std::max(0.0f, (menuWidth() - static_cast<float>(kNarrow)) * 0.5f + half + 8.0f - start) * t * t;
     }
 
     // At a frame's end: in a match (`match`), the views widened or narrowed as the setting and the layout want; at
@@ -435,6 +448,13 @@ namespace tmb::widescreen
             tmb::original(updateClosestEnemyInfo__3Hudi_0x140098, rdram, ctx, runtime);
             g_inTargetName = false;
         }
+        // levelLoadCharBlurb(level, page, x): the driver's words, centred at x, from 960 to 320.
+        void charBlurbOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            g_blurbShift = slideShift(ctx->f[12] - static_cast<float>(kNarrow), 314.0f, 150.0f);
+            tmb::original(levelLoadCharBlurb__Fiif_0x19ded0, rdram, ctx, runtime);
+            g_blurbShift = 0.0f;
+        }
         // fontSpritePrintXY / CenteredXY (font, x, y, text) from Hud::Update: x from its 640 layout, moved with its cluster.
         void shiftHudText(R5900Context *ctx)
         {
@@ -466,6 +486,7 @@ namespace tmb::widescreen
         runtime.registerFunction(kHudPositionCall, &updateHudPositionOverride);
         runtime.registerFunction(kHudUpdateCall, &hudUpdateOverride);
         runtime.registerFunction(kClosestEnemyInfo, &closestEnemyInfoOverride);
+        runtime.registerFunction(kCharBlurb, &charBlurbOverride);
         runtime.registerFunction(kFontPrintXY, &fontPrintXYOverride);
         runtime.registerFunction(kFontPrintCenteredXY, &fontPrintCenteredXYOverride);
     }
