@@ -8426,6 +8426,8 @@ TMB_WAITS(0x1944b0);
 // uiAmbient, uiDifficulty and uiControls (4 words) copied to their _restore copies; uiVibrator's words 1 and 2 are
 // stored back onto themselves (as the code does); options_main_line = displayResetValues = 0. s0 0x50, then shellHi's
 // 0x18000; s2 1; t0 / a3 shell.
+// Ours: MULTIPLAYER opens with one controller, because it also leads to online and LAN play. Split screen asks for the others itself.
+static constexpr bool kMultiplayerNeedsPad2 = false;
 TMB_ROUTINE(0x1900f8, "uiTitle_Main__Fv", calls, none)
 {
     uint32_t choiceAt2;
@@ -8612,7 +8614,7 @@ pad0Checked:
             if (call.callGuest(8, kInputIsCtlAvailable, kPad1Checked, {argIn64(a0, call.reg64(v0)), argIn(a1, 1)})) return;
         pad1Checked:
             call.leave(v1, sdata->down_btn);
-            if (padAvailable.full() != 0)
+            if (!kMultiplayerNeedsPad2 || padAvailable.full() != 0)
                 goto readMove;
              if (call.callGuest(8, kTimerGetFieldCount, kPad1Timed)) return;
         pad1Timed:
@@ -8910,7 +8912,7 @@ notMove:
 choice3Pad1:
     if (call.callGuest(8, kInputIsCtlAvailable, kChoice3Pad1Checked, {argIn64(a0, call.reg64(v0)), argIn(a1, 1)})) return;
 choice3Pad1Checked:
-    if (call.reg64(v0) == 0)
+    if (kMultiplayerNeedsPad2 && call.reg64(v0) == 0)
     {
         call.leave(v0, sdata->shell);
     }

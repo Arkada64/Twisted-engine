@@ -65,6 +65,11 @@ namespace tmb::menu
     void install(tmb::Registry &runtime);
 }
 
+namespace tmb::multiplayer
+{
+    void install(tmb::Registry &runtime);
+}
+
 namespace tmb::widescreen
 {
     void update(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, bool match);
@@ -1206,6 +1211,7 @@ namespace
         runtime.registerFunction(kMtapGetConnection, &mtapGetConnection);
         tmb::cheats::install(runtime); // TMB_NO_AI, infinite health / ammo / energy, weak enemies (runtime/tmb_cheats.cpp)
         tmb::menu::install(runtime); // PC SETTINGS in the game's Options screen (runtime/tmb_menu.cpp)
+        tmb::multiplayer::install(runtime); // MULTIPLAYER's page: ONLINE / LAN / SPLIT SCREEN (runtime/tmb_multiplayer.cpp)
         tmb::widescreen::install(runtime); // the dialogs over a widescreen match back at 640 (runtime/tmb_widescreen.cpp)
         if (const char *fx = std::getenv("TMB_FX_TEST"); fx && *fx)
         {
