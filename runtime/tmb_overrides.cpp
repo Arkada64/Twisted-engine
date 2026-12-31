@@ -15,7 +15,7 @@
 
 namespace tmb::graphics { void install(Registry &); }
 namespace tmb::motionBlur { void install(Registry &); }
-namespace tmb::ownpass { void beforeHier(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime); }
+namespace tmb::ownpass { void install(Registry &); void beforeHier(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime); }
 namespace tmb::stackSwitch { void install(Registry &); }
 namespace tmb::math { void install(Registry &); }
 namespace tmb::hierarchy { void install(Registry &); }
@@ -1167,6 +1167,7 @@ namespace
             runtime.registerFunction(address, &returnZero);
         runtime.registerFunction(kVblankHandler, &vblankHandlerOverride);
         runtime.registerFunction(kHier, &hierOverride);
+        tmb::ownpass::install(runtime); // online: the own view's pass plays no sound of its own
         tmb::native::install();          // TMB_NATIVE
         tmb::textures::install(runtime); // the textures from the offline texture pack for the native renderer
         tmb::twod::install(runtime);     // the 2D builders rewritten natively (runtime/tmb_2d.cpp)
