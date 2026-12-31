@@ -12,16 +12,19 @@ struct LauncherConfig
 {
     std::string disc;          // the disc image the player picked
     std::string language;      // "en", "fr" ("" = Windows' language)
+    std::string playerName;    // the player's name (3 to 16 characters: A-Z a-z 0-9 -, starting with a letter or digit)
     bool motion = true;        // the background's animation
     bool buildPending = false; // a build started and did not finish (resumes)
     bool built = false;        // the last build finished
     double lastBuildSeconds = 0;  // the last finished build, all its runs (a stop and a resume: both)
     double pendingSeconds = 0;    // the runs of the unfinished build so far (stopped, failed)
-    bool updateCheck = true;      // ask GitHub for a newer release at start
 
     bool load(const std::string &file);
     bool save(const std::string &file) const;
 };
+
+// Our player name rule: 3 to 16 characters, A-Z a-z 0-9 and -, starting with a letter or a digit. No accounts yet.
+bool validPlayerName(const std::string &name);
 
 struct VideoConfig
 {

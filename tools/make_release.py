@@ -61,9 +61,8 @@ import urllib.request
 import zipfile
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-REPO = 'TheBozos/TMB_Recomp'
-ENGINE_REPO = 'TheBozos/BozoEngine'
-ENGINE_DIR = 'BozoEngine'  # the release cmake/bozo_engine.json pins
+REPO = 'Arkada64/Twisted-engine'  # our fork (public name; nothing is pushed without Ark's word)
+ENGINE_DIR = 'BozoEngine'  # our engine tree, bundled into source/BozoEngine
 NAME = 'TMB_Recomp'
 # The BozoEngine build: its zips are <NAME>-<version>-bozo(.zip, -sources.zip) and the folder in them TOP, so they
 # sit beside the fork build's (<NAME>-<version>.zip, folder TMB_Recomp) on a release page and on a player's disk.
@@ -429,16 +428,34 @@ class Release:
         rmtree(self.stage)
         os.makedirs(self.source)
         extract_tar_stream([find_git(), 'archive', '--format=tar', self.commit], self.source, ROOT)
+        # Our BozoEngine tree (never The Bozos' release): BOZO_ENGINE_DIR, ../BozoEngine beside this repository, or
+        # BozoEngine/ in this checkout when it is ours. A git checkout is exported at HEAD (commit first); a plain
+        # source tree is copied without VCS data.
+        engine = None
+        for cand in (os.environ.get('BOZO_ENGINE_DIR'), os.path.join(os.path.dirname(ROOT), ENGINE_DIR),
+                     os.path.join(ROOT, ENGINE_DIR)):
+            if not cand or not os.path.isfile(os.path.join(cand, 'CMakeLists.txt')):
+                continue
+            if not os.path.exists(os.path.join(cand, '.git')) and os.path.isfile(os.path.join(cand, '.release')):
+                continue  # The Bozos' downloaded release, not our engine
+            engine = os.path.abspath(cand)
+            break
+        engine_dest = os.path.join(self.source, ENGINE_DIR)
+        if engine is None:
+            raise ReleaseError('no BozoEngine tree: set BOZO_ENGINE_DIR, or put our checkout at ../BozoEngine')
+        if os.path.exists(os.path.join(engine, '.git')):
+            if git('status', '--porcelain', cwd=engine):
+                raise ReleaseError('our BozoEngine tree has uncommitted changes: commit them first (%s)' % engine)
+            version = git('describe', '--tags', '--always', cwd=engine)
+            self.engine_version = version[1:] if version[:1] in 'vV' else version
+            extract_tar_stream([find_git(), 'archive', '--format=tar', 'HEAD'], engine_dest, engine)
+        else:
+            shutil.copytree(engine, engine_dest,
+                            ignore=shutil.ignore_patterns('.git', '.release', 'build', '__pycache__'))
+            self.engine_version = 'ours'
         with open(os.path.join(self.source, 'cmake', 'bozo_engine.json'), encoding='utf-8') as f:
-            self.engine_version = json.load(f)['version']
-        cmake = shutil.which('cmake')
-        if not cmake and os.path.isfile(os.path.join(self.args.msys, 'ucrt64', 'bin', 'cmake.exe')):
-            cmake = os.path.join(self.args.msys, 'ucrt64', 'bin', 'cmake.exe')
-        if not cmake:
-            raise ReleaseError('no cmake on PATH: it fetches the BozoEngine release (cmake/bozo_engine_fetch.cmake)')
-        os.makedirs(self.downloads, exist_ok=True)
-        run([cmake, '-DBOZO_ENGINE_DOWNLOADS=' + self.downloads, '-P',
-             os.path.join(self.source, 'cmake', 'bozo_engine_fetch.cmake')])
+            base_version = json.load(f)['version']
+            log('  our BozoEngine %s (upstream base %s)' % (self.engine_version, base_version))
         # The list of the source's files: tmb_build removes the ones a newer release unzipped over this one no longer
         # has (CMake globs runtime/*.cpp: a deleted file left behind would still be compiled).
         files = sorted(os.path.relpath(os.path.join(d, n), self.source).replace('\\', '/')
@@ -667,7 +684,7 @@ class Release:
             'TMB_Recomp (source\\, this release\'s code; MIT, LICENSES\\TMB_Recomp)',
             '  https://github.com/%s/tree/%s' % (REPO, self.commit),
             'BozoEngine, the recompiler and runtime the game is built on (source\\BozoEngine; MIT, LICENSES\\BozoEngine)',
-            '  https://github.com/%s/releases/tag/v%s' % (ENGINE_REPO, self.engine_version),
+            '  our tree: %s, based on The Bozos\' BozoEngine (https://github.com/TheBozos/BozoEngine)' % self.engine_version,
             '  The whole source is in source\\ already, the launcher\'s too (source\\launcher).',
             '',
             'The build kit (kit\\) redistributes these programs and libraries unmodified. Their corresponding source:',

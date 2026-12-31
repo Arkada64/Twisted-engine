@@ -13,8 +13,8 @@
 // --hidden: a test run that shows nothing (the window is never shown; --capture-frames reads the game's offscreen
 // picture). --capture-scene: captures read that picture (no overlays) in a shown window too.
 //
-// The user folder (%APPDATA%\TMB_Recomp, as the fork's TMB; PS2X_USER_DIR overrides it) holds input.ini, the memory
-// cards (mc0, mc1; --card-dir overrides) and the logs (logs/TMB_Recomp.log). Without --elf the game data is looked for
+// The user folder (%APPDATA%\TwistedEngine; PS2X_USER_DIR overrides it) holds input.ini, the memory
+// cards (mc0, mc1; --card-dir overrides) and the logs (logs/TwistedEngine.log). Without --elf the game data is looked for
 // as the fork's TMB did (<exe>/game/SCUS_971.01, then the same in the user folder).
 //
 // Milestone M4, as the fork's TMB: F2 the settings window (Controls: input.ini; Video: video.ini in the user folder,
@@ -32,8 +32,6 @@
 #include "tmb_state.h"
 #include "tmb_host.h"
 #include "tmb_menu.h"
-#include "tmb_netplay.h"
-#include "bozo/net/netplay_tab.h"
 #include "tmb_port.h"
 #include "tmb/decomp/routine.h"
 
@@ -62,11 +60,11 @@
 
 int main(int argc, char **argv)
 {
-    // The fork's TMB identity (its PS2X_APP_* CMake values): the same user folder, so the cards and input.ini carry over.
+    // Our identity: our own user folder, separate from The Bozos' TMB_Recomp saves and settings.
     bozo::app::Identity identity;
     identity.title = "Twisted Metal: Black";
-    identity.folder = "TMB_Recomp";
-    identity.xdgFolder = "tmb_recomp";
+    identity.folder = "TwistedEngine";
+    identity.xdgFolder = "twisted_engine";
     identity.bootElf = "SCUS_971.01";
     identity.dataFolder = "game";
     bozo::app::setIdentity(identity);
@@ -88,15 +86,11 @@ int main(int argc, char **argv)
     int width = 0, height = 0;
     bool fullscreen = false;
     float renderScale = 0.0f;
-    bozo::net::CommandLine net; // --net-host / --net-join ... (bozo/net/lockstep.h), else the Online tab
     for (int k = 1; k < argc; ++k)
     {
         const std::string a = argv[k];
         auto value = [&]() -> std::string { return k + 1 < argc ? argv[++k] : ""; };
-        if (net.consume(a, value))
-        {
-        }
-        else if (a == "--elf")
+        if (a == "--elf")
             opt.elf = value();
         else if (a == "--iso")
             opt.iso = value();
@@ -162,8 +156,7 @@ int main(int argc, char **argv)
             std::fprintf(stderr, "usage: tmb [--iso image] [--elf path] [--card-dir dir] [--width w] [--height h] [--fullscreen] "
                                  "[--no-vsync] [--render-scale s] [--capture-dir dir] [--capture-frames n,n,...] [--quit-after n] [--hidden] [--capture-scene] "
                                  "[--pad-script [n=]file]... [--print] [--no-sound] [--audio-latency ms] [--audio-stats] [--wav file] "
-                                 "[--save-state file --save-state-at n] [--load-state file [--load-state-at n]] "
-                                 "[--net-host [port] | --net-join addr] [--net-delay n] [--net-slot n]\n");
+                                 "[--save-state file --save-state-at n] [--load-state file [--load-state-at n]]\n");
             return 2;
         }
     }
@@ -258,17 +251,8 @@ int main(int argc, char **argv)
         scripted = scripted || !script.empty();
     if (!scripted)
         host.libraries().pad.input = &pad;
-    // Online play (tmb_netplay.h): the settings window's Online tab, or the command line's --net-host / --net-join.
-    bozo::net::Lockstep lockstep(host, tmb::netplay::options(opt, net, [](const std::string &line) {
-                                     std::fprintf(stderr, "[net] %s\n", line.c_str());
-                                     bozo::app::notify(line);
-                                 }, bozo::app::showWaiting));
-    if (!net.start(lockstep, error))
-    {
-        std::fprintf(stderr, "tmb: online: %s\n", error.c_str());
-        return 2;
-    }
-    bozo::net::registerNetplayTab(lockstep);
+    // The Bozos' online play (the Online tab and --net-* switches) is out of sight in this fork: our own online play
+    // comes later. Save states and the deterministic run stay as they are.
     const std::string pads = scripted ? std::string("the scripts") : "the PC's devices (" + bozo::app::input::configPath() + ")";
     std::fprintf(stderr, "tmb: user folder %s, memory cards in %s, pads from %s\n", bozo::app::userDirectory().string().c_str(),
                  opt.cardDir.empty() ? "memory" : opt.cardDir.c_str(), pads.c_str());
@@ -293,7 +277,6 @@ int main(int argc, char **argv)
     {
         tmb::scene::Binding scene(&d.runtime());
         const uint64_t frames = host.run();
-        lockstep.finish(); // the other players take the last inputs, then this one leaves
         if (device.isOpen())
         {
             const bozo::app::AudioDevice::Stats a = device.stats();

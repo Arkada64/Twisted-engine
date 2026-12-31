@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """tmb_build: from the player's own Twisted Metal: Black disc (USA, SCUS-97101) to a game folder that runs, in one
 command. Nothing derived from the game is distributed: the disc's files, the generated code, the packs and the
-executable are all made here, on the player's PC. The game is built on BozoEngine (the release cmake/bozo_engine.json
-pins, in BozoEngine/: a release's source has it, a git checkout fetches it; --engine <dir> for another tree).
+executable are all made here, on the player's PC. The game is built on our BozoEngine tree (a fork of The Bozos' BozoEngine: ../BozoEngine beside this repository, or
+BozoEngine/ in our release source folder; --engine <dir> or BOZO_ENGINE_DIR for another tree).
 
   python tools/tmb_build.py --disc "Twisted Metal - Black (USA).iso" --out D:/TMB
   python tools/tmb_build.py --disc D:/TMB_Recomp/game_us --out D:/TMB          (an extracted disc folder)
@@ -143,19 +143,33 @@ def progress_line(parts):
     return 'progress %.3f %s%s' % (min(done, 0.999), STEP_TITLES[step], ' (%d%%)' % pct if parts[0] == 'PERCENT' else '')
 
 
+def parent_engine(path):
+    """True for our engine tree: a checkout (.git) or our bundled release source (no upstream .release marker)."""
+    if not os.path.isfile(os.path.join(path, 'CMakeLists.txt')):
+        return False
+    return os.path.exists(os.path.join(path, '.git')) or not os.path.isfile(os.path.join(path, '.release'))
+
+
+def default_engine():
+    """Our BozoEngine tree: BozoEngine/ in a release source folder or checkout of ours, else ../BozoEngine."""
+    local = os.path.join(ROOT, 'BozoEngine')
+    sibling = os.path.join(os.path.dirname(ROOT), 'BozoEngine')
+    if parent_engine(local):
+        return local
+    if os.path.isfile(os.path.join(sibling, 'CMakeLists.txt')):
+        return sibling
+    return local
+
+
 def load_engine(path=None):
-    """BozoEngine's tree (--engine, else the pinned release, fetched in a git checkout) and its disc reader."""
+    """Our BozoEngine tree (--engine, BOZO_ENGINE_DIR, BozoEngine/ in the source folder, or ../BozoEngine) and its disc
+    reader. Nothing is downloaded: The Bozos' engine release is never fetched by this fork."""
     global ENGINE, ps2_disc
-    if path:
-        ENGINE = os.path.abspath(path)
+    ENGINE = os.path.abspath(path or os.environ.get('BOZO_ENGINE_DIR') or default_engine())
     tools = os.path.join(ENGINE, 'tools', 'native_pack')
-    fetch = os.path.join(ROOT, 'cmake', 'bozo_engine_fetch.cmake')
-    if not path and os.path.exists(os.path.join(ROOT, '.git')) and shutil.which('cmake'):
-        # A checkout follows cmake/bozo_engine.json (nothing is downloaded while BozoEngine/.release matches it).
-        subprocess.run([shutil.which('cmake'), '-P', fetch], check=False)
     if not os.path.isfile(os.path.join(tools, 'ps2_disc.py')):
-        raise SystemExit('ERROR verify BozoEngine is missing (%s): the release is incomplete, or in a git checkout run '
-                         '"cmake -P cmake/bozo_engine_fetch.cmake"' % ENGINE)
+        raise SystemExit('ERROR verify our BozoEngine tree is missing (%s): put our checkout at ../BozoEngine beside '
+                         'this repository, in BozoEngine/ in a release source folder, or pass --engine <dir>' % ENGINE)
     sys.path.insert(0, tools)
     import ps2_disc as module  # noqa: E402
     ps2_disc = module
@@ -1033,7 +1047,7 @@ def main():
     ap.add_argument('--game', help='the game folder to stage (default: <out>/TMB)')
     ap.add_argument('--check', action='store_true', help='only check the disc (no work folder): OK <message> or '
                     'ERROR verify <message>')
-    ap.add_argument('--engine', help='BozoEngine\'s source tree (default: the release cmake/bozo_engine.json pins, in BozoEngine/)')
+    ap.add_argument('--engine', help='our BozoEngine source tree (default: BozoEngine/ in the source folder, or ../BozoEngine beside this repository)')
     ap.add_argument('--kit', help='the build kit folder (default: <TMB_Recomp>/kit or <its parent>/kit if present)')
     ap.add_argument('--no-saved-checks', action='store_true',
                     help='run SDL\'s configure checks even if cmake/sdl_checks.cmake answers them')

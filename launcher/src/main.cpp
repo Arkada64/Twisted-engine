@@ -1,17 +1,20 @@
-// TMB Launcher: what a player double-clicks. Their disc image is checked, the game is built from it on their PC
-// (tools/tmb_build.py run by the build kit's Python, in the background), then started. The look is the team's:
-// RecompWatcher's PS2 BIOS blue, boot towers and glass (ui.cpp), drawn with Dear ImGui in an SDL3 window (ImGui's own
-// SDL3 and OpenGL 3 backends; window.h).
+// Twisted Engine Launcher (TMB Launcher.exe): what a player double-clicks. Their disc image is checked, the game is
+// built from it on their PC (tools/tmb_build.py run by the build kit's Python, in the background), then started. The
+// look is based on The Bozos' launcher (PS2 BIOS blue, boot towers and glass, ui.cpp), drawn with Dear ImGui in an SDL3
+// window (ImGui's own SDL3 and OpenGL 3 backends; window.h).
+//
+// Our fork: no update check and no update download (nothing contacts The Bozos' releases); our own user folder
+// (%APPDATA%\TwistedEngine, or ~/.local/share/twisted_engine on Linux); a player name kept in launcher.ini.
 //
 // The release folder it expects (its own folder, or --release <dir>):
 //   TMB Launcher.exe (tmb-launcher on Linux)
-//   source\   the TMB_Recomp code (tools\tmb_build.py, BozoEngine\...)
+//   source\   our TMB_Recomp code and our BozoEngine tree (tools\tmb_build.py, BozoEngine\...)
 //   kit\      the build kit (kit\python\python.exe, the compiler...); on Linux only kit_manifest.json and deps\, the
 //             system's python3 and compiler doing the rest, unless the release came as an AppImage (kit\toolchain\)
 //   build\    tmb_build's work folder (made here)
 //   game\     the game folder the build stages (made here): tmb.exe (tmb on Linux), SCUS_971.01, disc.iso, the packs
-// The player's settings: launcher.ini in the runner's user folder (%APPDATA%\TMB_Recomp,
-// ~/.local/share/tmb_recomp on Linux, or PS2X_USER_DIR), next to the game's video.ini, which the Settings tab
+// The player's settings: launcher.ini in the user folder (%APPDATA%\TwistedEngine,
+// ~/.local/share/twisted_engine on Linux, or PS2X_USER_DIR), next to the game's video.ini, which the Settings tab
 // writes in the runner's format.
 //
 // --selftest <iso> --shots <dir>: the whole flow without a hand on it, a screenshot of each screen (see selftest()).
@@ -45,7 +48,8 @@ using ui::S;
 // The team's wordmark and the credits under it.
 #define TEAM_NAME "The Bozos"
 #define TEAM_CREDITS "by boubou666 & Arzaroth"
-static const char *kSiteUrl = "https://thebozos.github.io/RecompWatcher/";
+// Credit to The Bozos, shown in the footer without a link to their pages.
+static const char *kCredit = "Built on TMB_Recomp and BozoEngine by The Bozos (MIT)";
 // The release's version and source commit (CMake's LAUNCHER_VERSION / LAUNCHER_COMMIT, from tools/make_release.py).
 #ifndef TMB_VERSION
 #define TMB_VERSION "dev"
@@ -55,18 +59,11 @@ static const char *kSiteUrl = "https://thebozos.github.io/RecompWatcher/";
 #endif
 static const char *kVersion = TMB_VERSION;
 static const char *kCommit = TMB_COMMIT;
-// The update check: GitHub's latest release of the main repository (drafts and pre-releases are never "latest").
-static const char *kLatestReleaseApi = "https://api.github.com/repos/TheBozos/TMB_Recomp/releases/latest";
-static const char *kReleasePagePrefix = "https://github.com/TheBozos/TMB_Recomp/releases/tag/";
-// A release's files (the Update button): <prefix><tag>/TMB_Recomp-<version>-bozo.zip and its .sha256 (the build on
-// BozoEngine: the release's other zip, TMB_Recomp-<version>.zip, is the fork build's), the address made here from the
-// tag like the page's, never one read from the API's response.
-static const char *kReleaseDownloadPrefix = "https://github.com/TheBozos/TMB_Recomp/releases/download/";
+// No update check: our launcher never asks The Bozos' GitHub for releases or downloads them. Our own signed updates
+// come later.
 #ifdef _WIN32
-static std::string releaseZipName(const std::string &version) { return "TMB_Recomp-" + version + "-bozo.zip"; }
 static const wchar_t *kGameExeName = L"tmb.exe";
 #else
-static std::string releaseZipName(const std::string &version) { return "TMB_Recomp-" + version + "-linux.tar.gz"; }
 static const wchar_t *kGameExeName = L"tmb";
 #endif
 
@@ -117,131 +114,6 @@ static bool exists(const std::string &path)
     std::error_code ec;
     return fs::exists(plat::path(path), ec);
 }
-
-// ---- versions and the update check ----
-
-// "v1.2.3-rc.1" -> {1, 2, 3} and "rc.1"; false when it does not start with three numbers.
-static bool parseVersion(std::string v, int (&num)[3], std::string &pre)
-{
-    if (!v.empty() && (v[0] == 'v' || v[0] == 'V'))
-        v.erase(0, 1);
-    const size_t plus = v.find('+'); // build metadata: ignored
-    if (plus != std::string::npos)
-        v.resize(plus);
-    const size_t dash = v.find('-');
-    pre = dash == std::string::npos ? "" : v.substr(dash + 1);
-    const std::string core = v.substr(0, dash);
-    return std::sscanf(core.c_str(), "%d.%d.%d", &num[0], &num[1], &num[2]) == 3;
-}
-
-// True when `remote` is a newer version than `local` (semantic versioning: 1.0.0-rc < 1.0.0).
-static bool newerVersion(const std::string &remote, const std::string &local)
-{
-    int r[3], l[3];
-    std::string rp, lp;
-    if (!parseVersion(remote, r, rp))
-        return false;
-    if (!parseVersion(local, l, lp))
-        return true; // a "dev" launcher: anything released is newer
-    for (int i = 0; i < 3; ++i)
-        if (r[i] != l[i])
-            return r[i] > l[i];
-    if (rp.empty() != lp.empty())
-        return rp.empty();
-    return rp > lp;
-}
-
-// The value of "key": "..." in a JSON text (the first one; GitHub's release object has tag_name at the top level).
-static std::string jsonString(const std::string &json, const char *key)
-{
-    const std::string needle = std::string("\"") + key + "\"";
-    size_t at = json.find(needle);
-    if (at == std::string::npos)
-        return {};
-    at = json.find(':', at + needle.size());
-    if (at == std::string::npos)
-        return {};
-    at = json.find_first_not_of(" \t\r\n", at + 1);
-    if (at == std::string::npos || json[at] != '"')
-        return {};
-    const size_t end = json.find('"', at + 1);
-    return end == std::string::npos ? std::string() : json.substr(at + 1, end - at - 1);
-}
-
-// Runs in a thread; the UI polls the result. Offline, a proxy refusing, GitHub's rate limit, no release yet (404):
-// all "could not tell", said only when the player pressed the button.
-struct UpdateCheck
-{
-    enum class State
-    {
-        Idle,
-        Running,
-        Latest,    // this is the newest release
-        Available, // a newer one: version, page
-        Failed     // could not tell
-    };
-    std::mutex mutex;
-    State state = State::Idle;
-    std::string version, page, error, tag;
-    bool manual = false; // the button: say the outcome, even "you have the latest"
-    std::thread worker;
-
-    void start(const std::string &url, bool byHand)
-    {
-        {
-            std::lock_guard<std::mutex> lock(mutex);
-            if (state == State::Running)
-                return;
-            state = State::Running;
-            manual = byHand;
-        }
-        if (worker.joinable())
-            worker.join();
-        worker = std::thread([this, url]
-                             {
-            std::string body, err;
-            long status = 0;
-            const bool ok = plat::httpGet(url, std::string("TMB-Launcher/") + kVersion, body, status, err);
-            const std::string tag = ok && status == 200 ? jsonString(body, "tag_name") : std::string();
-            // Only a plain tag goes into the page's address (the link is ours, never one read from the response).
-            const bool plain = !tag.empty() && tag.size() < 64 &&
-                               tag.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-+") == std::string::npos;
-            std::lock_guard<std::mutex> lock(mutex);
-            if (!plain)
-            {
-                state = State::Failed;
-                error = !ok ? err : status == 404 ? "no release published yet" : "HTTP " + std::to_string(status);
-                return;
-            }
-            version = tag[0] == 'v' || tag[0] == 'V' ? tag.substr(1) : tag;
-            this->tag = tag;
-            page = kReleasePagePrefix + tag;
-            state = newerVersion(tag, kVersion) ? State::Available : State::Latest; });
-    }
-
-    State get(std::string *v = nullptr, std::string *p = nullptr, std::string *e = nullptr, bool *byHand = nullptr,
-              std::string *t = nullptr)
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        if (t)
-            *t = tag;
-        if (v)
-            *v = version;
-        if (p)
-            *p = page;
-        if (e)
-            *e = error;
-        if (byHand)
-            *byHand = manual;
-        return state;
-    }
-
-    ~UpdateCheck()
-    {
-        if (worker.joinable())
-            worker.detach(); // a check still waiting on the network does not hold the launcher's exit
-    }
-};
 
 // name = value lines (source\release.ini from tools/make_release.py, game\built_from.ini from tmb_build).
 static std::string iniValue(const std::string &file, const char *name)
@@ -357,6 +229,7 @@ struct App
 {
     Paths p;
     LauncherConfig cfg;
+    char playerNameEdit[40] = ""; // the Settings field's text; cfg.playerName holds the last valid saved name
     VideoConfig video;
     Phase phase = Phase::Welcome;
     Tab tab = Tab::Play;
@@ -372,7 +245,7 @@ struct App
     plat::Process builder;
     BuildModel model;
     bool building = false, cancelled = false;
-    bool playAfterBuild = false; // Play pressed after an update: the game starts once the rebuild is done
+    bool playAfterBuild = false; // Play pressed while the game rebuilds (new code): the game starts once the build is done
     std::string notice; // a line under the Play card (done, stopped)
     unsigned noticeColor = ui::color::good;
 
@@ -385,32 +258,7 @@ struct App
     bool gameProblem = false;
     std::string launchError;
 
-    // The update check, and the code the game was built from (an update unzipped over the release: Rebuild).
-    UpdateCheck updates;
-    std::string updateUrl = kLatestReleaseApi;
-
-    // Installing an update (the Update button): the release's zip and .sha256 downloaded into the update folder (a
-    // thread), then source/tools/apply_update.py (the kit's Python) checks and installs them, and the launcher starts
-    // its new self.
-    enum class UpdateStep
-    {
-        Idle,
-        Downloading,
-        Installing,
-        Restarting,
-        Failed
-    };
-    UpdateStep updateStep = UpdateStep::Idle;
-    std::string updateVersion, updateError, updatePhase; // updatePhase: apply_update's step (verify, extract...)
-    std::string downloadPrefix = kReleaseDownloadPrefix;
-    std::vector<std::string> restartArgs; // this launcher's arguments, given to the new one
-    std::atomic<uint64_t> updateDone{0}, updateTotal{0};
-    std::atomic<bool> updateCancel{false}, downloadFinished{false};
-    std::mutex downloadMutex;
-    bool downloadOk = false;
-    std::string downloadError;
-    std::thread downloader;
-    plat::Process installer;
+    // The code the game was built from (a newer source tree over the release: Rebuild is offered).
 
     // -- enhanced textures: an AI-upscaled texture pack made on this PC from the player's own disc
     // (tools/tmb_texture_enhance.py: the staged headless game dumps the textures, tmb-texture-pack upscales them with the
@@ -421,12 +269,6 @@ struct App
     unsigned long long enhanceDone = 0, enhanceTotal = 0;
     int packFiles = -1; // texture_pack's replacements (-1: not counted yet)
 
-    ~App()
-    {
-        updateCancel = true; // a download stops at its next block
-        if (downloader.joinable())
-            downloader.join();
-    }
     std::string sourceCommit, sourceVersion, builtCommit;
     bool runCounted = false; // this build run's time is already in cfg.pendingSeconds
     // "What's new": CHANGELOG.md's section for the installed version (the release's top folder, else source\).
@@ -469,6 +311,7 @@ struct App
         p.crashes = plat::str(u / L"crashes");
 
         cfg.load(p.launcherIni);
+        std::snprintf(playerNameEdit, sizeof(playerNameEdit), "%s", cfg.playerName.c_str());
         g_fr = (cfg.language.empty() ? plat::systemLanguage() : cfg.language) == "fr";
         video.load(p.videoIni);
 
@@ -487,171 +330,6 @@ struct App
         }
         phase = !missingPart.empty() ? Phase::Incomplete : cfg.disc.empty() ? Phase::Welcome : Phase::Ready;
         readStamps();
-        cleanUpdateLeftovers();
-    }
-
-    // -- updates
-
-    std::string updateDir() const { return plat::str(plat::path(p.release) / L"update"); }
-
-    // An update's leftovers: the files apply_update.py set aside because they were in use (this launcher's old exe,
-    // the kit's Python), listed in update/old_files.txt; deleted now, or at a later start if still in use.
-    void cleanUpdateLeftovers()
-    {
-        const fs::path list = plat::path(updateDir()) / L"old_files.txt";
-        std::error_code ec;
-        if (!fs::exists(list, ec))
-            return;
-        std::ifstream in(list);
-        std::string line, kept;
-        while (std::getline(in, line))
-        {
-            if (!line.empty() && line.back() == '\r')
-                line.pop_back();
-            // Only what it set aside in this release folder.
-            if (line.rfind(p.release, 0) != 0 || line.find(".tmb-old") == std::string::npos)
-                continue;
-            const fs::path file = plat::path(line);
-            if (!fs::remove(file, ec) && fs::exists(file, ec))
-                kept += line + "\n";
-        }
-        in.close();
-        if (kept.empty())
-        {
-            fs::remove(list, ec);
-            fs::remove(plat::path(updateDir()), ec); // only when empty (a stopped download's files stay)
-        }
-        else if (std::ofstream out{list, std::ios::trunc})
-            out << kept;
-    }
-
-    bool updating() const
-    {
-        return updateStep == UpdateStep::Downloading || updateStep == UpdateStep::Installing || updateStep == UpdateStep::Restarting;
-    }
-
-    void startUpdate(const std::string &tag, const std::string &version)
-    {
-        if (updating() || building || gameRunning || checking || tag.empty() || version.empty())
-            return;
-        std::error_code ec;
-        fs::create_directories(plat::path(updateDir()), ec);
-        updateVersion = version;
-        updateError.clear();
-        updatePhase.clear();
-        updateCancel = false;
-        downloadFinished = false;
-        updateDone = 0;
-        updateTotal = 0;
-        updateStep = UpdateStep::Downloading;
-        if (downloader.joinable())
-            downloader.join();
-        const std::string name = releaseZipName(version);
-        const std::string url = downloadPrefix + tag + "/" + name;
-        const std::string zip = plat::str(plat::path(updateDir()) / plat::path(name));
-        downloader = std::thread([this, url, zip]
-                                 {
-            const std::string agent = std::string("TMB-Launcher/") + kVersion;
-            std::atomic<uint64_t> shaDone{0}, shaTotal{0};
-            std::string error;
-            const bool ok = plat::httpDownload(url + ".sha256", agent, zip + ".sha256", shaDone, shaTotal, updateCancel, error, 4096) &&
-                            plat::httpDownload(url, agent, zip, updateDone, updateTotal, updateCancel, error);
-            {
-                std::lock_guard<std::mutex> lock(downloadMutex);
-                downloadOk = ok;
-                downloadError = error;
-            }
-            downloadFinished = true; });
-    }
-
-    void cancelUpdate()
-    {
-        if (updateStep == UpdateStep::Downloading)
-            updateCancel = true;
-    }
-
-    void pollUpdate()
-    {
-        if (updateStep == UpdateStep::Downloading && downloadFinished)
-        {
-            downloader.join();
-            bool ok;
-            std::string error;
-            {
-                std::lock_guard<std::mutex> lock(downloadMutex);
-                ok = downloadOk;
-                error = downloadError;
-            }
-            if (!ok)
-            {
-                updateStep = updateCancel ? UpdateStep::Idle : UpdateStep::Failed;
-                updateError = std::string(L("The download failed: ", "Le téléchargement a échoué : ")) + error + ".";
-                return;
-            }
-            const std::string zip = plat::str(plat::path(updateDir()) / plat::path(releaseZipName(updateVersion)));
-            const std::vector<std::string> args = {"-I", "-X", "utf8", plat::str(plat::path(p.source) / L"tools" / L"apply_update.py"),
-                                                   "--zip", zip, "--sha256", zip + ".sha256", "--version", updateVersion,
-                                                   "--install", p.release};
-            updateDone = 0;
-            updateTotal = 0;
-            std::string startError;
-            if (!installer.start(p.python, args, p.release, true, startError))
-            {
-                updateStep = UpdateStep::Failed;
-                updateError = std::string(L("The update could not start: ", "La mise à jour n'a pas pu démarrer : ")) + startError;
-                return;
-            }
-            updateStep = UpdateStep::Installing;
-            return;
-        }
-        if (updateStep != UpdateStep::Installing)
-            return;
-        auto feed = [&](const std::string &line)
-        {
-            unsigned long long a = 0, b = 0;
-            if (line.rfind("step ", 0) == 0)
-            {
-                updatePhase = line.substr(5);
-                updateDone = 0;
-                updateTotal = 0;
-            }
-            else if (line.rfind("progress ", 0) == 0 && std::sscanf(line.c_str() + 9, "%llu %llu", &a, &b) == 2)
-            {
-                updateDone = a;
-                updateTotal = b;
-            }
-            else if (line.rfind("error ", 0) == 0)
-                updateError = line.substr(6);
-            else if (line.rfind("done ", 0) == 0)
-                updatePhase = "done";
-        };
-        for (const std::string &line : installer.takeLines())
-            feed(line);
-        if (installer.running())
-            return;
-        installer.drain(2000);
-        for (const std::string &line : installer.takeLines())
-            feed(line);
-        if (installer.exitCode() != 0 || updatePhase != "done")
-        {
-            updateStep = UpdateStep::Failed;
-            if (updateError.empty())
-                updateError = std::string(L("The update stopped (exit code ", "La mise à jour s'est arrêtée (code ")) +
-                              std::to_string(installer.exitCode()) + ").";
-            return;
-        }
-        // Installed: the new launcher (now at this exe's path) takes over, and offers Rebuild.
-        plat::Process next;
-        std::string startError;
-        if (next.start(plat::exePath(), restartArgs, p.release, false, startError))
-        {
-            updateStep = UpdateStep::Restarting;
-            quit = true;
-            return;
-        }
-        updateStep = UpdateStep::Failed;
-        updateError = std::string(L("Version ", "La version ")) + updateVersion +
-                      L(" is installed: start the launcher again. ", " est installée : relancez le lanceur. ") + startError;
     }
 
     // The source's commit (source\release.ini, else the launcher's own) and the one the game was built from.
@@ -1360,57 +1038,6 @@ static void drawReady(App &app, float inner)
                 app.openWhatsNew = true;
         }
     }
-    std::string newVersion, page;
-    // One note at a time (both do not fit the card at the window's smallest size): Rebuild first; the footer and
-    // Maintenance still say a newer release is out.
-    const bool rebuildShown = built && !app.cfg.buildPending && app.codeChanged() && !app.building;
-    std::string newTag;
-    if (app.updating())
-    {
-        // Downloading, then apply_update.py's steps, each with its bar.
-        gap(12);
-        const std::string what = std::string(L("Updating to version ", "Mise à jour vers la version ")) + app.updateVersion + "\xE2\x80\xA6";
-        const uint64_t done = app.updateDone, total = app.updateTotal;
-        char detail[160];
-        if (app.updateStep == App::UpdateStep::Downloading)
-            std::snprintf(detail, sizeof(detail), L("Downloading: %.0f of %.0f MB.", "Téléchargement : %.0f sur %.0f Mo."), done / 1e6, total / 1e6);
-        else
-            std::snprintf(detail, sizeof(detail), "%s",
-                          app.updatePhase == "verify"    ? L("Checking the download.", "Vérification du téléchargement.")
-                          : app.updatePhase == "extract" ? L("Unpacking.", "Décompression.")
-                          : app.updatePhase == "install" ? L("Installing.", "Installation.")
-                                                         : L("Finishing.", "Finalisation."));
-        noteBox(what.c_str(), detail, ui::color::wip, inner);
-        gap(6);
-        ui::progressBar(total ? static_cast<float>(static_cast<double>(done) / static_cast<double>(total)) : 0.0f, ImVec2(inner, S(18)), app.time);
-        if (app.updateStep == App::UpdateStep::Downloading)
-        {
-            gap(6);
-            if (ui::button(L("Stop", "Arrêter"), ImVec2(0, S(48))))
-                app.cancelUpdate();
-        }
-    }
-    else if (!rebuildShown && app.updates.get(&newVersion, &page, nullptr, nullptr, &newTag) == UpdateCheck::State::Available &&
-             newVersion != app.sourceVersion)
-    {
-        gap(12);
-        const bool failed = app.updateStep == App::UpdateStep::Failed;
-        std::string what = std::string(L("Version ", "La version ")) + newVersion + L(" is available.", " est disponible.");
-        noteBox(what.c_str(),
-                failed ? app.updateError
-                       : std::string(L("Update downloads and installs it here, then the launcher restarts and Rebuild prepares the game again "
-                                       "(only what changed). Your saves and settings stay.",
-                                       "Mettre à jour la télécharge et l'installe ici, puis le lanceur redémarre et Reconstruire prépare "
-                                       "à nouveau le jeu (seulement ce qui a changé). Vos sauvegardes et réglages restent.")),
-                failed ? ui::color::early : ui::color::cross, inner);
-        gap(6);
-        if (ui::button(failed ? L("Try again", "Réessayer") : L("Update", "Mettre à jour"), ImVec2(0, S(48)), ui::Kind::Primary,
-                       !app.building && !app.gameRunning))
-            app.startUpdate(newTag, newVersion);
-        ImGui::SameLine(0, S(12));
-        if (ui::button(L("Open the release page", "Ouvrir la page de la version"), ImVec2(0, S(48))))
-            plat::open(page);
-    }
     if (!app.crashReport.empty() || app.gameProblem || !app.launchError.empty())
     {
         gap(10);
@@ -1580,6 +1207,25 @@ static void drawSettings(App &app, float inner)
     ImGui::SetCursorPos(ImVec2(columns.x + half + S(12), columns.y));
     ImGui::BeginGroup();
     drawEnhancedTextures(app, half - S(12));
+    gap(12);
+    ui::text(L("Player name", "Nom du joueur"), 17, ui::color::inkFaint);
+    ImGui::SetNextItemWidth(S(320));
+    ImGui::PushFont(ui::fonts.text, S(18));
+    const bool nameEdited = ImGui::InputText("##player_name", app.playerNameEdit, sizeof(app.playerNameEdit),
+                                             ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_CharsNoBlank);
+    ImGui::PopFont();
+    const std::string typedName = app.playerNameEdit;
+    if (nameEdited && validPlayerName(typedName))
+    {
+        app.cfg.playerName = typedName;
+        app.saveConfig();
+    }
+    if (validPlayerName(typedName))
+        ui::text(L("Saved in launcher.ini.", "Enregistré dans launcher.ini."), 15, ui::color::inkFaint);
+    else
+        ui::text(L("3 to 16 characters: A-Z, a-z, 0-9 and -, starting with a letter or a digit.",
+                   "3 à 16 caractères : A-Z, a-z, 0-9 et -, en commençant par une lettre ou un chiffre."),
+                 15, typedName.empty() ? ui::color::inkFaint : ui::color::early);
     ImGui::EndGroup();
     ImGui::SetCursorPos(ImVec2(columns.x, std::max(leftBottom, ImGui::GetItemRectMax().y - ImGui::GetWindowPos().y + ImGui::GetScrollY())));
     gap(12);
@@ -1606,17 +1252,6 @@ static void drawSettings(App &app, float inner)
         app.cfg.motion = !app.cfg.motion;
         app.saveConfig();
     }
-    gap(6);
-    std::snprintf(id, sizeof(id), "%s##updates", app.cfg.updateCheck ? L("Check for updates at start: on", "Vérifier les mises à jour au démarrage : oui")
-                                                                     : L("Check for updates at start: off", "Vérifier les mises à jour au démarrage : non"));
-    if (ui::pill(id, app.cfg.updateCheck, 18))
-    {
-        app.cfg.updateCheck = !app.cfg.updateCheck;
-        app.saveConfig();
-    }
-    ui::text(L("It only asks GitHub for the latest version number; nothing is downloaded or sent.",
-               "Il demande seulement à GitHub le numéro de la dernière version ; rien n'est téléchargé ni envoyé."),
-             15, ui::color::inkFaint);
     (void)inner;
 }
 
@@ -1642,8 +1277,8 @@ static void drawMaintenance(App &app, float inner)
         return pressed;
     };
     const bool idle = !app.building && !app.gameRunning && !app.cfg.disc.empty();
-    if (row(L("Rebuild", "Reconstruire"), L("After an update: builds the game again (only what changed).",
-                                            "Après une mise à jour : reconstruit le jeu (seulement ce qui a changé)."),
+    if (row(L("Rebuild", "Reconstruire"), L("Builds the game again after its code changed (only what changed).",
+                                            "Reconstruit le jeu après un changement de code (seulement ce qui a changé)."),
             idle))
         app.startBuild();
     if (row(L("Change disc image", "Changer d'image disque"), L("Use another copy of your disc.", "Utiliser une autre copie de votre disque."),
@@ -1658,20 +1293,10 @@ static void drawMaintenance(App &app, float inner)
     if (row(L("Open build logs", "Journaux de préparation"), L("One file per step of preparing the game.", "Un fichier par étape de la préparation."),
             exists(app.p.buildLogs)))
         plat::open(app.p.buildLogs);
-    std::string version, page, error;
-    bool byHand = false;
-    const UpdateCheck::State st = app.updates.get(&version, &page, &error, &byHand);
-    std::string status = std::string(L("This is version ", "Version installée : ")) + kVersion + ".";
-    if (st == UpdateCheck::State::Running)
-        status += L(" Checking\xE2\x80\xA6", " Vérification\xE2\x80\xA6");
-    else if (st == UpdateCheck::State::Available)
-        status += std::string(L(" Version ", " La version ")) + version + L(" is available (Play tab).", " est disponible (onglet Jouer).");
-    else if (st == UpdateCheck::State::Latest)
-        status += L(" It is the latest.", " C'est la plus récente.");
-    else if (st == UpdateCheck::State::Failed && byHand)
-        status += std::string(L(" Could not check: ", " Vérification impossible : ")) + error + ".";
-    if (row(L("Check for updates", "Vérifier les mises à jour"), status.c_str(), st != UpdateCheck::State::Running))
-        app.updates.start(app.updateUrl, true);
+    const std::string offLine = std::string(L("Version ", "Version ")) + kVersion +
+                                L(". Updates are off: this build does not contact The Bozos' releases.",
+                                  ". Mises à jour désactivées : cette version ne contacte pas les versions de The Bozos.");
+    ui::text(offLine.c_str(), 15, ui::color::inkFaint);
 }
 
 static void drawIncomplete(App &app)
@@ -1730,17 +1355,13 @@ static void drawFrame(App &app)
     }
     ui::endCard();
 
-    // The footer: the site, the version.
-    ImGui::SetCursorScreenPos(ImVec2(gutter - S(2), H - S(46)));
-    if (ui::button("RecompWatcher \xE2\x80\xBA##site", ImVec2(0, 0), ui::Kind::Quiet, true, 16))
-        plat::open(kSiteUrl);
+    // The footer: credit to The Bozos (no link to their pages), the version.
+    ImGui::SetCursorScreenPos(ImVec2(gutter, H - S(46)));
+    ui::text(kCredit, 15, ui::color::inkFaint);
     ImGui::SameLine(0, S(16));
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + S(2));
-    std::string ver = std::string("TMB_Recomp ") + kVersion;
+    std::string ver = std::string("  \xC2\xB7  Twisted Engine ") + kVersion;
     if (*kCommit)
         ver += std::string("  \xC2\xB7  ") + std::string(kCommit).substr(0, 10);
-    if (app.updates.get() == UpdateCheck::State::Available)
-        ver += L("  \xC2\xB7  update available", "  \xC2\xB7  mise à jour disponible");
     ui::text(ver.c_str(), 15, ui::color::inkFaint);
     if (!app.whatsNew.empty())
     {
@@ -1922,11 +1543,10 @@ struct Selftest
                          }});
     }
 
-    // --screens: the three tabs as they are now (a layout check at a --ui-scale, the update notice), then quit.
+    // --screens: the three tabs as they are now (a layout check at a --ui-scale), then quit.
     void buildScreens()
     {
-        steps.push_back({"wait for the update check", [](App &app, double t)
-                         { return t > 6.0 || (app.updates.get() != UpdateCheck::State::Running && t > 0.5); }});
+        steps.push_back({"settle", [](App &, double t) { return t > 0.6; }});
         steps.push_back(shot("s1-play", 0.5));
         steps.push_back({"settings", [](App &app, double) { app.tab = Tab::Settings; return true; }});
         steps.push_back(shot("s2-settings"));
@@ -1946,9 +1566,7 @@ struct Selftest
         steps.push_back(shot("s6-whats-new"));
         steps.push_back({"quit", [this](App &app, double)
                          {
-                             std::string v, page, error;
-                             const auto st = app.updates.get(&v, &page, &error);
-                             say("update check: state %s, %s", std::to_string(static_cast<int>(st)), v + " " + page + " " + error);
+                             say("updater: off (nothing contacts The Bozos' releases)");
                              say("source %s, built from %s", app.sourceCommit, app.builtCommit);
                              say("screens done");
                              app.quit = true;
@@ -2286,6 +1904,24 @@ static int selfCheck(const std::string &release, const std::string &file, const 
     say(std::string("version ") + kVersion);
     say(std::string("commit ") + (*kCommit ? kCommit : "(none)"));
     bool ok = true;
+    {
+        // Our player name rule and its launcher.ini round trip (no window needed).
+        LauncherConfig trial;
+        const std::string temp = plat::str(fs::temp_directory_path() / L"twisted-engine-selfcheck.ini");
+        trial.playerName = "Player-1";
+        const bool saved = trial.save(temp);
+        LauncherConfig back;
+        const bool loaded = back.load(temp);
+        std::error_code ec;
+        fs::remove(plat::path(temp), ec);
+        const bool rule = validPlayerName("Arkada64") && validPlayerName("Player-1") && validPlayerName("abc") &&
+                          !validPlayerName("ab") && !validPlayerName("-abc") && !validPlayerName("a b c") &&
+                          !validPlayerName("this-name-is-too-long") && !validPlayerName("");
+        const bool round = saved && loaded && back.playerName == "Player-1";
+        say(std::string("player name: ") + (rule && round ? "OK" : "FAIL"));
+        if (!(rule && round))
+            ok = false;
+    }
     if (!file.empty())
     {
         App app;
@@ -2359,8 +1995,8 @@ int main(int argc, char **argv)
     bool errorDemo = false, cancel = false, screensOnly = false, rebuildTest = false, enhanceOnly = false;
     double playSeconds = 40, crashSeconds = 0;
     float uiScale = 0;
-    std::string updateUrl, selfCheckFile, reportPath, downloadPrefix;
-    bool versionOnly = false, updateNow = false, hiddenWindow = false;
+    std::string selfCheckFile, reportPath;
+    bool versionOnly = false, hiddenWindow = false;
     double quitAfter = 0;
     (void)argc;
     (void)argv;
@@ -2393,12 +2029,6 @@ int main(int argc, char **argv)
             enhanceOnly = true;
         else if (a == "--ui-scale") // a test: the layout at another DPI scale (1.5 = Windows' 150 %)
             uiScale = static_cast<float>(std::atof(next().c_str()));
-        else if (a == "--update-url") // a test: another address answering as GitHub's latest-release API
-            updateUrl = next();
-        else if (a == "--download-prefix") // a test: another address serving <tag>/TMB_Recomp-<version>-bozo.zip
-            downloadPrefix = next();
-        else if (a == "--update-now") // a test: presses Update once the check finds a newer release
-            updateNow = true;
         else if (a == "--hidden-window") // a test: drawn as usual, never shown
             hiddenWindow = true;
         else if (a == "--quit-after") // a test: closes after so many seconds and prints the frames drawn
@@ -2419,23 +2049,14 @@ int main(int argc, char **argv)
     app.init(release);
 
     std::string error;
-    if (!win::open("TMB Launcher", 1120, 760, uiScale, hiddenWindow, error))
+    if (!win::open("Twisted Engine Launcher", 1120, 760, uiScale, hiddenWindow, error))
     {
-        plat::messageBox("TMB Launcher", error);
+        plat::messageBox("Twisted Engine Launcher", error);
         return 1;
     }
     win::setMinimumSize(static_cast<int>(980 * ui::scale), static_cast<int>(700 * ui::scale));
     ImGui::StyleColorsDark();
     ui::setup();
-
-    // The update check at start (setting "update_check"): not for a development launcher, unless pointed somewhere.
-    if (!updateUrl.empty())
-        app.updateUrl = updateUrl;
-    if (!downloadPrefix.empty())
-        app.downloadPrefix = downloadPrefix;
-    app.restartArgs = args;
-    if (app.cfg.updateCheck && (std::strcmp(kVersion, "dev") != 0 || !updateUrl.empty()))
-        app.updates.start(app.updateUrl, false);
 
     Selftest test;
     if (!selftestIso.empty())
@@ -2472,23 +2093,13 @@ int main(int argc, char **argv)
         {
             if (app.building)
                 app.wantQuit = true;
-            else if (app.updateStep != App::UpdateStep::Installing) // installing: not stopped half way
+            else
                 break;
         }
         app.time = plat::now() - t0;
         app.pollCheck();
         app.pollBuild();
-        app.pollUpdate();
         app.pollEnhance();
-        if (updateNow && app.updateStep == App::UpdateStep::Idle)
-        {
-            std::string version, tag;
-            if (app.updates.get(&version, nullptr, nullptr, nullptr, &tag) == UpdateCheck::State::Available)
-            {
-                updateNow = false;
-                app.startUpdate(tag, version);
-            }
-        }
         app.pollGame();
         if (!selftestIso.empty())
             test.tick(app);
@@ -2502,7 +2113,7 @@ int main(int argc, char **argv)
         drawFrame(app);
         // Everything on the screen moves slowly (the towers, a progress bar's shine): 20 frames a second show it, 4 a still
         // window. The selftest keeps its 60: its steps count frames.
-        const bool working = app.building || app.checking || app.enhancing || app.updating();
+        const bool working = app.building || app.checking || app.enhancing;
         win::endFrame(app.pendingShot, !selftestIso.empty() ? 60 : working || app.cfg.motion ? 20 : 4);
         app.pendingShot.clear();
         ++frames;

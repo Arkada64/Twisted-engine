@@ -61,12 +61,12 @@ bool LauncherConfig::load(const std::string &file)
         return false;
     disc = v["disc"];
     language = v["language"];
+    playerName = v["player_name"];
     motion = v.count("motion") ? v["motion"] != "0" : true;
     buildPending = v["build_pending"] == "1";
     built = v["built"] == "1";
     lastBuildSeconds = std::atof(v["last_build_seconds"].c_str());
     pendingSeconds = std::atof(v["pending_build_seconds"].c_str());
-    updateCheck = v.count("update_check") ? v["update_check"] != "0" : true;
     return true;
 }
 
@@ -77,14 +77,30 @@ bool LauncherConfig::save(const std::string &file) const
     std::string text = "# TMB Launcher's settings (the launcher writes this file).\n[launcher]\n";
     text += "disc = " + disc + "\n";
     text += "language = " + language + "\n";
+    text += "player_name = " + playerName + "\n";
     text += std::string("motion = ") + (motion ? "1" : "0") + "\n";
     text += std::string("build_pending = ") + (buildPending ? "1" : "0") + "\n";
     text += std::string("built = ") + (built ? "1" : "0") + "\n";
     text += std::string("last_build_seconds = ") + seconds + "\n";
     std::snprintf(seconds, sizeof(seconds), "%.0f", pendingSeconds);
     text += std::string("pending_build_seconds = ") + seconds + "\n";
-    text += std::string("update_check = ") + (updateCheck ? "1" : "0") + "\n";
     return writeAtomically(file, text);
+}
+
+bool validPlayerName(const std::string &name)
+{
+    if (name.size() < 3 || name.size() > 16)
+        return false;
+    auto letterOrDigit = [](char c)
+    {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+    };
+    if (!letterOrDigit(name.front()))
+        return false;
+    for (const char c : name)
+        if (!letterOrDigit(c) && c != '-')
+            return false;
+    return true;
 }
 
 bool VideoConfig::load(const std::string &file)

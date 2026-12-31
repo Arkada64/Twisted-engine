@@ -22,8 +22,8 @@ namespace plat
     std::string exeDirectory();
     // The command line's arguments (without the program), UTF-8.
     std::vector<std::string> arguments();
-    // The runner's user folder: PS2X_USER_DIR, else %APPDATA%\TMB_Recomp on Windows and
-    // $XDG_DATA_HOME/tmb_recomp (~/.local/share/...) on Linux, as the game resolves it (created).
+    // The runner's user folder: PS2X_USER_DIR, else %APPDATA%\TwistedEngine on Windows and
+    // $XDG_DATA_HOME/twisted_engine (~/.local/share/...) on Linux, as the game resolves it (created).
     std::string userDirectory();
     std::string getEnv(const char *name);
     void setEnv(const char *name, const std::string &value);

@@ -20,7 +20,6 @@
 #include "tmb_port.h"
 #include "tmb/decomp/routine.h"
 #include "tmb_state.h"
-#include "tmb_netplay.h"
 
 #include "bozo/app/determinism.h"
 #include "bozo/audio/wav.h"
@@ -49,15 +48,11 @@ int main(int argc, char **argv)
     uint64_t report = 500;
     std::string wavPath, dumpRam;
     uint64_t wavFrom = 0, wavTo = UINT64_MAX;
-    bozo::net::CommandLine net; // --net-host / --net-join ... (bozo/net/lockstep.h)
     for (int k = 1; k < argc; ++k)
     {
         const std::string a = argv[k];
         auto value = [&]() -> std::string { return k + 1 < argc ? argv[++k] : ""; };
-        if (net.consume(a, value))
-        {
-        }
-        else if (a == "--frames")
+        if (a == "--frames")
             opt.frames = static_cast<uint32_t>(std::stoul(value()));
         else if (a == "--elf")
             opt.elf = value();
@@ -110,9 +105,7 @@ int main(int argc, char **argv)
         {
             std::fprintf(stderr, "usage: tmb-headless [--frames n] [--elf path] [--iso image] [--pad-script [n=]file]... [--card-dir dir] "
                                  "[--out run.ref] [--report n] [--print] [--quiet] [--wav file [--wav-frames a-b]] [--no-sound] "
-                                 "[--save-state file --save-state-at n] [--load-state file [--load-state-at n]] [--dump-ram file] "
-                                 "[--net-host [port] | --net-join addr] [--net-delay n] [--net-slot n] [--net-hash n] [--net-hold] "
-                                 "[--net-players n] [--net-loss p[,r]] [--net-corrupt n]\n");
+                                 "[--save-state file --save-state-at n] [--load-state file [--load-state-at n]] [--dump-ram file]\n");
             return 2;
         }
     }
@@ -171,16 +164,7 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "tmb-headless: %s\n", error.c_str());
         return 2;
     }
-    // Online play: nothing opens a socket unless --net-host or --net-join asked for it.
-    bozo::net::Lockstep lockstep(host, tmb::netplay::options(opt, net, [](const std::string &line) {
-                                     std::printf("[net] %s\n", line.c_str());
-                                     std::fflush(stdout);
-                                 }));
-    if (!net.start(lockstep, error))
-    {
-        std::fprintf(stderr, "tmb-headless: online: %s\n", error.c_str());
-        return 2;
-    }
+    // The Bozos' online play (--net-* switches) is out of sight in this fork; our own online play comes later.
     std::printf("tmb-headless: %s, %zu overrides, ELF %s, disc %s\n", port->title, registry.functions().size(), opt.elf.c_str(),
                 opt.iso.c_str());
 
@@ -259,7 +243,6 @@ int main(int argc, char **argv)
         };
     }
     const uint64_t frames = host.run();
-    lockstep.finish(); // lets the other players take the last inputs, then leaves
     if (!dumpRam.empty())
         if (FILE *f = std::fopen(dumpRam.c_str(), "wb"))
         {

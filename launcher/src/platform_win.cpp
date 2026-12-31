@@ -97,7 +97,7 @@ namespace plat
         if (const std::string forced = getEnv("PS2X_USER_DIR"); !forced.empty())
             dir = path(forced);
         else if (const std::string appData = getEnv("APPDATA"); !appData.empty())
-            dir = path(appData) / L"TMB_Recomp";
+            dir = path(appData) / L"TwistedEngine";
         else
             dir = path(exeDirectory()) / L"user";
         std::error_code ec;

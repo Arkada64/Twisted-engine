@@ -223,16 +223,21 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual((root / 'CMakeLists.txt').stat().st_mtime_ns, now + 10**12)
             self.assertFalse((Path(folder) / tmb_build.SOURCE_TIMES).exists())
 
-    def test_engine_is_a_pinned_release(self):
-        # BozoEngine comes from its releases (cmake/bozo_engine.json, fetched by cmake/bozo_engine_fetch.cmake), no
-        # longer from a submodule.
+    def test_engine_is_our_own_tree_without_upstream_download(self):
+        # Our fork builds with our BozoEngine tree (../BozoEngine beside this repository, or BozoEngine/ in a release
+        # source folder). It never downloads The Bozos' engine release. bozo_engine.json keeps the upstream base version.
         self.assertFalse((ROOT / '.gitmodules').exists())
         pin = json.loads((ROOT / 'cmake/bozo_engine.json').read_text(encoding='utf-8'))
         self.assertRegex(pin['version'], r'^[0-9]+\.[0-9]+\.[0-9]+$')
         self.assertRegex(pin['sha256'], r'^[0-9a-f]{64}$')
         fetch = (ROOT / 'cmake/bozo_engine_fetch.cmake').read_text(encoding='utf-8')
-        self.assertIn('EXPECTED_HASH SHA256=${bozo_engine_sha256}', fetch)
+        self.assertNotIn('TheBozos/BozoEngine', fetch)
+        self.assertNotIn('file(DOWNLOAD', fetch)
+        self.assertNotIn('EXPECTED_HASH', fetch)
+        self.assertIn('../BozoEngine', fetch)
         self.assertIn('/BozoEngine/', (ROOT / '.gitignore').read_text(encoding='utf-8').splitlines())
+        self.assertIn('def default_engine', (ROOT / 'tools/tmb_build.py').read_text(encoding='utf-8'))
+        self.assertIn("os.environ.get('BOZO_ENGINE_DIR')", (ROOT / 'tools/tmb_build.py').read_text(encoding='utf-8'))
 
     def test_migration_zip_supports_the_existing_installation_layout(self):
         with tempfile.TemporaryDirectory() as folder:
