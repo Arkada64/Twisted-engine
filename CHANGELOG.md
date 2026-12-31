@@ -7,6 +7,8 @@ under "Unreleased" as they land, then move them under the new version's heading 
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-31
+
 ### Added
 - Ultrawide: Widescreen can be 21:9, 32:9 or 48:9, in the Video tab (F2) and in PC SETTINGS. One- and two-player matches,
   their pause and results, and online each player's own view show more at the sides, with nothing stretched.
@@ -17,6 +19,7 @@ under "Unreleased" as they land, then move them under the new version's heading 
   goes on, blurred and darker, to the sides.
 - Widescreen: a level's intro shows the driver's whole head, not the half a 4:3 screen has room for; the sign, the words and
   the head slide in from the screen's edge; the LOADING wall covers the whole screen.
+- Online: everyone in a session needs 0.14.0.
 
 ### Fixed
 - Widescreen: the messages at the top of a match (KILL 7 ENEMIES TO ADVANCE) are in the middle again, not cut at the right.
