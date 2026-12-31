@@ -70,6 +70,12 @@ namespace tmb::multiplayer
     void install(tmb::Registry &runtime);
 }
 
+namespace tmb::rules
+{
+    void install(tmb::Registry &runtime);
+    void apply(uint8_t *rdram);
+}
+
 namespace tmb::widescreen
 {
     void update(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, bool match);
@@ -965,6 +971,7 @@ namespace
     void theGameUpdateOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         g_theGame = getRegU32(ctx, 4); // TMB_KILL_ENEMIES, the cheats
+        tmb::rules::apply(rdram); // online/LAN balance or retail's (runtime/tmb_rules.cpp)
         tmb::cheats::setTheGame(g_theGame);
         if (g_substeps.steps == 0)
         {
@@ -1212,6 +1219,7 @@ namespace
         tmb::cheats::install(runtime); // TMB_NO_AI, infinite health / ammo / energy, weak enemies (runtime/tmb_cheats.cpp)
         tmb::menu::install(runtime); // PC SETTINGS in the game's Options screen (runtime/tmb_menu.cpp)
         tmb::multiplayer::install(runtime); // MULTIPLAYER's page: ONLINE / LAN / SPLIT SCREEN (runtime/tmb_multiplayer.cpp)
+        tmb::rules::install(runtime); // online/LAN balance switch (runtime/tmb_rules.cpp)
         tmb::widescreen::install(runtime); // the dialogs over a widescreen match back at 640 (runtime/tmb_widescreen.cpp)
         if (const char *fx = std::getenv("TMB_FX_TEST"); fx && *fx)
         {
