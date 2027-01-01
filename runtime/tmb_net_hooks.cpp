@@ -122,25 +122,20 @@ namespace tmb::net
             return -1;
         }
 
-        // The 8-slot test match: every vehicle slot becomes a player car; slot 0 keeps the local pad, slots 1..7 take
-        // the inputs from setCarInputs(). Missing slots are filled by copying the first vehicle record, since the
-        // game's level normally holds fewer than 8 cars.
+        // The test match: the cars the level already has (up to the game's 8 vehicle slots) become player car slots;
+        // slot 0 keeps the local pad, slots 1..7 take the inputs from setCarInputs(). No Vehicle record is copied
+        // (that would share model and interactive pointers), so a level with fewer cars has fewer active slots.
         void setupTestMatch(uint8_t *rdram, uint32_t game)
         {
             if (game == 0u)
                 return;
-            int count = std::clamp(static_cast<int>(word(rdram, game + kVehicleCount)), 0, kCarLimit);
+            const int count = std::clamp(static_cast<int>(word(rdram, game + kVehicleCount)), 0, kCarLimit);
             if (count <= 0)
-                return;
-            for (int i = count; i < kCarLimit; ++i)
             {
-                const uint32_t src = game + static_cast<uint32_t>(i % count) * kVehicleStride;
-                const uint32_t dst = game + static_cast<uint32_t>(i) * kVehicleStride;
-                std::memcpy(tmb::blocks::guestAt(rdram, dst & 0x1FFFFFFu, kVehicleStride),
-                            tmb::blocks::guestAt(rdram, src & 0x1FFFFFFu, kVehicleStride), kVehicleStride);
+                std::fprintf(stderr, "[tmb:net] test match: the level has no car slots\n");
+                return;
             }
-            setWord(rdram, game + kVehicleCount, static_cast<uint32_t>(kCarLimit));
-            for (int i = 0; i < kCarLimit; ++i)
+            for (int i = 0; i < count; ++i)
             {
                 const uint32_t car = game + static_cast<uint32_t>(i) * kVehicleStride;
                 setWord(rdram, car + kState, 1u); // player
@@ -148,14 +143,12 @@ namespace tmb::net
                 setWord(rdram, car + kCarSlot, static_cast<uint32_t>(i));
                 std::memset(g_testInputs[i], 0, kInputCount);
                 if (i > 0)
-                {
                     for (uint32_t b = 0; b < kInputCount; ++b)
                         setByte(rdram, car + kInputs + b, 0u);
-                }
             }
             g_testMatch = true;
             tmb::rules::setOnline(true);
-            std::fprintf(stderr, "[tmb:net] test match: %d player car slots, slot 0 local\n", kCarLimit);
+            std::fprintf(stderr, "[tmb:net] test match: %d player car slots, slot 0 local\n", count);
         }
 
         void initAfterDbLoadOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -212,72 +205,113 @@ namespace tmb::net
 
         void vehicleTakeHitOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
+            int victimIndex = -1;
+            int attackerIndex = -1;
+            uint32_t victim = 0u;
+            float before = 0.0f;
+            float x = 0.0f, y = 0.0f, z = 0.0f;
             {
                 std::lock_guard<std::recursive_mutex> lock(g_mutex);
                 g_rdram = rdram;
-                const uint32_t victim = getRegU32(ctx, 4);
-                const int vi = carIndex(rdram, g_game, victim);
-                if (vi >= 0)
+                victim = getRegU32(ctx, 4);
+                if (victim != 0u && g_game != 0u)
                 {
-                    Event e;
-                    e.type = EventType::Damage;
-                    e.car = vi;
-                    e.other = carIndex(rdram, g_game, getRegU32(ctx, 7));
-                    e.value = static_cast<float>(static_cast<int32_t>(getRegU32(ctx, 6)));
-                    e.x = flt(rdram, victim + kPosition);
-                    e.y = flt(rdram, victim + kPosition + 4u);
-                    e.z = flt(rdram, victim + kPosition + 8u);
-                    emitLocked(e);
+                    victimIndex = carIndex(rdram, g_game, victim);
+                    attackerIndex = carIndex(rdram, g_game, getRegU32(ctx, 7));
+                    before = flt(rdram, victim + kHealth);
+                    x = flt(rdram, victim + kPosition);
+                    y = flt(rdram, victim + kPosition + 4u);
+                    z = flt(rdram, victim + kPosition + 8u);
                 }
             }
             tmb::original(vehicleTakeHit__7VehicleP8_fvectorii_0x1ad208, rdram, ctx, runtime);
+            if (victimIndex >= 0)
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                const float after = flt(rdram, victim + kHealth);
+                if (after < before)
+                {
+                    Event e;
+                    e.type = EventType::Damage;
+                    e.car = victimIndex;
+                    e.other = attackerIndex;
+                    e.value = before - after;
+                    e.x = x;
+                    e.y = y;
+                    e.z = z;
+                    emitLocked(e);
+                }
+            }
         }
 
         void vehicleBlowUpOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
+            int car = -1;
+            float x = 0.0f, y = 0.0f, z = 0.0f;
             {
                 std::lock_guard<std::recursive_mutex> lock(g_mutex);
                 g_rdram = rdram;
-                Event e;
-                e.type = EventType::Death;
-                e.car = carIndex(rdram, g_game, getRegU32(ctx, 4));
-                if (e.car >= 0)
+                const uint32_t vehicle = getRegU32(ctx, 4);
+                car = carIndex(rdram, g_game, vehicle);
+                if (car >= 0)
                 {
-                    const uint32_t vehicle = getRegU32(ctx, 4);
-                    e.x = flt(rdram, vehicle + kPosition);
-                    e.y = flt(rdram, vehicle + kPosition + 4u);
-                    e.z = flt(rdram, vehicle + kPosition + 8u);
-                    emitLocked(e);
+                    x = flt(rdram, vehicle + kPosition);
+                    y = flt(rdram, vehicle + kPosition + 4u);
+                    z = flt(rdram, vehicle + kPosition + 8u);
                 }
             }
             tmb::original(vehicleBlowUpCar__7Vehicle_0x1ae2f0, rdram, ctx, runtime);
+            if (car >= 0)
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                Event e;
+                e.type = EventType::Death;
+                e.car = car;
+                e.x = x;
+                e.y = y;
+                e.z = z;
+                emitLocked(e);
+            }
         }
 
         void pickupsTakeHitOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
+            int car = -1, kind = -1;
+            uint32_t cs = 0u;
+            float x = 0.0f, y = 0.0f, z = 0.0f;
             {
                 std::lock_guard<std::recursive_mutex> lock(g_mutex);
                 g_rdram = rdram;
                 const uint32_t pickups = getRegU32(ctx, 4);
-                const uint32_t car = getRegU32(ctx, 5);
-                const uint32_t cs = getRegU32(ctx, 6);
-                const int ci = carIndex(rdram, g_game, car);
-                if (ci >= 0)
+                car = carIndex(rdram, g_game, getRegU32(ctx, 5));
+                cs = getRegU32(ctx, 6);
+                if (car >= 0)
                 {
-                    Event e;
-                    e.type = EventType::Pickup;
-                    e.car = ci;
-                    e.kind = pickupKind(pickups, cs);
+                    kind = pickupKind(pickups, cs);
                     if (cs != 0u)
                     {
-                        e.x = flt(rdram, cs + 0x10u);
-                        e.y = flt(rdram, cs + 0x14u);
-                        e.z = flt(rdram, cs + 0x18u);
+                        x = flt(rdram, cs + 0x10u);
+                        y = flt(rdram, cs + 0x14u);
+                        z = flt(rdram, cs + 0x18u);
                     }
-                    emitLocked(e);
                 }
             }
             tmb::original(TakeHit__7PickupsP7VehicleP3_csb_0x155c10, rdram, ctx, runtime);
+            if (car >= 0 && cs != 0u)
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                if (byte(rdram, cs + 0xcu) == 0u) // the pickup's cs drawMe cleared: it was taken
+                {
+                    Event e;
+                    e.type = EventType::Pickup;
+                    e.car = car;
+                    e.kind = kind;
+                    e.x = x;
+                    e.y = y;
+                    e.z = z;
+                    emitLocked(e);
+                }
+            }
         }
 
     }
@@ -288,8 +322,6 @@ namespace tmb::net
     int carCount()
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
-        if (g_testMatch)
-            return kCarLimit;
         if (g_rdram == nullptr || g_game == 0u)
             return 0;
         return std::clamp(static_cast<int>(word(g_rdram, g_game + kVehicleCount)), 0, kCarLimit);

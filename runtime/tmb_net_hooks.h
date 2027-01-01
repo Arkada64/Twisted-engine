@@ -15,7 +15,7 @@ namespace tmb::net
     enum class EventType : uint8_t
     {
         Shot,   // a weapon was created: car = shooter, other = target (-1 none), kind = weapon type, position = spawn point
-        Damage, // a car took damage: car = victim, other = attacker (-1 none), value = damage, health = left after it
+        Damage, // a car lost health: car = victim, other = attacker (-1 none), value = damage taken
         Death,  // a car blew up: car = victim
         Pickup  // a car touched a pickup: car = car, kind = pickup kind (0..16), position = pickup position
     };

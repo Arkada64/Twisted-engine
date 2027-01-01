@@ -9,7 +9,8 @@ change the rules. `tmb::net::ruleStep()` is the number of fixed steps run so far
 
 ## Test match
 
-Start the game with `TMB_TEST_MATCH=1` and enter a match. All eight car slots become player car slots:
+Start the game with `TMB_TEST_MATCH=1` and enter a match. Up to eight cars present in the level become player car slots
+(the game's `vehicleCount`):
 
 - car 0 is driven by the local pad;
 - cars 1 to 7 use the 18 input bytes written with `setCarInputs`.
@@ -94,9 +95,9 @@ void clearEvents();
 | Event | When | Fields |
 |---|---|---|
 | `Shot` | `TheGame::CreateWeapon` makes a weapon | `car` shooter, `other` target, `kind` weapon type, `x/y/z` spawn point |
-| `Damage` | `Vehicle::vehicleTakeHit` is called | `car` victim, `other` attacker, `value` damage, `x/y/z` victim position |
+| `Damage` | `Vehicle::vehicleTakeHit` lowered the car's health | `car` victim, `other` attacker, `value` health lost, `x/y/z` victim position |
 | `Death` | `Vehicle::vehicleBlowUpCar` runs | `car` victim, `x/y/z` victim position |
-| `Pickup` | `Pickups::TakeHit` runs | `car` car, `kind` pickup kind, `x/y/z` pickup position |
+| `Pickup` | `Pickups::TakeHit` took the pickup (its model is hidden) | `car` car, `kind` pickup kind, `x/y/z` pickup position |
 
 The callback runs on the game thread. A function set with `setEventCallback` receives each event at once; if no
 callback is set, use `pollEvent` or `clearEvents`.

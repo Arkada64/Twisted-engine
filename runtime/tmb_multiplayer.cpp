@@ -25,16 +25,15 @@ namespace tmb::multiplayer
                            kFontSetCursor = 0x001c47b8u, kFontPrint = 0x001c47d8u, kFontPrintCentered = 0x001c4568u,
                            kPlaySound = 0x00179720u;
         constexpr uint32_t kShellPointer = 0x004fad28u, kShellSound = 0x1a144u;
-        constexpr uint32_t kScreen = 0x004fb144u, kNextScreen = 0x004fb148u, kTransitioning = 0x004fb1acu,
+        constexpr uint32_t kNextScreen = 0x004fb148u, kTransitioning = 0x004fb1acu,
                            kNextMovie = 0x004fb1d8u, kFlashEnable = 0x004fb3a8u, kButtonToFlash = 0x004fb3acu,
                            kUiCheckPads = 0x004fb358u, kUp = 0x004fb368u, kDown = 0x004fb36cu,
                            kTriangle = 0x004fb374u, kCross = 0x004fb37cu;
-        // ShellInfo, from the shell pointer: screen 2's choice (+0x19bec), its item count (+0x19a58), its menu entries
-        // (+0x1f90 + 2 * 0x3c0, each 0x30 bytes with the cs pointer at +0x20), its menu item switches (+0x0 + 2 * 0x50).
-        constexpr uint32_t kMenuChoice2 = 0x0019becu, kMenusItemCount2 = 0x0019a58u, kEntries = 0x001f90u,
+        // ShellInfo, from the shell pointer: screen 2's item count (+0x19a58) and menu entries (+0x1f90 + 2 * 0x3c0,
+        // each 0x30 bytes with the cs pointer at +0x20).
+        constexpr uint32_t kMenusItemCount2 = 0x0019a58u, kEntries = 0x001f90u,
                            kEntryStride = 0x30u, kEntryScreenStride = 0x3c0u, kEntryCs = 0x20u, kScreen2 = 2u;
         constexpr uint32_t kCsDrawMe = 0xcu;
-        constexpr uint32_t kSwitchScreen2 = 0xa0u;
         constexpr int kSoundDown = 0, kSoundUp = 1, kSoundAccept = 2, kSoundBack = 3;
         constexpr int kItemCount = 3;
         constexpr const char *kItems[kItemCount] = {"ONLINE", "LAN", "SPLIT SCREEN"};
@@ -141,7 +140,7 @@ namespace tmb::multiplayer
             tmb::original(uiSetScreen__Fv_0x199b30, rdram, ctx, runtime);
         }
 
-        void drawPage(Guest &g, uint8_t *rdram, uint32_t shell)
+        void drawPage(Guest &g)
         {
             g.title("MULTIPLAYER");
             for (int i = 0; i < kItemCount; ++i)
@@ -213,7 +212,7 @@ namespace tmb::multiplayer
                 setWord(rdram, kNextScreen, 0u);
             }
 
-            drawPage(g, rdram, shell);
+            drawPage(g);
             ctx->pc = getRegU32(ctx, 31);
         }
     }

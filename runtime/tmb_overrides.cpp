@@ -563,6 +563,7 @@ namespace
     uint32_t g_syncVParity = 0;
     uint64_t g_frameEndCycle = 0;
     double g_fieldCarry = 0.0;
+    double g_lastRuleStepClock = -1.0; // when the last fixed 1/60 s rule step ran
     uint64_t g_clockDebt = 0; // EE cycles the EE clock is ahead of the PC's (paced runs: nativeFrameEnd)
     bozo::app::FramePacer g_pacer;
 
@@ -683,7 +684,10 @@ namespace
         g_fieldCarry += step * fieldRate(rdram, gp);
         const int32_t fields = std::clamp(static_cast<int32_t>(std::floor(g_fieldCarry)), 1, 15);
         g_fieldCarry = std::clamp(g_fieldCarry - fields, -1.0, 1.0);
-        *gpWord(rdram, gp, kFieldCountGpOffset) += fields;
+        // During a match the fixed 1/60 s rule steps advance the field count themselves (runSubstep); the drawn
+        // frame's fields only drive menus and loading screens.
+        if (!(g_lastRuleStepClock >= 0.0 && hitchClock() - g_lastRuleStepClock < 0.2))
+            *gpWord(rdram, gp, kFieldCountGpOffset) += fields;
         // TMB_TRACE_FRAMES=1: the game's fields per real second (the field rate when the game runs at its speed).
         if (g_traceFrames)
         {
@@ -736,6 +740,8 @@ namespace
     {
         Substeps &s = g_substeps;
         tmb::net::onRuleStep(rdram, s.self);
+        g_lastRuleStepClock = hitchClock();
+        *gpWord(rdram, s.gp, kFieldCountGpOffset) += 1; // every rule clock counts fixed steps, not drawn frames
         *gpGlobal(rdram, kFieldsLastFrameGpOffset) = 1;
         *gpGlobal(rdram, kUpdateRateGpOffset) = kRuleRate;
         *gpGlobal(rdram, kFrameTicksGpOffset) = kRuleTicks;
@@ -1006,24 +1012,30 @@ namespace
         {
             const double now = hitchClock();
             if (g_lastRuleClock < 0.0)
-                g_lastRuleClock = now;
-            double elapsed = now - g_lastRuleClock;
-            g_lastRuleClock = now;
-            elapsed = std::clamp(elapsed, 0.0, 0.25);
-            g_ruleAccumulator += elapsed * static_cast<double>(kRuleRate);
-            steps = static_cast<int32_t>(std::floor(g_ruleAccumulator));
-            if (steps > g_maxSubsteps)
             {
-                steps = g_maxSubsteps;
-                g_ruleAccumulator = 0.0;
+                g_lastRuleClock = now; // first frame: one step starts the match
+                steps = 1;
             }
             else
-                g_ruleAccumulator -= static_cast<double>(steps);
-            if (steps <= 0)
             {
-                // No 1/60 s rule step is due on this drawn frame.
-                ctx->pc = getRegU32(ctx, 31);
-                return;
+                double elapsed = now - g_lastRuleClock;
+                g_lastRuleClock = now;
+                elapsed = std::clamp(elapsed, 0.0, 0.25);
+                g_ruleAccumulator += elapsed * static_cast<double>(kRuleRate);
+                steps = static_cast<int32_t>(std::floor(g_ruleAccumulator));
+                if (steps > g_maxSubsteps)
+                {
+                    steps = g_maxSubsteps;
+                    g_ruleAccumulator = 0.0;
+                }
+                else
+                    g_ruleAccumulator -= static_cast<double>(steps);
+                if (steps <= 0)
+                {
+                    // No 1/60 s rule step is due on this drawn frame.
+                    ctx->pc = getRegU32(ctx, 31);
+                    return;
+                }
             }
         }
         s.step = 0;
