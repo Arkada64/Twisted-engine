@@ -266,14 +266,16 @@ All of these run only when `tmb::rules::online()` is true; offline modes keep re
   `GetClosestCar`; distances use `mathfManhattan` (shooter `+0x1D0` to target model position in `GetLockOn`,
   given point to target `+0x1D0` in `GetClosestCar`). Relic Buster sees through Evade in both functions and
   Assassin in `GetLockOn` only. Crazy 8's cone is 55; Warthog's fireball cone is 16; Outlaw's 900 limit is applied
-  in both target functions (cone 180 comes from the rules switch). Roadkill and Sweet Tooth specials allow 20
-  degrees more upwards: the cone passed to `GetLockOn` is widened by 20 while cars outside the original sideways
-  or downward cone are pre-hidden with the same state trick. Known limits: the widened cone also applies to the
-  fallback `lockOnPoints` scan when no car is chosen; Outlaw's 900 limit does not filter `lockOnPoints`.
-- **Blitzkrieg:** weapons whose owner has relic 11 use blast range 200 in `DetonateWeapon`, and after the blast
-  every live non-Defiance car within 200 of the blast point is set on fire (direct hits were already set on fire
-  in `vehicleTakeHit`). Outlaw's cancelled shots free the new weapon at once and weapon slot 1 ammo is given back
-  at the next rule step.
+  in both target functions while Outlaw's special is active (cone 180 comes from the rules switch). Roadkill and
+  Sweet Tooth specials allow 20 degrees more upwards and any amount below: cars outside the original sideways
+  cone or more than 20 degrees above are pre-hidden with the same state trick, and the cone passed to `GetLockOn`
+  becomes 180 so every remaining downward pitch passes. Known limits: the widened 180-degree cone also applies to
+  the fallback `lockOnPoints` scan when no car is chosen; Outlaw's 900 limit does not filter `lockOnPoints`.
+- **Blitzkrieg:** weapons whose owner has relic 11 use blast range 200 in `DetonateWeapon` (the input is halved
+  in level 20 game modes 1 and 4, where the original doubles it, so the effective range stays 200), and after the
+  blast every live non-Defiance car within 200 of the blast point is set on fire (direct hits were already set on
+  fire in `vehicleTakeHit`). Outlaw's cancelled shots free the new weapon at once and weapon slot 1 ammo is given
+  back at the next rule step.
 - **Test match note:** `TMB_TEST_MATCH=1` turns the rules switch on for the whole process and never turns it off
   again (there is no match-end hook yet). Run a test match in a separate process from offline matches.
 
@@ -329,3 +331,7 @@ Second audit fix commit: `624037f` (offline shot callback writes/cancels nothing
 controller records packed without overwriting `drivers[0]`, `placeCar` clears `fieldsSinceSpawn`, online shot rules
 applied to `fireWeapon`/Warthog fireballs, rock proximity hits use the 5-rock salvo cap, SkillHD message ids
 deshifted).
+
+Required-gaps audit fix commit: `2e9d6f2` (rock ground-probe pointers saved before the originals, upward cone
+allows any downward pitch, Outlaw's 900 limit gated on his special being active, Blitzkrieg's effective blast
+range stays 200 in level 20 game modes, docs updated).
