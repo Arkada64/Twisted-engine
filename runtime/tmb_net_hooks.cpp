@@ -1044,7 +1044,8 @@ namespace tmb::net
                 return false;
             const int shooterIdx = carIndex(rdram, g_game, shooter);
             const int shooterRelic = shooterIdx >= 0 ? g_relic[shooterIdx] : -1;
-            if (word(rdram, shooter + kKind) == 0x60u && dist >= 900.0f)
+            if (word(rdram, shooter + kKind) == 0x60u && word(rdram, shooter + kSpecialActive) != 0u &&
+                dist >= 900.0f)
                 return true; // Outlaw's special: only cars closer than 900
             const int relic = g_relic[idx];
             if (relic == 2) // Evade: skipped beyond 150; Relic Buster sees through it
@@ -1184,9 +1185,10 @@ namespace tmb::net
                                 const float heading = boundAngle(std::atan2(dx, dy == 0.0f ? 0.01f : dy) - yaw);
                                 const float relPitch = boundAngle(
                                     std::atan2(dz, man == 0.0f ? 0.01f : man) - pitch);
-                                // Hide cars outside the original sideways cone or below the original downward
-                                // cone; then the wider cone adds only the 20 degrees above.
-                                if (std::fabs(heading) >= coneRad || relPitch <= -coneRad)
+                                // Sideways stays at the original cone; upward is cone + 20; anything below
+                                // is allowed. Setting the cone to 180 here lets all remaining pitches pass.
+                                if (std::fabs(heading) >= coneRad ||
+                                    relPitch > coneRad + 20.0f * kPi / 180.0f)
                                 {
                                     hiddenAddr[hiddenCount] = target + kState;
                                     hiddenState[hiddenCount] = word(rdram, target + kState);
@@ -1195,7 +1197,7 @@ namespace tmb::net
                                 }
                             }
                         }
-                        ctx->f[12] = originalCone + 20.0f;
+                        ctx->f[12] = 180.0f;
                     }
                     for (int i = 0; i < kCarLimit; ++i)
                     {
@@ -1315,27 +1317,23 @@ namespace tmb::net
 
         // Manslaughter's rocks break over 55 degrees online (retail 45): raise the normal z that the game tests
         // against 0.707 by 0.707 / cos(55) so only normals below cos(55) still fail. Active only inside the two
-        // rock routines, and only for their ground probes.
+        // rock routines, and only for their ground probes. The argument pointers are saved before the calls.
+        constexpr float kRockSlopeScale = 0.70710678f / 0.57357644f;
+
         void hdHatTestOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
+            const uint32_t normal = getRegU32(ctx, 5);
             tmb::original(hdHatTest__FP8_fvectorT0P14ColorUnionType_0x1cec90, rdram, ctx, runtime);
-            if (g_rockSlopeAdjust)
-            {
-                const uint32_t normal = getRegU32(ctx, 5);
-                if (normal != 0u)
-                    setFlt(rdram, normal + 8u, flt(rdram, normal + 8u) * (0.70710678f / 0.57357644f));
-            }
+            if (g_rockSlopeAdjust && normal != 0u)
+                setFlt(rdram, normal + 8u, flt(rdram, normal + 8u) * kRockSlopeScale);
         }
 
         void hdPntSphereTestOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
+            const uint32_t result = getRegU32(ctx, 6);
             tmb::original(hdPntSphereTest__FP8_fvectorT0P9_hdResultUi_0x1c4e70, rdram, ctx, runtime);
-            if (g_rockSlopeAdjust)
-            {
-                const uint32_t result = getRegU32(ctx, 6);
-                if (result != 0u)
-                    setFlt(rdram, result + 0x18u, flt(rdram, result + 0x18u) * (0.70710678f / 0.57357644f));
-            }
+            if (g_rockSlopeAdjust && result != 0u)
+                setFlt(rdram, result + 0x18u, flt(rdram, result + 0x18u) * kRockSlopeScale);
         }
 
         // Shot event and before-shot callback at Weapons::CreateWeapon (TheGame::CreateWeapon tail-jumps here).
@@ -2699,7 +2697,15 @@ namespace tmb::net
                     fireX = flt(rdram, src);
                     fireY = flt(rdram, src + 4u);
                     fireZ = flt(rdram, src + 8u);
-                    ctx->f[12] = 200.0f;
+                    // DetonateWeapon doubles the range in level 20 game modes 1 and 4; halve the input so the
+                    // effective damage range stays 200, matching the 200 fire radius below.
+                    bool doubled = false;
+                    if (word(rdram, g_game + 0x1b3db0u) == 0x14u)
+                    {
+                        const uint32_t mode = word(rdram, g_game + 0x1ae650u);
+                        doubled = mode == 1u || mode == 4u;
+                    }
+                    ctx->f[12] = doubled ? 100.0f : 200.0f;
                 }
                 if (kind == 0x19u && ownerVehicle != 0u && word(rdram, ownerVehicle + kState) != 0u)
                 {
@@ -2848,7 +2854,8 @@ namespace tmb::net
         }
 
         // Manslaughter's rocks: damage 8 + age / 30; up to 5 rocks of a throw do damage (retail 3); bounce capped at
-        // 0.4; also damage a car within 40 (UpdateRockTrans). Mountain slope break stays retail's 45 degrees.
+        // 0.4; slope break 55 degrees online (see the ground-probe hooks); also damage a car within 40
+        // (UpdateRockTrans).
         void rockHdOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             std::lock_guard<std::recursive_mutex> lock(g_mutex);
