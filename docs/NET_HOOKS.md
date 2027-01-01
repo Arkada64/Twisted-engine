@@ -198,3 +198,38 @@ void setAfterStepCallback(std::function<void(uint64_t step)> callback);
   or has no usable `starts`, the disc data stays in use.
 - **Old lockstep online:** The Bozos' old lockstep code is not used by these hooks and is hidden from the MULTIPLAYER
   menu. Our online code never waits for another player's frame or input.
+
+## Online balance extras (section 4)
+
+All of these run only when `tmb::rules::online()` is true; offline modes keep retail behaviour.
+
+- **Ammo caps:** at the start of every rule step machine gun ammo is clamped to 60 and all missile slots together to
+  30 (lowest slots are cut first from slot 8 down). `givePickup` uses the same limits.
+- **Roadkill:** each special missile (`Weapons::CreateWeapon` kind 0x11) gets damage from the number of charged
+  barrels (1: 15, 2: 9, 3: 7, 4: 6, 5: two of 6 then 5, 6: 5); a full charge in the last 60 steps adds 1. The shot
+  event and shot callback see the final damage.
+- **Outlaw:** more than 10 special shots (weapon 0x14) in one special are cancelled.
+- **Special lengths:** Sweet Tooth 68, Darkside 90, Warthog 180 and Minion 240 steps. The step hook keeps
+  `specialTimer` at the online length while the special runs.
+- **Crazy 8:** lock-on cone 45 -> 55 in `GetLockOn`; the first shock is 16 and later shocks are allowed once every
+  12 rule steps (aimed 3 damage stays as the game makes it). Reach 500 and length 180 come from the rules switch.
+- **Darkside:** ram hits (damage 10) also send a 15 damage blast at the hit point; Axel takes x0.25 and Darkside
+  x0.5 damage while their special is active (`vehicleTakeHit`).
+- **Warthog:** flame length 180 steps, flame damage 1 only on about one in four hits, and a fireball (weapon 0x1F)
+  every 40 steps aimed at the special target.
+- **Minion:** length 240 steps and the first fireball delay is rolled in 20..65 steps.
+- **Known limits (compiled only):** Warthog's flame reach is still retail's 250 (the limit is a constant inside the
+  game's special routine and was not patched); Darkside's blast uses the game's normal hit size, does not set an
+  explicit 87 radius and does not throw the other car up; Darkside's blast is triggered from `DispatchHit` only.
+
+## State
+
+Every game behaviour in sections 1 to 4 was only compiled and checked with the Python unit tests (35 tests, 1
+skipped). None of it was tried in a running game; Ark starts the game, the launcher and the emulators.
+
+| Part | Commit | Tested in running game | Only compiled / unit-tested |
+|---|---|---|---|
+| 1 Test match, owners, remote slots | `9004d85` | No | Yes |
+| 2 Fixed steps, offline unchanged | `67bf360` | No (the one-minute offline step log was not run) | Yes |
+| 3 Hooks, actions, pickup control, weapon data | `7bce861` | No | Yes |
+| 4 Online balance extras | commit after `7bce861` (see git log) | No | Yes |

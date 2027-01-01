@@ -31,7 +31,8 @@ namespace tmb::net
         constexpr uint32_t kWeaponsCreateWeapon = 0x001b72f0u, kUpdatePickups = 0x00155318u,
                            kChangePickupType = 0x00155a68u, kGameGetStartPoint = 0x00133ed8u,
                            kFodderRespawn = 0x0012b418u, kVehicleInit = 0x001a3ef8u,
-                           kVehicleSetToPosition = 0x001a3c68u;
+                           kVehicleSetToPosition = 0x001a3c68u, kDispatchHit = 0x00142d98u,
+                           kGetLockOn = 0x0014ba40u, kUpdateSpecial = 0x0014dae0u;
         constexpr uint32_t kShellPointer = 0x004fad28u;
         constexpr uint32_t kShellPlayerCar = 0x0019da4u, kShellAiCar = 0x0019db4u, kShellNumPlayers = 0x001a360u,
                            kShellNumAiCars = 0x001a368u;
@@ -47,7 +48,8 @@ namespace tmb::net
                            kCarSlot = 0x20b8u, kHasCamera = 0x20bcu, kViewIndex = 0x20c0u, kCsPosition = 0x10u,
                            kCsYaw = 0x68u, kLauncherWeapon = 0x2140u, kFlag218c = 0x218cu, kEnergy = 0x2214u,
                            kEnergyMax = 0x2218u, kWeaponVariant = 0x2238u, kWeaponAmmo = 0x22c4u, kSpecialActive = 0x23bcu,
-                           kSpecialTimer = 0x23c0u, kFlag49e = 0x49eu;
+                           kSpecialTimer = 0x23c0u, kSpecialShotDelay = 0x21d8u, kSpecialTarget = 0x2434u,
+                           kChargerCharge = 0x220cu, kChargerChargeMax = 0x2210u, kFlag49e = 0x49eu;
         constexpr uint32_t kPickupSlots = 0x44u, kPickupSlotStride = 0xcu, kPickupSlotCount = 0x2158u,
                            kPickupSlotSuppressed = 0u, kPickupSlotKind = 4u, kPickupSlotCs = 8u;
         constexpr uint32_t kWeaponPool = 0xa0u, kWeaponStride = 0x1c0u, kWeaponCount = 100u;
@@ -73,6 +75,21 @@ namespace tmb::net
         std::function<bool(Event &)> g_shotCallback;
         std::function<void(uint64_t)> g_beforeStepCallback;
         std::function<void(uint64_t)> g_afterStepCallback;
+
+        // Online-only special state, keyed by car slot. The retail special code counts frames in the vehicle's own
+        // fields; these side counters add the extra TMBO rules without changing offline play.
+        struct OnlineSpecial
+        {
+            bool active = false;
+            bool started = false;
+            uint32_t elapsed = 0u;
+            uint32_t shots = 0u;
+            uint32_t shockCount = 0u;
+            uint32_t lastShockStep = 0u;
+            uint32_t fireballTimer = 0u;
+            uint32_t blastStep = 0u;
+        };
+        OnlineSpecial g_special[kCarLimit];
 
         struct Pending
         {
@@ -342,6 +359,286 @@ namespace tmb::net
             tmb::original(playerUpdateInputs__7Vehicle_0x156810, rdram, ctx, runtime);
         }
 
+        uint32_t mixRand(uint32_t &state)
+        {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            return state;
+        }
+
+        uint32_t onlineSpecialDuration(uint32_t kind)
+        {
+            switch (kind)
+            {
+            case 0xc0u: return 68u;   // Sweet Tooth: 135 -> 68
+            case 0x1a0u: return 90u;  // Darkside: 60 -> 90
+            case 0x180u: return 180u; // Warthog: 120 -> 180
+            case 0x1e0u: return 240u; // Minion: 300 -> 240
+            default: return 0u;
+            }
+        }
+
+        // Make one weapon with Weapons::CreateWeapon at a point (used by Warthog's online fireballs).
+        bool spawnWeaponLocked(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int car, int kind, int targetCar,
+                               float x, float y, float z)
+        {
+            const uint32_t vehicle = carAddress(car);
+            if (vehicle == 0u || kind < 0 || kind >= 0x24)
+                return false;
+            const uint32_t weapons = g_game + kWeaponsBase;
+            const uint32_t sp = (getRegU32(ctx, 29) - 0x40u) & ~0x0Fu;
+            const uint32_t vec = sp + 0x10u;
+            setFlt(rdram, vec, x);
+            setFlt(rdram, vec + 4u, y);
+            setFlt(rdram, vec + 8u, z);
+            setFlt(rdram, vec + 12u, 1.0f);
+            R5900Context call = *ctx;
+            SET_GPR_U32(&call, 29, sp);
+            SET_GPR_U32(&call, 4, weapons);
+            SET_GPR_U32(&call, 5, static_cast<uint32_t>(kind));
+            SET_GPR_U32(&call, 6, vehicle);
+            SET_GPR_U32(&call, 7, targetCar >= 0 ? carAddress(targetCar) : 0u);
+            SET_GPR_U32(&call, 8, vec);
+            tmb::original(CreateWeapon__7WeaponsiP7VehicleT2P8_fvector_0x1b72f0, rdram, &call, runtime);
+            return true;
+        }
+
+        // Online-only shot changes: Roadkill's damage table and charge rule, Outlaw's ten-shot cap.
+        bool adjustShotOnlineLocked(uint8_t *rdram, uint32_t w, Event &e)
+        {
+            if (e.car < 0 || e.car >= kCarLimit)
+                return true;
+            const uint32_t vehicle = carAddress(static_cast<uint32_t>(e.car));
+            if (vehicle == 0u)
+                return true;
+            OnlineSpecial &s = g_special[e.car];
+            const uint32_t kind = word(rdram, vehicle + kKind);
+            const bool active = word(rdram, vehicle + kSpecialActive) != 0u;
+            if (!active)
+            {
+                s.shots = 0u;
+                s.shockCount = 0u;
+                return true;
+            }
+            if (!s.active && !s.started)
+            {
+                s.started = true;
+                s.shots = 0u;
+                s.shockCount = 0u;
+            }
+            if (kind == 0x20u && e.kind == 0x11) // Roadkill
+            {
+                const uint32_t charge = word(rdram, vehicle + kChargerCharge);
+                uint32_t maxCharge = word(rdram, vehicle + kChargerChargeMax);
+                if (maxCharge == 0u)
+                    maxCharge = 254u;
+                const uint32_t total = std::clamp(charge / 20u + 1u, 1u, 6u);
+                uint32_t damage = 5u;
+                switch (total)
+                {
+                case 1: damage = 15u; break;
+                case 2: damage = 9u; break;
+                case 3: damage = 7u; break;
+                case 4: damage = 6u; break;
+                case 5: damage = s.shots < 2u ? 6u : 5u; break;
+                default: damage = 5u; break;
+                }
+                if (charge + 60u > maxCharge) // TMBO full charge: the last 60 of the charge time
+                    damage += 1u;
+                e.damage = static_cast<int32_t>(damage);
+                setWord(rdram, w + kWeaponDamage, damage);
+                ++s.shots;
+            }
+            else if (kind == 0x60u && e.kind == 0x14) // Outlaw, up to 10 special shots
+            {
+                if (s.shots >= 10u)
+                {
+                    const uint32_t model = word(rdram, w + kWeaponModel);
+                    if (model != 0u)
+                        setByte(rdram, model + 0xcu, 0u);
+                    setWord(rdram, w, 0u);
+                    return false;
+                }
+                ++s.shots;
+            }
+            return true;
+        }
+
+        void enforceOnlineAmmoCapsLocked()
+        {
+            if (g_rdram == nullptr || g_game == 0u)
+                return;
+            for (int i = 0; i < kCarLimit; ++i)
+            {
+                const uint32_t vehicle = carAddress(i);
+                if (vehicle == 0u || word(g_rdram, vehicle + kKind) == 0u)
+                    continue;
+                if (word(g_rdram, vehicle + kWeaponAmmo) > 60u)
+                    setWord(g_rdram, vehicle + kWeaponAmmo, 60u);
+                uint32_t total = 0u;
+                for (int s = 1; s <= 8; ++s)
+                    total += word(g_rdram, vehicle + kWeaponAmmo + 4u * static_cast<uint32_t>(s));
+                for (int s = 8; s >= 1 && total > 30u; --s)
+                {
+                    const uint32_t at = vehicle + kWeaponAmmo + 4u * static_cast<uint32_t>(s);
+                    const uint32_t have = word(g_rdram, at);
+                    const uint32_t cut = std::min(have, total - 30u);
+                    if (cut > 0u)
+                    {
+                        setWord(g_rdram, at, have - cut);
+                        total -= cut;
+                    }
+                }
+            }
+        }
+
+        // Each fixed step online: apply TMBO special durations and clear side state when a special ends.
+        void updateOnlineSpecialsLocked()
+        {
+            if (g_rdram == nullptr || g_game == 0u)
+                return;
+            for (int i = 0; i < kCarLimit; ++i)
+            {
+                const uint32_t vehicle = carAddress(i);
+                if (vehicle == 0u)
+                    continue;
+                OnlineSpecial &s = g_special[i];
+                const uint32_t kind = word(g_rdram, vehicle + kKind);
+                if (word(g_rdram, vehicle + kSpecialActive) == 0u)
+                {
+                    s = OnlineSpecial{};
+                    continue;
+                }
+                if (!s.active)
+                {
+                    s.active = true;
+                    if (!s.started)
+                    {
+                        s.shots = 0u;
+                        s.shockCount = 0u;
+                    }
+                    s.elapsed = 0u;
+                    s.fireballTimer = 0u;
+                    s.started = false;
+                    if (kind == 0x1e0u) // Minion: first fireball in 20..65 steps, as TMBO
+                    {
+                        static uint32_t minionSeed = 0x2468aceu;
+                        setWord(g_rdram, vehicle + kSpecialShotDelay, 20u + mixRand(minionSeed) % 46u);
+                    }
+                }
+                const uint32_t duration = onlineSpecialDuration(kind);
+                if (duration > 0u)
+                {
+                    const uint32_t remaining = s.elapsed < duration ? duration - s.elapsed : 1u;
+                    setWord(g_rdram, vehicle + kSpecialTimer, remaining);
+                }
+                ++s.elapsed;
+            }
+        }
+
+        // Crazy 8's first shock is 16 online instead of 5; Warthog's flame damage is by chance; Darkside's ram hit
+        // sends a 15 damage blast at the same point.
+        void dispatchHitOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (tmb::rules::online())
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                const int attacker = carByOwnerId(rdram, g_game, getRegU32(ctx, 7));
+                const int damage = static_cast<int>(static_cast<int32_t>(getRegU32(ctx, 6)));
+                if (attacker >= 0 && attacker < kCarLimit && damage > 0)
+                {
+                    const uint32_t vehicle = carAddress(static_cast<uint32_t>(attacker));
+                    const uint32_t kind = word(rdram, vehicle + kKind);
+                    const bool active = word(rdram, vehicle + kSpecialActive) != 0u;
+                    OnlineSpecial &s = g_special[attacker];
+                    if (active && kind == 0xa0u && damage <= 5)
+                    {
+                        if (!s.active && !s.started)
+                        {
+                            s.started = true;
+                            s.shockCount = 0u;
+                        }
+                        if (s.shockCount == 0u)
+                        {
+                            s.shockCount = 1u;
+                            s.lastShockStep = g_ruleStep;
+                        }
+                        if (g_ruleStep == s.lastShockStep)
+                        {
+                            if (s.shockCount == 1u) // the first shock (all hits in that step)
+                                SET_GPR_U32(ctx, 6, 16u);
+                        }
+                        else if (g_ruleStep - s.lastShockStep < 12u)
+                        {
+                            SET_GPR_U32(ctx, 6, 0u); // one shock every 12 steps
+                        }
+                        else
+                        {
+                            s.shockCount = 2u;
+                            s.lastShockStep = g_ruleStep;
+                        }
+                    }
+                    else if (active && kind == 0x180u && damage <= 1)
+                    {
+                        static uint32_t seed = 0x1234567u;
+                        SET_GPR_U32(ctx, 6, (mixRand(seed) & 3u) == 0u ? 1u : 0u);
+                    }
+                    else if (active && kind == 0x1a0u && damage == 10 && s.blastStep != g_ruleStep)
+                    {
+                        s.blastStep = g_ruleStep;
+                        R5900Context blast = *ctx;
+                        SET_GPR_U32(&blast, 6, 15u);
+                        tmb::original(DispatchHit__12InteractivesP8_fvectoriii_0x142d98, rdram, &blast, runtime);
+                    }
+                }
+            }
+            tmb::original(DispatchHit__12InteractivesP8_fvectoriii_0x142d98, rdram, ctx, runtime);
+        }
+
+        // Warthog: a fireball (weapon 0x1F) every 40 steps while the flame runs.
+        void updateSpecialOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            tmb::original(UpdateSpecial__8LauncherP7Vehicle_0x14dae0, rdram, ctx, runtime);
+            if (!tmb::rules::online())
+                return;
+            std::lock_guard<std::recursive_mutex> lock(g_mutex);
+            g_rdram = rdram;
+            const uint32_t vehicle = getRegU32(ctx, 5);
+            const int car = carIndex(rdram, g_game, vehicle);
+            if (car < 0 || vehicle == 0u)
+                return;
+            OnlineSpecial &s = g_special[car];
+            if ((!s.active && !s.started) || word(rdram, vehicle + kKind) != 0x180u ||
+                word(rdram, vehicle + kSpecialActive) == 0u)
+                return;
+            if (++s.fireballTimer >= 40u)
+            {
+                s.fireballTimer = 0u;
+                const int targetCar = carIndex(rdram, g_game, word(rdram, vehicle + kSpecialTarget));
+                const float x = flt(rdram, vehicle + kPosition);
+                const float y = flt(rdram, vehicle + kPosition + 4u) + 20.0f;
+                const float z = flt(rdram, vehicle + kPosition + 8u);
+                spawnWeaponLocked(rdram, ctx, runtime, car, 0x1f, targetCar, x, y, z);
+            }
+        }
+
+        // Crazy 8's online lock-on cone is 55 degrees (retail 45).
+        void getLockOnOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (tmb::rules::online())
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                const uint32_t vehicle = getRegU32(ctx, 5);
+                if (vehicle != 0u && word(rdram, vehicle + kKind) == 0xa0u &&
+                    std::fabs(ctx->f[12] - 45.0f) < 0.01f)
+                    ctx->f[12] = 55.0f;
+            }
+            tmb::original(GetLockOn__8LauncherP7VehiclePP7VehiclePP8_fvectorf_0x14ba40, rdram, ctx, runtime);
+        }
+
         // Shot event and before-shot callback at Weapons::CreateWeapon (TheGame::CreateWeapon tail-jumps here).
         // The weapon record is filled when the hook runs, so level, angle, speed, target and mode are real values.
         void weaponsCreateWeaponOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -376,6 +673,8 @@ namespace tmb::net
             e.angle = flt(rdram, w + kWeaponHeading);
             if (e.angle == 0.0f && model != 0u)
                 e.angle = flt(rdram, model + kCsYaw);
+            if (tmb::rules::online() && !adjustShotOnlineLocked(rdram, w, e))
+                return;
             if (g_shotCallback && !g_shotCallback(e))
             {
                 if (model != 0u)
@@ -419,12 +718,26 @@ namespace tmb::net
                 x = flt(rdram, victim + kPosition);
                 y = flt(rdram, victim + kPosition + 4u);
                 z = flt(rdram, victim + kPosition + 8u);
-                if (g_damageCallback && victimIndex >= 0)
+                if (victimIndex >= 0)
                 {
                     float damage = static_cast<float>(static_cast<int32_t>(getRegU32(ctx, 6)));
-                    const bool keep = g_damageCallback(victimIndex, attackerIndex, damage);
-                    if (!keep)
-                        damage = 0.0f;
+                    if (tmb::rules::online())
+                    {
+                        const uint32_t kind = word(rdram, victim + kKind);
+                        if (word(rdram, victim + kSpecialActive) != 0u)
+                        {
+                            if (kind == 0x160u)
+                                damage *= 0.25f; // Axel's special
+                            else if (kind == 0x1a0u)
+                                damage *= 0.5f; // Darkside's special
+                        }
+                    }
+                    if (g_damageCallback)
+                    {
+                        const bool keep = g_damageCallback(victimIndex, attackerIndex, damage);
+                        if (!keep)
+                            damage = 0.0f;
+                    }
                     damage = std::max(0.0f, damage);
                     SET_GPR_U32(ctx, 6, static_cast<uint32_t>(static_cast<int32_t>(std::lround(damage))));
                 }
@@ -1260,6 +1573,9 @@ namespace tmb::net
         runtime.registerFunction(kUpdatePickups, &updatePickupsOverride);
         runtime.registerFunction(kGameGetStartPoint, &gameGetStartPointOverride);
         runtime.registerFunction(kFodderRespawn, &fodderRespawnOverride);
+        runtime.registerFunction(kDispatchHit, &dispatchHitOverride);
+        runtime.registerFunction(kUpdateSpecial, &updateSpecialOverride);
+        runtime.registerFunction(kGetLockOn, &getLockOnOverride);
     }
 
     void onRuleStep(uint8_t *rdram, uint32_t game)
@@ -1269,6 +1585,11 @@ namespace tmb::net
         if (game != 0u)
             g_game = game;
         ++g_ruleStep;
+        if (tmb::rules::online())
+        {
+            enforceOnlineAmmoCapsLocked();
+            updateOnlineSpecialsLocked();
+        }
         if (g_beforeStepCallback)
             g_beforeStepCallback(g_ruleStep);
     }
