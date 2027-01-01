@@ -4,15 +4,19 @@
 // callback set with setEventCallback(). The match rules advance in fixed 1/60 s steps.
 #pragma once
 
-// TMB_NET_HOOKS 2: all hooks of review 3 D are present (REVIEW_4: review 3 D known limits closed; see
-// docs/NET_HOOKS.md). A match loads all eight cars; addCar only brings a loaded car back (owner None placeholders
-// are loaded like the others and removed at the first step).
-#define TMB_NET_HOOKS 2
+// TMB_NET_HOOKS 3: all hooks of review 3 D are present (REVIEW_4: review 3 D known limits closed; see
+// docs/NET_HOOKS.md), and the match overlay text, match input and input capture of REVIEW_6 part 3. A match loads all
+// eight cars; addCar only brings a loaded car back (owner None placeholders are loaded like the others and removed at
+// the first step).
+#define TMB_NET_HOOKS 3
 
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <string>
+#include <vector>
 
+#include "tmb_multiplayer.h"
 #include "tmb_port.h"
 
 namespace tmb::net
@@ -183,6 +187,33 @@ namespace tmb::net
     // or leave: the host ends the match), and once when the local controller is lost. endMatch clears it.
     void setMenuCallback(std::function<void()> callback);
 
+    // REVIEW_6 part 3: words on the picture during a match (chat, score, results, leave the match?). x, y are 640 x 480,
+    // in the middle 4:3 part of a wide picture. size 1 is the HUD messages' size. color is RRGGBBAA. align is 0 left,
+    // 1 middle, 2 right. The callback runs on the game thread for each drawn frame of a match, also while held, and
+    // receives the texts to draw; at most 64 texts of 80 characters are drawn, sanitised and cut as on the pages.
+    struct OverlayText
+    {
+        float x = 0, y = 0;
+        float size = 1;
+        uint32_t color = 0xFFFFFFFF;
+        int align = 0;
+        std::string text;
+    };
+    void setOverlayCallback(std::function<void(std::vector<OverlayText> &)> callback);
+    // Match input, through the same window event watch as the ONLINE / LAN pages: the buttons and typed characters, on
+    // the game thread, with no lock held. Enter is type(13) and Escape type(27), not buttons. With no input captured,
+    // only T and Enter come, as type('t') and type(13), to open the chat. START still calls setMenuCallback. endMatch
+    // clears the callbacks and the capture flags.
+    void setMatchInput(std::function<void(tmb::multiplayer::Button)> button, std::function<void(char32_t)> type);
+    // true: that device's input goes to the match input and not to the car (it rolls on without input).
+    void captureInput(bool pad, bool keyboard);
+    // Internal: the window program's event watch (bozo/tmb_window.cpp) and its player 1 pad filter.
+    bool matchInputOpen();
+    void matchButton(tmb::multiplayer::Button button);
+    void matchText(char32_t character);
+    bool matchCapturePad();
+    bool matchCaptureKeyboard();
+
     // Hooks that can refuse or change the game's action. All run on the game thread.
     // Damage: returns false or sets damage to 0 to refuse health loss; the game's effects still play with 0 damage.
     // Death: returns false to refuse the blow-up (health is kept at 1 if it was 0 or less).
@@ -220,8 +251,10 @@ namespace tmb::net
     // Internal: called once per fixed 1/60 s rule step by runtime/tmb_overrides.cpp.
     void onRuleStep(uint8_t *rdram, uint32_t game);
     void onRuleStepEnd(uint8_t *rdram, uint32_t game);
-    // Internal: called at the top of TheGame::Update with the live game context, for queued actions.
+    // Internal: called at the top of TheGame::Update with the live game context, for queued actions and match input.
     void onGameUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    // Internal: called at a match frame's end before the picture is published, to draw the overlay texts.
+    void onFrameDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     // Internal: called after the rules switch's vehicleInitDynamics override.
     void onVehicleInitDynamics(uint8_t *rdram, uint32_t vehicle);
 }

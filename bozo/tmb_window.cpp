@@ -5,7 +5,7 @@
 // through input.ini's bindings (bozo::app::DevicePad; with the game's multitap, players 2-4 are its slots), or the
 // frame-keyed scripts given.
 //
-//   tmb [--iso image] [--elf SCUS_971.01] [--card-dir dir] [--width w --height h] [--fullscreen] [--no-vsync]
+//   tmb [--iso image] [--elf SCUS_971.01] [--card-dir dir] [--name name] [--width w --height h] [--fullscreen] [--no-vsync]
 //       [--render-scale s] [--capture-dir dir] [--capture-frames n,n,...] [--quit-after n] [--pad-script [n=]file]...
 //       [--no-sound] [--audio-latency ms] [--audio-stats] [--wav file] [--hidden] [--capture-scene]
 //       [--save-state file --save-state-at n] [--load-state file [--load-state-at n]]
@@ -33,7 +33,13 @@
 #include "tmb_host.h"
 #include "tmb_menu.h"
 #include "tmb_multiplayer.h"
+#include "tmb_net_hooks.h"
+#include "tmb_page_keys.h"
 #include "tmb_port.h"
+
+#if TMB_HAS_NET
+#include "plug.h"
+#endif
 #include "tmb/decomp/routine.h"
 
 #include "bozo/app/app.h"
@@ -42,6 +48,7 @@
 #include "bozo/audio/wav.h"
 #include "bozo/app/device_pad.h"
 #include "bozo/app/input_bindings.h"
+#include "bozo/app/observe.h"
 #include "bozo/app/panel.h"
 #include "bozo/app/frame_pacer.h"
 #include "bozo/app/video_settings.h"
@@ -55,12 +62,16 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <sstream>
 #include <string>
 
 #ifndef BOZO_RUN_DEFAULT_ELF
 #define BOZO_RUN_DEFAULT_ELF ""
+#endif
+#ifndef TMB_PORT_VERSION
+#define TMB_PORT_VERSION "dev"
 #endif
 
 namespace
@@ -71,6 +82,37 @@ namespace
     // is started while a page is open and the window has the keyboard focus. Controller buttons and sticks follow the
     // same input.ini bindings as the game (player 1); keyboard typing never turns into menu buttons (WASD, Enter,
     // Backspace only type or delete; arrow keys and Escape are the page's directions and Back).
+    // Version and commit as built_from.ini beside the executable has them (version alone when no commit is there).
+    std::string buildStamp()
+    {
+        std::string version = TMB_PORT_VERSION, commit;
+        std::ifstream in(std::filesystem::path(tmb::host::executableDirectory()) / "built_from.ini");
+        for (std::string line; std::getline(in, line);)
+        {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            if (line.empty() || line[0] == '#')
+                continue;
+            const size_t eq = line.find('=');
+            if (eq == std::string::npos)
+                continue;
+            auto trim = [](std::string s)
+            {
+                const size_t a = s.find_first_not_of(" \t");
+                if (a == std::string::npos)
+                    return std::string();
+                const size_t b = s.find_last_not_of(" \t");
+                return s.substr(a, b - a + 1);
+            };
+            const std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
+            if (key == "version" && !value.empty())
+                version = value;
+            else if (key == "commit")
+                commit = value;
+        }
+        return commit.empty() ? version : version + "+" + commit;
+    }
+
     using PageButton = tmb::multiplayer::Button;
 
     SDL_JoystickID g_pagePadPlaces[4] = {}; // the gamepads in the order DevicePad gives them places
@@ -78,6 +120,7 @@ namespace
     bool g_pageTextInputStarted = false;
     SDL_WindowID g_pageTextWindowId = 0;
     bool g_pageInputWasOpen = false;
+    bool g_matchPadCaptureWas = false;
 
     struct PagePadConfig
     {
@@ -178,21 +221,69 @@ namespace
         return code;
     }
 
+    // Match input capture (REVIEW_6 part 3): the player 1 pad without the captured devices, START kept for the menu.
+    void matchPadFilter(int player, bozo::libs::PadInputState &state, void *)
+    {
+        if (player != 0)
+            return;
+        const bool capturePad = tmb::net::matchCapturePad();
+        const bool captureKeyboard = tmb::net::matchCaptureKeyboard();
+        if (!capturePad && !captureKeyboard)
+            return;
+        const PagePadConfig cfg = pagePadConfig();
+        const bool connected = state.connected;
+        const uint16_t start = static_cast<uint16_t>(state.buttons & bozo::libs::kPadStart);
+        int keyCount = 0;
+        const bool *keys = captureKeyboard ? nullptr : SDL_GetKeyboardState(&keyCount);
+        bozo::app::input::Devices devices;
+        devices.keys = keys;
+        devices.keyCount = keys ? keyCount : 0;
+        devices.mouseButtons = SDL_GetMouseState(nullptr, nullptr);
+        SDL_Gamepad *gamepad = nullptr;
+        if (!capturePad)
+        {
+            SDL_JoystickID id = 0;
+            if (cfg.chosen >= 0 && cfg.chosen < 4)
+                id = g_pagePadPlaces[cfg.chosen];
+            if (id == 0)
+            {
+                for (const SDL_JoystickID place : g_pagePadPlaces)
+                    if (place != 0)
+                    {
+                        id = place;
+                        break;
+                    }
+            }
+            if (id != 0)
+                gamepad = SDL_GetGamepadFromID(id);
+        }
+        bozo::libs::PadInputState filtered = bozo::app::input::padState(0, devices, gamepad);
+        filtered.connected = connected;
+        filtered.buttons = static_cast<uint16_t>((filtered.buttons & ~bozo::libs::kPadStart) | start);
+        state = filtered;
+    }
+
     bool SDLCALL pageEventWatch(void *, SDL_Event *event)
     {
         if (!event)
             return true;
-        const bool open = tmb::multiplayer::pageInputOpen();
-        if (open != g_pageInputWasOpen)
+        const bool pageOpen = tmb::multiplayer::pageInputOpen();
+        const bool matchOpen = !pageOpen && tmb::net::matchInputOpen();
+        const bool padCapture = matchOpen && tmb::net::matchCapturePad();
+        const bool keyCapture = matchOpen && tmb::net::matchCaptureKeyboard();
+        const bool inputOpen = pageOpen || matchOpen;
+        if (inputOpen != g_pageInputWasOpen || padCapture != g_matchPadCaptureWas)
         {
-            g_pageInputWasOpen = open;
+            g_pageInputWasOpen = inputOpen;
+            g_matchPadCaptureWas = padCapture;
             for (int &direction : g_pageAxisDirection)
                 direction = 0;
         }
-        if (open != g_pageTextInputStarted)
+        const bool wantText = pageOpen || keyCapture;
+        if (wantText != g_pageTextInputStarted)
         {
             SDL_Window *focus = SDL_GetKeyboardFocus();
-            if (open)
+            if (wantText)
             {
                 if (focus && SDL_StartTextInput(focus))
                 {
@@ -246,45 +337,87 @@ namespace
         default:
             break;
         }
-        if (!open)
+        if (!inputOpen)
             return true;
 
         switch (event->type)
         {
         case SDL_EVENT_KEY_DOWN:
         {
-            const SDL_Keycode key = event->key.key;
-            if (key == SDLK_BACKSPACE)
+            if (pageOpen)
             {
-                tmb::multiplayer::pageText(8); // delete, with key repeat too
+                switch (tmb::page_keys::pageKeyAction(event->key.key, event->key.mod, event->key.repeat))
+                {
+                case tmb::page_keys::Action::Backspace:
+                    tmb::multiplayer::pageText(8); // delete, with key repeat too
+                    break;
+                case tmb::page_keys::Action::Up:
+                    tmb::multiplayer::pageButton(PageButton::Up);
+                    break;
+                case tmb::page_keys::Action::Down:
+                    tmb::multiplayer::pageButton(PageButton::Down);
+                    break;
+                case tmb::page_keys::Action::Left:
+                    tmb::multiplayer::pageButton(PageButton::Left);
+                    break;
+                case tmb::page_keys::Action::Right:
+                    tmb::multiplayer::pageButton(PageButton::Right);
+                    break;
+                case tmb::page_keys::Action::Ok:
+                    tmb::multiplayer::pageButton(PageButton::Ok);
+                    break;
+                case tmb::page_keys::Action::Back:
+                    tmb::multiplayer::pageButton(PageButton::Back);
+                    break;
+                case tmb::page_keys::Action::None:
+                    break; // printable keys arrive through SDL_EVENT_TEXT_INPUT
+                }
                 return true;
             }
-            if (event->key.repeat)
-                return true;
-            switch (key)
+            if (!keyCapture)
             {
-            case SDLK_UP:
-                tmb::multiplayer::pageButton(PageButton::Up);
+                if (event->key.repeat)
+                    return true;
+                const SDL_Keycode key = event->key.key;
+                const bool alt = (event->key.mod & SDL_KMOD_ALT) != 0;
+                if (!alt && key == SDLK_T)
+                    tmb::net::matchText(U't');
+                else if (!alt && (key == SDLK_RETURN || key == SDLK_KP_ENTER))
+                    tmb::net::matchText(13);
+                return true;
+            }
+            switch (tmb::page_keys::pageKeyAction(event->key.key, event->key.mod, event->key.repeat))
+            {
+            case tmb::page_keys::Action::Backspace:
+                tmb::net::matchText(8); // delete, with key repeat too
                 break;
-            case SDLK_DOWN:
-                tmb::multiplayer::pageButton(PageButton::Down);
+            case tmb::page_keys::Action::Up:
+                tmb::net::matchButton(PageButton::Up);
                 break;
-            case SDLK_LEFT:
-                tmb::multiplayer::pageButton(PageButton::Left);
+            case tmb::page_keys::Action::Down:
+                tmb::net::matchButton(PageButton::Down);
                 break;
-            case SDLK_RIGHT:
-                tmb::multiplayer::pageButton(PageButton::Right);
+            case tmb::page_keys::Action::Left:
+                tmb::net::matchButton(PageButton::Left);
                 break;
-            case SDLK_ESCAPE:
-                tmb::multiplayer::pageButton(PageButton::Back);
+            case tmb::page_keys::Action::Right:
+                tmb::net::matchButton(PageButton::Right);
                 break;
-            default:
-                break; // printable keys arrive through SDL_EVENT_TEXT_INPUT; Enter is not a page button
+            case tmb::page_keys::Action::Ok:
+                tmb::net::matchText(13);
+                break;
+            case tmb::page_keys::Action::Back:
+                tmb::net::matchText(27);
+                break;
+            case tmb::page_keys::Action::None:
+                break; // printable keys arrive through SDL_EVENT_TEXT_INPUT
             }
             return true;
         }
         case SDL_EVENT_TEXT_INPUT:
         {
+            if (!pageOpen && !keyCapture)
+                return true;
             const char *p = event->text.text;
             if (!p)
                 return true;
@@ -292,23 +425,37 @@ namespace
             {
                 const char32_t code = pageNextCodePoint(p);
                 if (code >= 0x20u && code != 0x7Fu && (code < 0x80u || code >= 0xA0u))
-                    tmb::multiplayer::pageText(code);
+                {
+                    if (pageOpen)
+                        tmb::multiplayer::pageText(code);
+                    else
+                        tmb::net::matchText(code);
+                }
             }
             return true;
         }
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         {
+            if (!pageOpen && !padCapture)
+                return true;
             const PagePadConfig cfg = pagePadConfig();
             if (!isPagePlayerOneGamepad(cfg, event->gbutton.which))
                 return true;
             const bozo::app::input::Binding binding{bozo::app::input::Source::GamepadButton, event->gbutton.button, 1};
             PageButton button;
             if (pageButtonForBinding(cfg, binding, button))
-                tmb::multiplayer::pageButton(button);
+            {
+                if (pageOpen)
+                    tmb::multiplayer::pageButton(button);
+                else
+                    tmb::net::matchButton(button);
+            }
             return true;
         }
         case SDL_EVENT_GAMEPAD_AXIS_MOTION:
         {
+            if (!pageOpen && !padCapture)
+                return true;
             const PagePadConfig cfg = pagePadConfig();
             if (!isPagePlayerOneGamepad(cfg, event->gaxis.which))
                 return true;
@@ -325,7 +472,10 @@ namespace
             PageButton button;
             if (pageButtonForBinding(cfg, binding, button))
             {
-                tmb::multiplayer::pageButton(button);
+                if (pageOpen)
+                    tmb::multiplayer::pageButton(button);
+                else
+                    tmb::net::matchButton(button);
             }
             else if (direction > 0 &&
                      (axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER))
@@ -336,7 +486,12 @@ namespace
                 const int code = axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? kLeftTriggerButton : kRightTriggerButton;
                 const Binding triggerBinding{Source::GamepadButton, code, 1};
                 if (pageButtonForBinding(cfg, triggerBinding, button))
-                    tmb::multiplayer::pageButton(button);
+                {
+                    if (pageOpen)
+                        tmb::multiplayer::pageButton(button);
+                    else
+                        tmb::net::matchButton(button);
+                }
             }
             return true;
         }
@@ -374,6 +529,7 @@ int main(int argc, char **argv)
     int width = 0, height = 0;
     bool fullscreen = false;
     float renderScale = 0.0f;
+    std::string playerName;
     for (int k = 1; k < argc; ++k)
     {
         const std::string a = argv[k];
@@ -384,6 +540,8 @@ int main(int argc, char **argv)
             opt.iso = value();
         else if (a == "--card-dir")
             opt.cardDir = value();
+        else if (a == "--name")
+            playerName = value();
         else if (a == "--pad-script")
         {
             // [n=]file: player n's script (1 when omitted; players 2-4: the multitap's slots)
@@ -441,7 +599,7 @@ int main(int argc, char **argv)
             opt.loadStateFrame = static_cast<uint32_t>(std::stoull(value()));
         else
         {
-            std::fprintf(stderr, "usage: tmb [--iso image] [--elf path] [--card-dir dir] [--width w] [--height h] [--fullscreen] "
+            std::fprintf(stderr, "usage: tmb [--iso image] [--elf path] [--card-dir dir] [--name name] [--width w] [--height h] [--fullscreen] "
                                  "[--no-vsync] [--render-scale s] [--capture-dir dir] [--capture-frames n,n,...] [--quit-after n] [--hidden] [--capture-scene] "
                                  "[--pad-script [n=]file]... [--print] [--no-sound] [--audio-latency ms] [--audio-stats] [--wav file] "
                                  "[--save-state file --save-state-at n] [--load-state file [--load-state-at n]]\n");
@@ -653,5 +811,17 @@ int main(int argc, char **argv)
     // SDL_Init inside runWindow: SDL_AddEventWatch works before it, and SDL_Quit clears the watch list at the end.
     if (!SDL_AddEventWatch(pageEventWatch, nullptr))
         std::fprintf(stderr, "tmb: page input watch: %s\n", SDL_GetError());
+    bozo::app::observe::addPadFilter(matchPadFilter, nullptr);
+#if TMB_HAS_NET
+    tw::net::Online::Settings netSettings;
+    netSettings.name = playerName;
+    if (const char *server = std::getenv("TMB_SERVER"))
+        netSettings.server = server;
+    if (const char *alone = std::getenv("TMB_ONLINE_ALONE"))
+        netSettings.alone = std::string(alone) == "1";
+    netSettings.maps = std::filesystem::absolute(std::filesystem::path(opt.elf).parent_path() / "online" / "maps").string();
+    netSettings.build = buildStamp();
+    tw::net::Plug plug(std::move(netSettings));
+#endif
     return bozo::app::runWindow(window, game, &pad);
 }

@@ -683,7 +683,13 @@ struct App
         notice.clear();
         std::string error;
         // The game on BozoEngine: its ELF and disc image beside it (the packs too, found beside the ELF).
-        if (!game.start(p.gameExe, {"--elf", p.elf, "--iso", p.iso}, p.game, false, error))
+        std::vector<std::string> args{"--elf", p.elf, "--iso", p.iso};
+        if (!cfg.playerName.empty())
+        {
+            args.push_back("--name");
+            args.push_back(cfg.playerName);
+        }
+        if (!game.start(p.gameExe, args, p.game, false, error))
         {
             launchError = error;
             return;

@@ -15,12 +15,20 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace tmb::twod
+{
+    void setOverlayText(bool on);
+}
 
 namespace tmb::net
 {
@@ -257,6 +265,63 @@ namespace tmb::net
         std::function<void(const ShotChange &)> g_shotChangeCallback;
         std::function<void(int)> g_objectCallback;
         std::function<void()> g_menuCallback;
+        std::function<void(std::vector<OverlayText> &)> g_overlayCallback;
+        std::function<void(tmb::multiplayer::Button)> g_matchButtonCallback;
+        std::function<void(char32_t)> g_matchTypeCallback;
+        struct MatchInputEvent
+        {
+            bool button = true;
+            tmb::multiplayer::Button value = tmb::multiplayer::Button::Up;
+            char32_t character = 0;
+        };
+        std::mutex g_matchInputMutex;
+        std::deque<MatchInputEvent> g_matchInputQueue;
+        constexpr size_t kMaxQueuedMatchInput = 256;
+        std::atomic<bool> g_matchActive{false};
+        std::atomic<bool> g_matchInputOpen{false};
+        std::atomic<bool> g_capturePad{false};
+        std::atomic<bool> g_captureKeyboard{false};
+
+        void refreshMatchInputOpenLocked()
+        {
+            g_matchInputOpen.store(g_matchActive.load(std::memory_order_relaxed) &&
+                                       (g_matchButtonCallback || g_matchTypeCallback),
+                                   std::memory_order_release);
+        }
+        void clearMatchInputQueue()
+        {
+            std::lock_guard<std::mutex> lock(g_matchInputMutex);
+            g_matchInputQueue.clear();
+        }
+        void drainMatchInput()
+        {
+            std::deque<MatchInputEvent> events;
+            {
+                std::lock_guard<std::mutex> lock(g_matchInputMutex);
+                events.swap(g_matchInputQueue);
+            }
+            if (events.empty())
+                return;
+            std::function<void(tmb::multiplayer::Button)> button;
+            std::function<void(char32_t)> type;
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                button = g_matchButtonCallback;
+                type = g_matchTypeCallback;
+            }
+            for (const MatchInputEvent &event : events)
+            {
+                if (event.button)
+                {
+                    if (button)
+                        button(event.value);
+                }
+                else if (type)
+                {
+                    type(event.character);
+                }
+            }
+        }
 
         // Online-only special state, keyed by car slot. The retail special code counts frames in the vehicle's own
         // fields; these side counters add the extra TMBO rules without changing offline play.
@@ -823,6 +888,8 @@ namespace tmb::net
                 }
             }
             g_testMatch = true;
+            g_matchActive.store(true, std::memory_order_release);
+            refreshMatchInputOpenLocked();
             tmb::rules::setOnline(true); // also makes online map loading and balance active for this match
             std::fprintf(stderr, "[tmb:net] %s match: shell set up (%s)\n",
                          g_matchConfigured ? "configured" : "test", g_matchMap.c_str());
@@ -984,6 +1051,8 @@ namespace tmb::net
             scanObjectsLocked(rdram);
             g_fakeAimChecked = false;
             g_testMatch = true;
+            g_matchActive.store(true, std::memory_order_release);
+            refreshMatchInputOpenLocked();
             std::fprintf(stderr, "[tmb:net] match loaded: %d remote car slots, %d bot slots, local slot %d\n",
                          remoteCount, botCount, playerSlot);
         }
@@ -3531,6 +3600,81 @@ namespace tmb::net
             }
         }
 
+        constexpr uint32_t kOverlayFontSetColor = 0x001c4258u, kOverlayFontSetSizes = 0x001c4700u,
+                           kOverlayFontSetCursor = 0x001c47b8u, kOverlayFontPrint = 0x001c47d8u;
+        constexpr uint32_t kOverlayGpCurView = 0xffffcdd8u; // gp - 0x3228
+        constexpr uint32_t kOverlayViews = 0x004dfcd0u;
+        constexpr size_t kOverlayMaxTexts = 64u, kOverlayMaxChars = 80u;
+
+        // Same font characters as the pages: space, 0x21..0x60 and a-z; everything else is dropped.
+        std::string overlayFontChars(const std::string &raw)
+        {
+            std::string out;
+            out.reserve(raw.size());
+            for (const char ch : raw)
+            {
+                const unsigned char c = static_cast<unsigned char>(ch);
+                if (c == 0x20u || (c >= 0x21u && c <= 0x60u) || (c >= 0x61u && c <= 0x7Au))
+                    out.push_back(ch);
+            }
+            return out;
+        }
+        int32_t overlayFontWidth(float k) { return static_cast<int32_t>(12.0f * k * 16.0f + 0.5f); }
+        uint16_t overlayHalf(const uint8_t *rdram, uint32_t address)
+        {
+            uint16_t value;
+            std::memcpy(&value, rdram + (address & 0x1FFFFFFu), 2);
+            return value;
+        }
+        struct OverlayGuest
+        {
+            uint8_t *rdram;
+            PS2Runtime *rt;
+            R5900Context copy;
+            uint32_t text = 0u;
+            OverlayGuest(uint8_t *memory, const R5900Context *ctx, PS2Runtime *runtime)
+                : rdram(memory), rt(runtime), copy(*ctx)
+            {
+                const uint32_t sp = getRegU32(ctx, 29);
+                const uint32_t frame = sp >= 0x400u ? ((sp - 0x200u) & ~0x0Fu) : 0x001ff000u;
+                SET_GPR_U32(&copy, 29, frame);
+                text = (frame + 0x20u) & 0x1FFFFFFu;
+            }
+            void call(void (*fn)(uint8_t *, R5900Context *, Runtime *), uint32_t address,
+                      std::initializer_list<uint32_t> args)
+            {
+                static constexpr int kArgs[] = {4, 5, 6, 7, 8};
+                int i = 0;
+                for (const uint32_t a : args)
+                    SET_GPR_U32(&copy, kArgs[i++], a);
+                copy.pc = address;
+                tmb::original(fn, rdram, &copy, rt);
+            }
+            uint32_t string(const std::string &s)
+            {
+                const size_t n = s.size() < 255u ? s.size() : 255u;
+                std::memcpy(tmb::blocks::guestAt(rdram, text, static_cast<uint32_t>(n)), s.data(), n);
+                *tmb::blocks::guestAt(rdram, text + n, 1) = 0;
+                return text;
+            }
+            void color(uint32_t r, uint32_t g, uint32_t b)
+            {
+                call(&fontSetColor__Fiiii_0x1c4258, kOverlayFontSetColor, {0u, r, g, b});
+            }
+            void sizes(float k)
+            {
+                call(&fontSetCharSizesInSubPixels__Fiiiii_0x1c4700, kOverlayFontSetSizes,
+                     {0u, static_cast<uint32_t>(overlayFontWidth(k)),
+                      static_cast<uint32_t>(static_cast<int32_t>(13.0f * k * 16.0f + 0.5f)),
+                      static_cast<uint32_t>(-48), 48u});
+            }
+            void printAt(int32_t x, int32_t y, const std::string &s)
+            {
+                call(&fontSetCursorAtSubPixel__Fiii_0x1c47b8, kOverlayFontSetCursor,
+                     {0u, static_cast<uint32_t>(x), static_cast<uint32_t>(y)});
+                call(&fontSpritePrint__FiPc_0x1c47d8, kOverlayFontPrint, {0u, string(s)});
+            }
+        };
     }
 
     bool startMatch(const MatchCar cars[8], int mine, const char *map, const char *mode)
@@ -3574,6 +3718,9 @@ namespace tmb::net
         g_objectCount = 0;
         g_matchConfigured = true;
         g_testMatch = false;
+        g_matchActive.store(true, std::memory_order_release);
+        refreshMatchInputOpenLocked();
+        clearMatchInputQueue();
         g_matchStarted.store(false);
         g_hold = true; // A8: hold everybody from startMatch until net/ calls setHold(false)
         g_forceMultiplayerPage = false;
@@ -3671,6 +3818,11 @@ namespace tmb::net
         }
         g_matchConfigured = false;
         g_testMatch = false;
+        g_matchActive.store(false, std::memory_order_release);
+        g_matchInputOpen.store(false, std::memory_order_release);
+        g_capturePad.store(false, std::memory_order_release);
+        g_captureKeyboard.store(false, std::memory_order_release);
+        clearMatchInputQueue();
         g_mySlot = -1;
         g_matchMap.clear();
         g_matchMode = 0;
@@ -3721,6 +3873,9 @@ namespace tmb::net
         g_beforeStepCallback = nullptr;
         g_afterStepCallback = nullptr;
         g_menuCallback = nullptr;
+        g_overlayCallback = nullptr;
+        g_matchButtonCallback = nullptr;
+        g_matchTypeCallback = nullptr;
     }
 
     bool removeCar(int car)
@@ -4333,6 +4488,55 @@ namespace tmb::net
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
         g_menuCallback = std::move(callback);
+    }
+
+    void setOverlayCallback(std::function<void(std::vector<OverlayText> &)> callback)
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        g_overlayCallback = std::move(callback);
+    }
+
+    void setMatchInput(std::function<void(tmb::multiplayer::Button)> button, std::function<void(char32_t)> type)
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        g_matchButtonCallback = std::move(button);
+        g_matchTypeCallback = std::move(type);
+        refreshMatchInputOpenLocked();
+    }
+
+    void captureInput(bool pad, bool keyboard)
+    {
+        g_capturePad.store(pad, std::memory_order_release);
+        g_captureKeyboard.store(keyboard, std::memory_order_release);
+    }
+
+    bool matchInputOpen() { return g_matchInputOpen.load(std::memory_order_acquire); }
+    bool matchCapturePad() { return g_matchActive.load(std::memory_order_acquire) && g_capturePad.load(std::memory_order_acquire); }
+    bool matchCaptureKeyboard()
+    {
+        return g_matchActive.load(std::memory_order_acquire) && g_captureKeyboard.load(std::memory_order_acquire);
+    }
+
+    void matchButton(tmb::multiplayer::Button button)
+    {
+        if (!g_matchInputOpen.load(std::memory_order_acquire))
+            return;
+        std::lock_guard<std::mutex> lock(g_matchInputMutex);
+        if (!g_matchInputOpen.load(std::memory_order_acquire))
+            return;
+        if (g_matchInputQueue.size() < kMaxQueuedMatchInput)
+            g_matchInputQueue.push_back(MatchInputEvent{true, button, 0});
+    }
+
+    void matchText(char32_t character)
+    {
+        if (!g_matchInputOpen.load(std::memory_order_acquire))
+            return;
+        std::lock_guard<std::mutex> lock(g_matchInputMutex);
+        if (!g_matchInputOpen.load(std::memory_order_acquire))
+            return;
+        if (g_matchInputQueue.size() < kMaxQueuedMatchInput)
+            g_matchInputQueue.push_back(MatchInputEvent{false, tmb::multiplayer::Button::Up, character});
     }
 
     bool setHold(bool on)
@@ -5563,8 +5767,92 @@ namespace tmb::net
         }
     }
 
+    void onFrameDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (rdram == nullptr || ctx == nullptr || !g_matchActive.load(std::memory_order_acquire))
+            return;
+        std::function<void(std::vector<OverlayText> &)> callback;
+        {
+            std::lock_guard<std::recursive_mutex> lock(g_mutex);
+            callback = g_overlayCallback;
+        }
+        if (!callback)
+            return;
+        std::vector<OverlayText> texts;
+        callback(texts); // no lock held: the callback may use the other hooks
+        if (texts.empty())
+            return;
+        int32_t viewW = 640, viewH = 224;
+        const uint32_t gp = getRegU32(ctx, 28);
+        if (gp != 0u)
+        {
+            const uint32_t view = word(rdram, gp + kOverlayGpCurView);
+            if (view < 16u)
+            {
+                const uint32_t viewport = word(rdram, kOverlayViews + view * 16u + 4u);
+                if (viewport != 0u && viewport < 0x02000000u)
+                {
+                    const int32_t w = static_cast<int32_t>(overlayHalf(rdram, viewport + 4u));
+                    const int32_t h = static_cast<int32_t>(overlayHalf(rdram, viewport + 6u));
+                    if (w > 0 && h > 0)
+                    {
+                        viewW = w;
+                        viewH = h;
+                    }
+                }
+            }
+        }
+        OverlayGuest guest(rdram, ctx, runtime);
+        tmb::twod::setOverlayText(true);
+        size_t drawn = 0;
+        for (const OverlayText &entry : texts)
+        {
+            if (drawn >= kOverlayMaxTexts)
+                break;
+            if (!std::isfinite(entry.x) || !std::isfinite(entry.y) || !std::isfinite(entry.size))
+                continue;
+            float size = entry.size;
+            if (!(size > 0.0f))
+                continue;
+            if (size > 8.0f)
+                size = 8.0f;
+            std::string text = overlayFontChars(entry.text);
+            if (text.size() > kOverlayMaxChars)
+                text.resize(kOverlayMaxChars);
+            if (text.empty())
+                continue;
+            const int32_t width = overlayFontWidth(size);
+            const int32_t advance = width - 48;
+            if (width <= 0 || advance <= 0)
+                continue;
+            const long long total = static_cast<long long>(text.size() - 1u) * advance + width;
+            long long xSub = std::llround(static_cast<double>(entry.x) * 16.0) +
+                             (static_cast<long long>(viewW) - 640) * 8;
+            if (entry.align == 1)
+                xSub -= total / 2;
+            else if (entry.align == 2)
+                xSub -= total;
+            const long long ySub = std::llround(static_cast<double>(entry.y) * 16.0 *
+                                                (static_cast<double>(viewH) / 480.0));
+            const auto clampI32 = [](long long v) -> int32_t
+            {
+                if (v < -2147483647LL)
+                    return -2147483647;
+                if (v > 2147483647LL)
+                    return 2147483647;
+                return static_cast<int32_t>(v);
+            };
+            guest.color((entry.color >> 24) & 0xFFu, (entry.color >> 16) & 0xFFu, (entry.color >> 8) & 0xFFu);
+            guest.sizes(size);
+            guest.printAt(clampI32(xSub), clampI32(ySub), text);
+            ++drawn;
+        }
+        tmb::twod::setOverlayText(false);
+    }
+
     void onGameUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
+        drainMatchInput();
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
         g_rdram = rdram;
         g_runtime = runtime;

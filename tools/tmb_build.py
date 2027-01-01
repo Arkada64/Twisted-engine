@@ -471,9 +471,10 @@ class Build:
                                tree_stamp(os.path.join(ROOT, 'runtime'), SOURCE_EXTS),
                                tree_stamp(os.path.join(ROOT, 'bozo'), SOURCE_EXTS),
                                tree_stamp(os.path.join(ROOT, 'decomp'), SOURCE_EXTS),
+                               tree_stamp(os.path.join(ROOT, 'net'), SOURCE_EXTS),
                                tree_stamp(os.path.join(ENGINE, 'runtime'), SOURCE_EXTS))
         if step == 'stage':
-            return fingerprint(prev('compile'), self.game)
+            return fingerprint(prev('compile'), self.game, tree_stamp(os.path.join(ROOT, 'online', 'maps')))
         raise AssertionError(step)
 
     def step_verify(self):
@@ -791,6 +792,12 @@ class Build:
         shutil.copy2(self.elf(), os.path.join(self.game, ELF_NAME))
         for name in ('tmb_textures.pack', 'tmb_meshes.pack'):
             shutil.copy2(os.path.join(self.cmake_build, 'packs', name), os.path.join(self.game, name))
+        maps_src = os.path.join(ROOT, 'online', 'maps')
+        maps_dst = os.path.join(self.game, 'online', 'maps')
+        if os.path.isdir(maps_src):
+            if os.path.isdir(maps_dst):
+                shutil.rmtree(maps_dst)
+            shutil.copytree(maps_src, maps_dst)
         # A fork build's game folder (ps2EntryRunner.exe and its DLLs): nothing of it is used any more.
         for old in ('ps2EntryRunner.exe', 'libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll'):
             p = os.path.join(self.game, old)

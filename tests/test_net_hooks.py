@@ -20,7 +20,9 @@ STUB_PORT = r'''#pragma once
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <string>
 #include <unordered_map>
+#include <vector>
 #include <cstddef>
 struct R5900Context { uint32_t r[32] = {}; uint32_t pc = 0; float f[32] = {}; };
 inline uint32_t getRegU32(const R5900Context *c, int r) { return c->r[r]; }
@@ -77,6 +79,7 @@ HARNESS = r'''
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <thread>
 #include <vector>
 
 namespace net = tmb::net;
@@ -108,6 +111,40 @@ static void check(bool cond, const char *what)
 }
 static bool near(float a, float b, float eps = 1e-4f) { return std::fabs(a - b) <= eps; }
 static int seenDamageCause = -1;
+static void H16(uint32_t a, uint16_t v) { std::memcpy(ram.data() + (a & 0x1ffffffu), &v, 2); }
+
+struct OverlayFontCall
+{
+    uint32_t r = 0, g = 0, b = 0;
+    int32_t width = 0, height = 0, x = 0, y = 0;
+    std::string text;
+};
+static std::vector<OverlayFontCall> overlayCalls;
+static uint32_t ovR = 0, ovG = 0, ovB = 0;
+static int32_t ovW = 0, ovH = 0, ovX = 0, ovY = 0;
+static bool overlayAnchorOn = false;
+namespace tmb::twod
+{
+    void setOverlayText(bool on) { overlayAnchorOn = on; }
+}
+void fontSetColor__Fiiii_0x1c4258(uint8_t *, R5900Context *c, Runtime *)
+{
+    ovR = c->r[5]; ovG = c->r[6]; ovB = c->r[7];
+}
+void fontSetCharSizesInSubPixels__Fiiiii_0x1c4700(uint8_t *, R5900Context *c, Runtime *)
+{
+    ovW = static_cast<int32_t>(c->r[5]); ovH = static_cast<int32_t>(c->r[6]);
+    check(static_cast<int32_t>(c->r[7]) == -48 && static_cast<int32_t>(c->r[8]) == 48, "R6: overlay font spacing");
+}
+void fontSetCursorAtSubPixel__Fiii_0x1c47b8(uint8_t *, R5900Context *c, Runtime *)
+{
+    ovX = static_cast<int32_t>(c->r[5]); ovY = static_cast<int32_t>(c->r[6]);
+}
+void fontSpritePrint__FiPc_0x1c47d8(uint8_t *rdram, R5900Context *c, Runtime *)
+{
+    const char *p = reinterpret_cast<const char *>(rdram + (c->r[5] & 0x1ffffffu));
+    overlayCalls.push_back(OverlayFontCall{ovR, ovG, ovB, ovW, ovH, ovX, ovY, std::string(p)});
+}
 
 // Stand-ins for the originals. They are put in the registry before install() so tmb::net keeps them as prior.
 static std::function<void(uint8_t *, R5900Context *, Runtime *)> f_takeHit, f_createWeapon, f_lockOn, f_dispatchHit,
@@ -1580,6 +1617,102 @@ static void testR4C()
     net::endMatch();
 }
 
+static void testR6()
+{
+    overlayCalls.clear();
+    overlayAnchorOn = false;
+    uint32_t kinds[1] = {0x20u};
+    begin(1, kinds);
+    SW(0x4fad28u, SHELL);
+    SW(SHELL + 0x1a360u, 1u);
+    SW(SHELL + 0x1a364u, 0u);
+    SW(SHELL + 0x1a380u, 0u);
+    SW(SHELL + 0x1a384u, 0u);
+    SW(0x4fb3e0u, 0u);
+    SW(0x4fb144u, 2u);
+    net::setMatchInput({}, {});
+    net::captureInput(false, false);
+    int overlayCount = 0;
+    net::setOverlayCallback([&](std::vector<net::OverlayText> &texts) {
+        ++overlayCount;
+        net::OverlayText a;
+        a.x = 0; a.y = 0; a.size = 1; a.color = 0x11223344; a.align = 0; a.text = std::string("A") + "\x01\x80" + "B";
+        texts.push_back(a);
+        net::OverlayText b;
+        b.x = 320; b.y = 240; b.size = 1; b.color = 0xAABBCCDD; b.align = 1; b.text = "AB";
+        texts.push_back(b);
+        for (int i = 0; i < 70; ++i)
+        {
+            net::OverlayText t;
+            t.text = std::string(100, 'a');
+            texts.push_back(t);
+        }
+    });
+    R5900Context frame = baseCtx();
+    SET_GPR_U32(&frame, 28, 0x004f0000u);
+    SW(0x004f0000u - 0x3228u, 0u);
+    SW(0x4dfcd0u + 4u, 0x004e0000u);
+    H16(0x004e0000u + 4u, 853u);
+    H16(0x004e0000u + 6u, 224u);
+    net::onFrameDraw(ram.data(), &frame, nullptr);
+    check(overlayCount == 1 && overlayCalls.size() == 64, "R6: overlay draws at most 64 texts");
+    check(overlayAnchorOn == false, "R6: overlay anchor is turned off after the frame");
+    if (overlayCalls.size() == 64)
+    {
+        const OverlayFontCall &a = overlayCalls[0];
+        check(a.text == "AB" && a.r == 0x11u && a.g == 0x22u && a.b == 0x33u, "R6: overlay text is sanitised and colour is RGB");
+        check(a.width == 192 && a.height == 208, "R6: overlay size 1 is the HUD font size");
+        check(a.x == 1704 && a.y == 0, "R6: overlay left text in the middle 4:3 part of a wide view");
+        const OverlayFontCall &b = overlayCalls[1];
+        check(b.text == "AB" && b.r == 0xAAu && b.g == 0xBBu && b.b == 0xCCu, "R6: overlay second colour");
+        check(b.x == 6656 && b.y == 1792, "R6: overlay middle text at 320 x 240");
+        check(overlayCalls[2].text.size() == 80, "R6: overlay text is cut to 80 characters");
+    }
+    // The overlay is drawn while held too.
+    check(net::setHold(true), "R6: hold on for overlay");
+    net::onFrameDraw(ram.data(), &frame, nullptr);
+    check(overlayCount == 2, "R6: overlay callback runs while held");
+    check(net::setHold(false), "R6: hold off for overlay");
+
+    // Match input comes on the game thread in order, and its callback runs with no game lock held.
+    std::vector<int> events;
+    bool otherThreadDone = false;
+    net::setMatchInput([&](tmb::multiplayer::Button button) {
+        events.push_back(static_cast<int>(button));
+        std::thread other([&] { otherThreadDone = net::setHold(false); });
+        other.join();
+    }, [&](char32_t code) { events.push_back(1000 + static_cast<int>(code)); });
+    check(net::matchInputOpen(), "R6: match input is open with callbacks");
+    net::captureInput(true, false);
+    check(net::matchCapturePad() && !net::matchCaptureKeyboard(), "R6: only the pad is captured");
+    net::captureInput(false, true);
+    check(!net::matchCapturePad() && net::matchCaptureKeyboard(), "R6: only the keyboard is captured");
+    check(net::setHold(true), "R6: hold on for match input");
+    net::matchButton(tmb::multiplayer::Button::Ok);
+    net::matchText(U'x');
+    net::matchText(13);
+    net::matchText(27);
+    R5900Context upd = baseCtx();
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(otherThreadDone, "R6: match input callback runs with no game lock held");
+    check(events.size() == 4 && events[0] == static_cast<int>(tmb::multiplayer::Button::Ok) && events[1] == 1000 + 'x' &&
+          events[2] == 1013 && events[3] == 1027, "R6: match input order, Enter 13 and Escape 27");
+    check(!net::matchInputOpen() == false, "R6: input stays open until endMatch");
+
+    // endMatch forgets the overlay, the input callbacks and the capture flags.
+    const int beforeEnd = overlayCount;
+    net::endMatch();
+    check(!net::matchInputOpen() && !net::matchCapturePad() && !net::matchCaptureKeyboard(), "R6: endMatch clears match input");
+    events.clear();
+    net::matchButton(tmb::multiplayer::Button::Back);
+    net::matchText(U'z');
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    net::onFrameDraw(ram.data(), &frame, nullptr);
+    check(events.empty() && overlayCount == beforeEnd, "R6: endMatch forgets callbacks and capture");
+    net::setOverlayCallback(nullptr);
+    net::setMatchInput({}, {});
+}
+
 int main()
 {
 #ifdef _WIN32
@@ -1628,6 +1761,7 @@ int main()
     testR4B1();
     testR4B3();
     testR4C();
+    testR6();
     if (generatedDetonate != 1) check(false, "D: generated detonate was called");
     if (failures)
     {
@@ -1662,6 +1796,7 @@ class NetHookTests(unittest.TestCase):
             tmp = Path(td)
             (tmp / "tmb_net_hooks.cpp").write_text(source, encoding="utf-8")
             shutil.copyfile(HOOKS_H, tmp / "tmb_net_hooks.h")
+            shutil.copyfile(ROOT / "runtime" / "tmb_multiplayer.h", tmp / "tmb_multiplayer.h")
             (tmp / "tmb_port.h").write_text(STUB_PORT, encoding="utf-8")
             (tmp / "tmb_native_blocks.h").write_text(STUB_NATIVE_BLOCKS, encoding="utf-8")
             (tmp / "tmb_original.h").write_text(STUB_ORIGINAL, encoding="utf-8")
@@ -1670,7 +1805,9 @@ class NetHookTests(unittest.TestCase):
                 "#pragma once\n#include \"tmb_port.h\"\n"
                 + "".join(f"void {name}(uint8_t *, R5900Context *, Runtime *);\n" for name in names),
                 encoding="utf-8")
-            harness_defined = {"DetonateWeapon__7WeaponsP6Weaponf_0x1b9b68"}
+            harness_defined = {"DetonateWeapon__7WeaponsP6Weaponf_0x1b9b68",
+                               "fontSetColor__Fiiii_0x1c4258", "fontSetCharSizesInSubPixels__Fiiiii_0x1c4700",
+                               "fontSetCursorAtSubPixel__Fiii_0x1c47b8", "fontSpritePrint__FiPc_0x1c47d8"}
             (tmp / "stub_funcs.cpp").write_text(
                 "#include \"tmb_port.h\"\n"
                 + "".join(f"void {name}(uint8_t *, R5900Context *, Runtime *) {{}}\n"

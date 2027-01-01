@@ -85,6 +85,7 @@ namespace tmb::net
     void onRuleStep(uint8_t *rdram, uint32_t game);
     void onRuleStepEnd(uint8_t *rdram, uint32_t game);
     void onGameUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    void onFrameDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 }
 
 namespace tmb::widescreen
@@ -538,6 +539,7 @@ namespace
         tmb::cheats::onFrame(rdram); // the Cheats tab (runtime/tmb_cheats.cpp)
         const uint32_t gp = getRegU32(ctx, 28);
         tmb::widescreen::update(rdram, ctx, runtime, true); // widescreen: the match's views (runtime/tmb_widescreen.cpp)
+        tmb::net::onFrameDraw(rdram, ctx, runtime); // online overlay text, last over the HUD
         tmb::native::onFrameEnd(); // TMB_NATIVE: publish the frame's native draws
         tmb::original(timerEndOfRealTimeProcessing__Fv_0x1f67f0, rdram, ctx, runtime);
         int32_t *frameTicks =

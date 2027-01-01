@@ -84,7 +84,9 @@ namespace tmb::twod
         };
         // What a draw is fixed to: the HUD's layout, or the world (a point the game projected through its view, as the
         // markers over the cars, or each vertex, as the laser sight's line).
-        enum Anchor { kHud, kWorldPoint, kWorldVertices };
+        enum Anchor { kHud, kOverlay, kWorldPoint, kWorldVertices };
+        // Online overlay text (runtime/tmb_net_hooks.cpp): kept out of the own pass's HUD shifts and view clipping.
+        thread_local bool g_overlayText = false;
         std::atomic<int> g_anchor{kHud};
         std::atomic<int> g_anchorView{-1}; // the view whose world things are being drawn
         std::mutex g_ownMutex;
@@ -109,15 +111,33 @@ namespace tmb::twod
         void overlay(const bozo::render::Material &material, const bozo::render::Vertex *v, uint32_t count,
                      std::shared_ptr<const bozo::render::Texture> texture)
         {
+            const int anchor = g_overlayText ? kOverlay : g_anchor.load(std::memory_order_relaxed);
             if (tmb::ownpass::Layout layout; tmb::ownpass::ownLayout(layout))
             {
+                if (anchor == kOverlay)
+                {
+                    OwnDraw draw{material, {}, std::move(texture), {1e9f, 1e9f, -1e9f, -1e9f}, anchor};
+                    draw.vertices.assign(v, v + count);
+                    for (uint32_t i = 0; i + 3u <= count; i += 3u)
+                    {
+                        draw.box[0] = std::min({draw.box[0], v[i].x, v[i + 1].x, v[i + 2].x});
+                        draw.box[1] = std::min({draw.box[1], v[i].y, v[i + 1].y, v[i + 2].y});
+                        draw.box[2] = std::max({draw.box[2], v[i].x, v[i + 1].x, v[i + 2].x});
+                        draw.box[3] = std::max({draw.box[3], v[i].y, v[i + 1].y, v[i + 2].y});
+                    }
+                    if (!draw.vertices.empty())
+                    {
+                        std::lock_guard<std::mutex> lock(g_ownMutex);
+                        g_ownDraws.push_back(std::move(draw));
+                    }
+                    return;
+                }
                 // Another view's world things (a marker by the line between two views would cross into this one).
-                if (g_anchor.load(std::memory_order_relaxed) != kHud &&
-                    g_anchorView.load(std::memory_order_relaxed) != tmb::ownpass::localView())
+                if (anchor != kHud && g_anchorView.load(std::memory_order_relaxed) != tmb::ownpass::localView())
                     return;
                 // Its triangles whose middle is in the own view.
                 const float *own = layout.view;
-                OwnDraw draw{material, {}, std::move(texture), {1e9f, 1e9f, -1e9f, -1e9f}, g_anchor.load(std::memory_order_relaxed)};
+                OwnDraw draw{material, {}, std::move(texture), {1e9f, 1e9f, -1e9f, -1e9f}, anchor};
                 for (uint32_t i = 0; i + 3u <= count; i += 3u)
                 {
                     const float x0 = std::min({v[i].x, v[i + 1].x, v[i + 2].x}), x1 = std::max({v[i].x, v[i + 1].x, v[i + 2].x});
@@ -134,6 +154,11 @@ namespace tmb::twod
                     std::lock_guard<std::mutex> lock(g_ownMutex);
                     g_ownDraws.push_back(std::move(draw));
                 }
+                return;
+            }
+            if (anchor == kOverlay)
+            {
+                bozo::render::Renderer::instance().drawOverlay(material, v, count, std::move(texture));
                 return;
             }
             float own[4];
@@ -1418,7 +1443,7 @@ namespace tmb::twod
                         ++end;
                     }
                 float dx = 0, dy = 0;
-                const int anchor = glyph ? kHud : draws[i].anchor;
+                const int anchor = glyph && draws[i].anchor != kOverlay ? kHud : draws[i].anchor;
                 bool placed = false;
                 if (anchor == kWorldPoint)
                 {
@@ -1434,7 +1459,7 @@ namespace tmb::twod
                             dx = x - px, dy = y - py, placed = true;
                         }
                 }
-                if (!placed && anchor != kWorldVertices)
+                if (!placed && anchor != kWorldVertices && anchor != kOverlay)
                     shift(box, dx, dy);
                 static const bool s_debug = std::getenv("TMB_OWN_PASS_DEBUG") != nullptr;
                 static uint32_t s_debugCount = 0;
@@ -1464,6 +1489,9 @@ namespace tmb::twod
             renderer.publishOverlay(screen);
         }
     }
+
+    // Online overlay text (runtime/tmb_net_hooks.cpp): its glyphs stay in the middle 4:3 part of a wide picture.
+    void setOverlayText(bool on) { g_overlayText = on; }
 
     // At the end of a game frame (the adapter's publish): the 2D drawn since the last one goes on screen once the game
     // sent it (fontDmaFontData); a frame end with nothing sent since leaves what shows (the menus end frames twice).

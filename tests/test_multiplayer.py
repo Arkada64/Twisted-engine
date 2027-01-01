@@ -857,6 +857,49 @@ class MultiplayerTests(unittest.TestCase):
         overrides = (ROOT / "runtime" / "tmb_overrides.cpp").read_text(encoding="utf-8")
         self.assertIn("tmb::rules::online() || tmb::multiplayer::onlinePageOpen()", overrides)
 
+    def test_page_enter_is_ok(self):
+        cxx = compiler()
+        if not cxx:
+            self.skipTest("no C++ compiler found")
+        with tempfile.TemporaryDirectory(prefix="tmb_page_keys_") as td:
+            tmp = Path(td)
+            (tmp / "SDL3").mkdir()
+            (tmp / "SDL3" / "SDL_keycode.h").write_text(
+                "#pragma once\n#include <cstdint>\n"
+                "typedef uint32_t SDL_Keycode;\ntypedef uint16_t SDL_Keymod;\n"
+                "constexpr SDL_Keycode SDLK_BACKSPACE = 8, SDLK_RETURN = 13, SDLK_ESCAPE = 27, "
+                "SDLK_UP = 100, SDLK_DOWN = 101, SDLK_LEFT = 102, SDLK_RIGHT = 103, SDLK_KP_ENTER = 104;\n"
+                "constexpr SDL_Keymod SDL_KMOD_ALT = 0x300;\n", encoding="utf-8")
+            (tmp / "check.cpp").write_text(r'''
+#include "tmb_page_keys.h"
+#include <cstdio>
+using tmb::page_keys::Action;
+using tmb::page_keys::pageKeyAction;
+int main()
+{
+    int bad = 0;
+    auto check = [&](bool ok, const char *what) { if (!ok) { std::fprintf(stderr, "%s\\n", what); ++bad; } };
+    check(pageKeyAction(SDLK_RETURN, 0, false) == Action::Ok, "Enter sends Ok");
+    check(pageKeyAction(SDLK_KP_ENTER, 0, false) == Action::Ok, "keypad Enter sends Ok");
+    check(pageKeyAction(SDLK_RETURN, 0, true) == Action::None, "repeated Enter does nothing");
+    check(pageKeyAction(SDLK_KP_ENTER, 0, true) == Action::None, "repeated keypad Enter does nothing");
+    check(pageKeyAction(SDLK_RETURN, SDL_KMOD_ALT, false) == Action::None, "Alt+Enter does nothing");
+    check(pageKeyAction(SDLK_KP_ENTER, SDL_KMOD_ALT, false) == Action::None, "Alt+keypad Enter does nothing");
+    check(pageKeyAction(SDLK_BACKSPACE, 0, true) == Action::Backspace, "Backspace repeats");
+    check(pageKeyAction(SDLK_UP, 0, false) == Action::Up, "Up is a page button");
+    check(pageKeyAction(SDLK_ESCAPE, 0, false) == Action::Back, "Escape is Back");
+    check(pageKeyAction('a', 0, false) == Action::None, "letters stay text");
+    return bad ? 1 : 0;
+}
+''', encoding="utf-8")
+            exe = tmp / ("check.exe" if os.name == "nt" else "check")
+            cmd = [cxx, "-std=c++20", "-I", str(tmp), "-I", str(ROOT / "bozo"),
+                   str(tmp / "check.cpp"), "-o", str(exe)]
+            built = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, f"compile failed\n{built.stdout}\n{built.stderr}")
+            ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, f"enter key test failed\n{ran.stdout}\n{ran.stderr}")
+
     def test_window_page_input_watch(self):
         window = (ROOT / "bozo" / "tmb_window.cpp").read_text(encoding="utf-8")
         self.assertIn("SDL_AddEventWatch(pageEventWatch", window)
@@ -864,15 +907,23 @@ class MultiplayerTests(unittest.TestCase):
         self.assertIn("SDL_StartTextInput(focus)", window)
         self.assertIn("SDL_StopTextInput(target)", window)
         self.assertIn("SDL_EVENT_TEXT_INPUT", window)
-        self.assertIn("SDLK_BACKSPACE", window)
+        self.assertIn("pageKeyAction", window)
         self.assertIn("pageNextCodePoint", window)
         self.assertIn("tmb::multiplayer::pageButton", window)
         self.assertIn("tmb::multiplayer::pageText", window)
         self.assertIn("pageButtonForBinding", window)
         self.assertIn("kLeftTriggerButton", window)
         self.assertIn("kRightTriggerButton", window)
-        self.assertNotIn("case SDLK_RETURN", window)
-        self.assertNotIn("case SDLK_KP_ENTER", window)
+        self.assertIn("tmb::net::matchInputOpen()", window)
+        self.assertIn("tmb::net::matchButton", window)
+        self.assertIn("tmb::net::matchText", window)
+        self.assertIn("tmb::net::matchCapturePad()", window)
+        self.assertIn("tmb::net::matchCaptureKeyboard()", window)
+        self.assertIn("matchText(13)", window)
+        self.assertIn("matchText(27)", window)
+        self.assertIn("matchText(U't')", window)
+        self.assertIn("addPadFilter(matchPadFilter", window)
+        self.assertIn("SDL_GetGamepadFromID", window)
 
 
 if __name__ == "__main__":
