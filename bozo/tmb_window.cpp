@@ -32,6 +32,7 @@
 #include "tmb_state.h"
 #include "tmb_host.h"
 #include "tmb_menu.h"
+#include "tmb_multiplayer.h"
 #include "tmb_port.h"
 #include "tmb/decomp/routine.h"
 
@@ -49,15 +50,288 @@
 #include "bozo/host/free_host.h"
 #include "tmb_scene.h"
 
+#include <SDL3/SDL.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <mutex>
 #include <sstream>
 #include <string>
 
 #ifndef BOZO_RUN_DEFAULT_ELF
 #define BOZO_RUN_DEFAULT_ELF ""
 #endif
+
+namespace
+{
+    // Keyboard and player 1's gamepad for an open ONLINE / LAN page (runtime/tmb_multiplayer.h). The game's uiGetInput
+    // cannot type text and its pad latch is shared with the menu, so this event watch reads the events on the window's
+    // thread and queues page buttons and typed characters for the game thread. SDL's text input is off by default: it
+    // is started while a page is open and the window has the keyboard focus. Controller buttons and sticks follow the
+    // same input.ini bindings as the game (player 1); keyboard typing never turns into menu buttons (WASD, Enter,
+    // Backspace only type or delete; arrow keys and Escape are the page's directions and Back).
+    using PageButton = tmb::multiplayer::Button;
+
+    SDL_JoystickID g_pagePadPlaces[4] = {}; // the gamepads in the order DevicePad gives them places
+    int g_pageAxisDirection[SDL_GAMEPAD_AXIS_COUNT] = {};
+    bool g_pageTextInputStarted = false;
+    SDL_WindowID g_pageTextWindowId = 0;
+    bool g_pageInputWasOpen = false;
+
+    struct PagePadConfig
+    {
+        bozo::app::input::Profile profile;
+        int chosen = -1;
+    };
+
+    PagePadConfig pagePadConfig()
+    {
+        using namespace bozo::app::input;
+        const Config &cfg = config(); // outside the lock: config() loads and locks itself
+        PagePadConfig out;
+        {
+            std::lock_guard<std::mutex> lock(configMutex());
+            out.profile = cfg.players[0];
+            out.chosen = cfg.players[0].gamepad;
+        }
+        return out;
+    }
+
+    bool isPagePlayerOneGamepad(const PagePadConfig &cfg, SDL_JoystickID id)
+    {
+        if (id == 0)
+            return false;
+        if (cfg.chosen >= 0 && cfg.chosen < 4)
+            return g_pagePadPlaces[cfg.chosen] == id;
+        for (const SDL_JoystickID place : g_pagePadPlaces)
+            if (place != 0)
+                return place == id;
+        return false;
+    }
+
+    bool pageButtonForBinding(const PagePadConfig &cfg, const bozo::app::input::Binding &binding, PageButton &button)
+    {
+        using namespace bozo::app::input;
+        if (binding.source == Source::Key)
+            return false;
+        const Profile &player = cfg.profile;
+        const auto bound = [&](int action) {
+            for (const Binding &b : player.actions[action])
+                if (b == binding)
+                    return true;
+            return false;
+        };
+        if (bound(Up) || bound(LeftStickUp) || bound(RightStickUp))
+            button = PageButton::Up;
+        else if (bound(Down) || bound(LeftStickDown) || bound(RightStickDown))
+            button = PageButton::Down;
+        else if (bound(Left) || bound(LeftStickLeft) || bound(RightStickLeft))
+            button = PageButton::Left;
+        else if (bound(Right) || bound(LeftStickRight) || bound(RightStickRight))
+            button = PageButton::Right;
+        else if (bound(Cross))
+            button = PageButton::Ok;
+        else if (bound(Triangle) || bound(Circle))
+            button = PageButton::Back;
+        else if (bound(Square))
+            button = PageButton::Refresh;
+        else
+            return false;
+        return true;
+    }
+
+    char32_t pageNextCodePoint(const char *&p)
+    {
+        const unsigned char first = static_cast<unsigned char>(*p++);
+        if (first < 0x80u)
+            return first;
+        int extra = 0;
+        char32_t code = 0;
+        if ((first & 0xE0u) == 0xC0u)
+        {
+            extra = 1;
+            code = first & 0x1Fu;
+        }
+        else if ((first & 0xF0u) == 0xE0u)
+        {
+            extra = 2;
+            code = first & 0x0Fu;
+        }
+        else if ((first & 0xF8u) == 0xF0u)
+        {
+            extra = 3;
+            code = first & 0x07u;
+        }
+        else
+        {
+            return 0xFFFDu;
+        }
+        for (int i = 0; i < extra; ++i)
+        {
+            const unsigned char next = static_cast<unsigned char>(*p);
+            if ((next & 0xC0u) != 0x80u)
+                return 0xFFFDu;
+            ++p;
+            code = (code << 6) | (next & 0x3Fu);
+        }
+        return code;
+    }
+
+    bool SDLCALL pageEventWatch(void *, SDL_Event *event)
+    {
+        if (!event)
+            return true;
+        const bool open = tmb::multiplayer::pageInputOpen();
+        if (open != g_pageInputWasOpen)
+        {
+            g_pageInputWasOpen = open;
+            for (int &direction : g_pageAxisDirection)
+                direction = 0;
+        }
+        if (open != g_pageTextInputStarted)
+        {
+            SDL_Window *focus = SDL_GetKeyboardFocus();
+            if (open)
+            {
+                if (focus && SDL_StartTextInput(focus))
+                {
+                    g_pageTextInputStarted = true;
+                    g_pageTextWindowId = SDL_GetWindowID(focus);
+                }
+            }
+            else
+            {
+                // Stop the window that was started even if it is not focused now (the page closed while the game
+                // was in the background): on focus it would turn text input on again otherwise.
+                SDL_Window *target = g_pageTextWindowId != 0 ? SDL_GetWindowFromID(g_pageTextWindowId) : focus;
+                if (!target)
+                    target = focus;
+                if (target)
+                    SDL_StopTextInput(target);
+                g_pageTextInputStarted = false;
+                g_pageTextWindowId = 0;
+            }
+        }
+
+        switch (event->type)
+        {
+        case SDL_EVENT_GAMEPAD_ADDED:
+        {
+            bool known = false;
+            for (const SDL_JoystickID place : g_pagePadPlaces)
+                if (place != 0 && place == event->gdevice.which)
+                    known = true;
+            if (!known)
+            {
+                for (SDL_JoystickID &place : g_pagePadPlaces)
+                    if (place == 0)
+                    {
+                        place = event->gdevice.which;
+                        break;
+                    }
+            }
+            return true;
+        }
+        case SDL_EVENT_GAMEPAD_REMOVED:
+            for (SDL_JoystickID &place : g_pagePadPlaces)
+                if (place == event->gdevice.which)
+                {
+                    place = 0;
+                    for (int &direction : g_pageAxisDirection)
+                        direction = 0;
+                    break;
+                }
+            return true;
+        default:
+            break;
+        }
+        if (!open)
+            return true;
+
+        switch (event->type)
+        {
+        case SDL_EVENT_KEY_DOWN:
+        {
+            const SDL_Keycode key = event->key.key;
+            if (key == SDLK_BACKSPACE)
+            {
+                tmb::multiplayer::pageText(8); // delete, with key repeat too
+                return true;
+            }
+            if (event->key.repeat)
+                return true;
+            switch (key)
+            {
+            case SDLK_UP:
+                tmb::multiplayer::pageButton(PageButton::Up);
+                break;
+            case SDLK_DOWN:
+                tmb::multiplayer::pageButton(PageButton::Down);
+                break;
+            case SDLK_LEFT:
+                tmb::multiplayer::pageButton(PageButton::Left);
+                break;
+            case SDLK_RIGHT:
+                tmb::multiplayer::pageButton(PageButton::Right);
+                break;
+            case SDLK_ESCAPE:
+                tmb::multiplayer::pageButton(PageButton::Back);
+                break;
+            default:
+                break; // printable keys arrive through SDL_EVENT_TEXT_INPUT; Enter is not a page button
+            }
+            return true;
+        }
+        case SDL_EVENT_TEXT_INPUT:
+        {
+            const char *p = event->text.text;
+            if (!p)
+                return true;
+            while (*p)
+            {
+                const char32_t code = pageNextCodePoint(p);
+                if (code >= 0x20u && code != 0x7Fu && (code < 0x80u || code >= 0xA0u))
+                    tmb::multiplayer::pageText(code);
+            }
+            return true;
+        }
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        {
+            const PagePadConfig cfg = pagePadConfig();
+            if (!isPagePlayerOneGamepad(cfg, event->gbutton.which))
+                return true;
+            const bozo::app::input::Binding binding{bozo::app::input::Source::GamepadButton, event->gbutton.button, 1};
+            PageButton button;
+            if (pageButtonForBinding(cfg, binding, button))
+                tmb::multiplayer::pageButton(button);
+            return true;
+        }
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        {
+            const PagePadConfig cfg = pagePadConfig();
+            if (!isPagePlayerOneGamepad(cfg, event->gaxis.which))
+                return true;
+            const int axis = event->gaxis.axis;
+            if (axis < 0 || axis >= SDL_GAMEPAD_AXIS_COUNT)
+                return true;
+            const float value = static_cast<float>(event->gaxis.value) / 32767.0f;
+            const int direction = value > 0.6f ? 1 : value < -0.6f ? -1 : 0;
+            const int previous = g_pageAxisDirection[axis];
+            g_pageAxisDirection[axis] = direction;
+            if (direction == 0 || direction == previous)
+                return true;
+            const bozo::app::input::Binding binding{bozo::app::input::Source::GamepadAxis, axis, direction};
+            PageButton button;
+            if (pageButtonForBinding(cfg, binding, button))
+                tmb::multiplayer::pageButton(button);
+            return true;
+        }
+        default:
+            return true;
+        }
+    }
+}
 
 int main(int argc, char **argv)
 {
@@ -362,5 +636,9 @@ int main(int argc, char **argv)
     bozo::app::video::offerWidescreenUltrawide(true);
     bozo::app::video::offerHudShapes(true);
     tmb::menu::setHooks(std::move(menuHooks));
+    // The open ONLINE / LAN page's keyboard and player 1's gamepad (runtime/tmb_multiplayer.h). Installed before
+    // SDL_Init inside runWindow: SDL_AddEventWatch works before it, and SDL_Quit clears the watch list at the end.
+    if (!SDL_AddEventWatch(pageEventWatch, nullptr))
+        std::fprintf(stderr, "tmb: page input watch: %s\n", SDL_GetError());
     return bozo::app::runWindow(window, game, &pad);
 }
