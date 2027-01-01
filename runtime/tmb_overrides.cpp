@@ -81,6 +81,12 @@ namespace tmb::maps
     void install(tmb::Registry &runtime);
 }
 
+namespace tmb::net
+{
+    void install(tmb::Registry &runtime);
+    void onRuleStep(uint8_t *rdram, uint32_t game);
+}
+
 namespace tmb::widescreen
 {
     void update(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, bool match);
@@ -729,6 +735,7 @@ namespace
     void runSubstep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         Substeps &s = g_substeps;
+        tmb::net::onRuleStep(rdram, s.self);
         *gpGlobal(rdram, kFieldsLastFrameGpOffset) = 1;
         *gpGlobal(rdram, kUpdateRateGpOffset) = kRuleRate;
         *gpGlobal(rdram, kFrameTicksGpOffset) = kRuleTicks;
@@ -1243,6 +1250,7 @@ namespace
         tmb::multiplayer::install(runtime); // MULTIPLAYER's page: ONLINE / LAN / SPLIT SCREEN (runtime/tmb_multiplayer.cpp)
         tmb::rules::install(runtime); // online/LAN balance switch (runtime/tmb_rules.cpp)
         tmb::maps::install(runtime); // online map pickups, points and respawn times (runtime/tmb_online_maps.cpp)
+        tmb::net::install(runtime); // test match, car access and events (runtime/tmb_net_hooks.cpp)
         tmb::widescreen::install(runtime); // the dialogs over a widescreen match back at 640 (runtime/tmb_widescreen.cpp)
         if (const char *fx = std::getenv("TMB_FX_TEST"); fx && *fx)
         {
