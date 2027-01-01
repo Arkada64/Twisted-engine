@@ -30,7 +30,6 @@
 #include <initializer_list>
 #include <map>
 #include <optional>
-#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -52,6 +51,7 @@ namespace tmb::maps
                            kAttractLinkCount = 0x1eu, kAttractKind = 0x1fu, kAttractLinks = 0x10u;
         constexpr int kAttractMaxLinks = 6;
         uint32_t g_lastGame = 0u;
+        bool g_onlineStartTable = false; // the play system's start table is the online map's starts list
 
         uint32_t word(const uint8_t *rdram, uint32_t address)
         {
@@ -453,6 +453,7 @@ namespace tmb::maps
             }
             const uint32_t game = pickups - kPickupsGameOffset;
             g_lastGame = game;
+            g_onlineStartTable = false;
             const uint32_t level = word(rdram, game + kGameLevel);
             std::filesystem::path respawnPath;
             const std::optional<Json> online = loadMapFile(level, respawnPath);
@@ -503,14 +504,15 @@ namespace tmb::maps
             ctx->pc = getRegU32(ctx, 31);
         }
 
-        void writeAttractor(uint8_t *rdram, uint32_t self, const MapData &data)
+        bool writeAttractor(uint8_t *rdram, uint32_t self, const MapData &data)
         {
             const uint32_t points = word(rdram, self + 0u);
             const uint32_t starts = word(rdram, self + 4u);
             if (points == 0u || starts == 0u)
-                return;
+                return false;
 
-            // Keep real road points: a zero width byte or a link to a missing point marks a stray entry.
+            // Keep real road points: a zero width byte marks a stray entry (and terminates the game's point
+            // list). Links to missing points are dropped from a kept point.
             std::map<int, int> rawIndex;
             std::vector<const Point *> valid;
             for (const Point &p : data.points)
@@ -521,7 +523,29 @@ namespace tmb::maps
                 valid.push_back(&p);
             }
             if (valid.empty() || valid.size() >= 480u)
-                return;
+                return false;
+
+            // Validate the spawn list before touching the game's tables. The start table is the spawn list
+            // only: map `starts` entries (indices in start_points), remapped from raw point indices to the
+            // compacted point table. An entry naming a missing or dropped point is skipped, as is a repeated
+            // entry (like the disc loader's duplicate removal). All other road points stay out of the start
+            // table so a car can only pick a start from `starts`.
+            std::vector<int> startEntries;
+            std::vector<char> usedStarts(valid.size(), 0);
+            for (int rawStart : data.starts)
+            {
+                if (startEntries.size() >= 47u)
+                    break;
+                const auto it = rawIndex.find(rawStart);
+                if (it == rawIndex.end())
+                    continue;
+                if (usedStarts[static_cast<size_t>(it->second)] != 0)
+                    continue;
+                usedStarts[static_cast<size_t>(it->second)] = 1;
+                startEntries.push_back(it->second);
+            }
+            if (startEntries.empty())
+                return false; // no usable starts: keep the disc's tables
             for (size_t i = 0; i < valid.size(); ++i)
             {
                 const Point &p = *valid[i];
@@ -552,38 +576,32 @@ namespace tmb::maps
             for (uint32_t k = 0; k < kAttractPointSize; ++k)
                 setByte(rdram, terminator + k, 0u);
 
-            // The start table is the spawn list only: map `starts` entries (indices in start_points), remapped
-            // from raw point indices to the compacted point table. An entry naming a missing or dropped point is
-            // skipped, as is a repeated entry (like the disc loader's duplicate removal). All other road points
-            // stay out of the start table so a car can only pick a start from `starts`.
             int entry = 0;
-            std::set<int> usedStarts;
-            for (int rawStart : data.starts)
+            for (int mapped : startEntries)
             {
-                if (entry >= 47)
-                    break;
-                const auto it = rawIndex.find(rawStart);
-                if (it == rawIndex.end())
-                    continue;
-                if (!usedStarts.insert(it->second).second)
-                    continue;
-                setU16(rdram, starts + 4u * static_cast<uint32_t>(entry), static_cast<uint16_t>(it->second));
+                setU16(rdram, starts + 4u * static_cast<uint32_t>(entry), static_cast<uint16_t>(mapped));
                 setU16(rdram, starts + 4u * static_cast<uint32_t>(entry) + 2u, 0u);
                 ++entry;
             }
             setU16(rdram, starts + 4u * static_cast<uint32_t>(entry), 0xffffu);
             setU16(rdram, starts + 4u * static_cast<uint32_t>(entry) + 2u, 0u);
+            return true;
         }
 
         void attractInitOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             const uint32_t self = getRegU32(ctx, 4);
-            if (tmb::rules::online() && g_lastGame != 0u && self == g_lastGame + kPlayAttractorOffset)
+            if (g_lastGame != 0u && self == g_lastGame + kPlayAttractorOffset)
             {
-                std::filesystem::path respawnPath;
-                const std::optional<Json> online = loadMapFile(word(rdram, g_lastGame + kGameLevel), respawnPath);
-                if (online)
-                    writeAttractor(rdram, self, readMap(word(rdram, g_lastGame + kGameLevel), *online, respawnPath));
+                g_onlineStartTable = false;
+                if (tmb::rules::online())
+                {
+                    std::filesystem::path respawnPath;
+                    const uint32_t level = word(rdram, g_lastGame + kGameLevel);
+                    const std::optional<Json> online = loadMapFile(level, respawnPath);
+                    if (online)
+                        g_onlineStartTable = writeAttractor(rdram, self, readMap(level, *online, respawnPath));
+                }
             }
             tmb::original(attractInitAfterDbLoad__15AttractorPoints_0x108bb0, rdram, ctx, runtime);
         }
@@ -591,7 +609,8 @@ namespace tmb::maps
         void attractGetStartOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             const uint32_t self = getRegU32(ctx, 4);
-            if (!tmb::rules::online() || g_lastGame == 0u || self != g_lastGame + kPlayAttractorOffset)
+            if (!tmb::rules::online() || !g_onlineStartTable || g_lastGame == 0u ||
+                self != g_lastGame + kPlayAttractorOffset)
             {
                 tmb::original(attractGetStartPoint__15AttractorPoints_0x109430, rdram, ctx, runtime);
                 return;
