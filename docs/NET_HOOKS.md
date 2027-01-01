@@ -261,8 +261,11 @@ skipped). None of it was tried in a running game; Ark starts the game, the launc
 
 | Part | Commit | Tested in running game | Only compiled / unit-tested |
 |---|---|---|---|
-| 1 Test match, owners, remote slots | `9004d85` | No | Yes |
-| 2 Fixed steps, offline unchanged | `67bf360` | No (the one-minute offline step log was not run) | Yes |
-| 3 Hooks, actions, pickup control, weapon data | `7bce861` | No | Yes |
-| 4 Online balance extras | `33f16ef` | No | Yes |
-| 5 Relics | `85a0456` | No | Yes |
+| 1 Test match, owners, remote slots | `7ebe8cd` | No | Yes |
+| 2 Fixed steps, offline unchanged | `f84347f` | No (the one-minute offline step log was not run) | Yes |
+| 3 Hooks, actions, pickup control, weapon data | `ed2a78d` | No | Yes |
+| 4 Online balance extras | `a158727` | No | Yes |
+| 5 Relics | `e6b977a` | No | Yes |
+
+Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
+next step, Evade/Assassin lock point cleared, `setCar` special state unified).
