@@ -118,6 +118,10 @@ static int priorDispatchDamage = -1;
 static int priorDetonateCount = 0;
 static int priorSetFireCount = 0;
 static float f_takeHealthBefore = 0.0f;
+static int priorRelicFxCreates = 0;
+static int priorRelicFxKills = 0;
+static uint32_t lastRelicFxKind = 0;
+static float lastRelicFxX = 0.0f, lastRelicFxY = 0.0f, lastRelicFxZ = 0.0f, lastRelicFxScale = 0.0f;
 
 static void priorTakeHit(uint8_t *r, R5900Context *c, Runtime *rt)
 {
@@ -170,6 +174,22 @@ static void priorSetFire(uint8_t *, R5900Context *, Runtime *)
 {
     if (f_setFire) return;
     ++priorSetFireCount;
+}
+static void priorParticleCreateFx(uint8_t *r, R5900Context *c, Runtime *)
+{
+    ++priorRelicFxCreates;
+    lastRelicFxKind = getRegU32(c, 6);
+    lastRelicFxX = F(getRegU32(c, 4));
+    lastRelicFxY = F(getRegU32(c, 4) + 4u);
+    lastRelicFxZ = F(getRegU32(c, 4) + 8u);
+    lastRelicFxScale = c->f[12];
+    SET_GPR_U32(c, 2, 0x500u + static_cast<uint32_t>(priorRelicFxCreates));
+    (void)r;
+}
+static void priorParticleKillFx(uint8_t *, R5900Context *c, Runtime *)
+{
+    ++priorRelicFxKills;
+    (void)c;
 }
 
 static R5900Context baseCtx()
@@ -616,8 +636,26 @@ static void testShowRelicAndObject()
 {
     uint32_t kinds[1] = {0x20u};
     begin(1, kinds);
+    priorRelicFxCreates = 0;
+    priorRelicFxKills = 0;
+    lastRelicFxKind = 0;
+    R5900Context upd = baseCtx();
     check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: showRelic accepts valid state");
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(priorRelicFxCreates == 1 && lastRelicFxKind == 0x46u, "D: lying relic draws its particle");
+    check(near(lastRelicFxX, 1.0f) && near(lastRelicFxY, 2.0f) && near(lastRelicFxZ, 15.0f),
+          "D: relic particle sits above the relic position");
+    check(near(lastRelicFxScale, 1.0f), "D: lying relic uses full scale");
+    check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: repeated showRelic keeps state");
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(priorRelicFxCreates == 1 && priorRelicFxKills == 0, "D: unchanged relic does not recreate its particle");
+    check(net::showRelic(3, 1, 1, 2, 3, 0.0f), "D: appearing relic accepted");
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(priorRelicFxCreates == 2 && priorRelicFxKills == 1, "D: state change replaces the relic particle");
+    check(near(lastRelicFxScale, 0.35f), "D: appearing relic starts small");
     check(net::showRelic(3, 5, 1, 2, 3, 0.5f), "D: showRelic accepts hidden state");
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(priorRelicFxKills == 2, "D: away state kills the relic particle");
     check(!net::showRelic(-1, 2, 0, 0, 0, 0), "D: showRelic rejects relic -1");
     // Object table at 0x426720: entries of type 8 (word +0 == 8), health at +4.
     uint32_t interactive = 0x00490000u;
@@ -642,6 +680,8 @@ int main()
     reg.registerFunction(0x14dae0u, &priorUpdate);
     reg.registerFunction(0x11a488u, &priorAxle);
     reg.registerFunction(0x1b9b68u, &priorDetonate);
+    reg.registerFunction(0x1e67d0u, &priorParticleCreateFx);
+    reg.registerFunction(0x1e70b0u, &priorParticleKillFx);
     net::install(reg);
     testA1();
     testA2();

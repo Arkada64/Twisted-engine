@@ -4,8 +4,8 @@
 // callback set with setEventCallback(). The match rules advance in fixed 1/60 s steps.
 #pragma once
 
-// TMB_NET_HOOKS 2 is left out: addCar cannot load a model for a previously empty slot and showRelic
-// does not draw a visual yet. See docs/NET_HOOKS.md (review 3 D, known limits).
+// TMB_NET_HOOKS 2 is left out: addCar cannot load a model for a previously empty slot (showRelic now
+// draws its particle visual). See docs/NET_HOOKS.md (review 3 D, known limits).
 
 #include <cstddef>
 #include <cstdint>
