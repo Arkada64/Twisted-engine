@@ -232,20 +232,26 @@ All of these run only when `tmb::rules::online()` is true; offline modes keep re
   30 (lowest slots are cut first from slot 8 down). `givePickup` uses the same limits.
 - **Roadkill:** each special missile (`Weapons::CreateWeapon` kind 0x11) gets damage from the number of charged
   barrels (1: 15, 2: 9, 3: 7, 4: 6, 5: two of 6 then 5, 6: 5); a full charge in the last 60 steps adds 1. The shot
-  event and shot callback see the final damage.
+  count resets for each volley (missiles created in the same rule step) and does not depend on `specialActive`,
+  which Roadkill's charger special never sets. The shot event and shot callback see the final damage.
 - **Outlaw:** more than 10 special shots (weapon 0x14) in one special are cancelled.
 - **Special lengths:** Sweet Tooth 68, Darkside 90, Warthog 180 and Minion 240 steps. The step hook keeps
   `specialTimer` at the online length while the special runs.
 - **Crazy 8:** lock-on cone 45 -> 55 in `GetLockOn`; the first shock is 16 and later shocks are allowed once every
-  12 rule steps (aimed 3 damage stays as the game makes it). Reach 500 and length 180 come from the rules switch.
+  12 rule steps (aimed 3 damage stays as the game makes it). The shock hook only changes damage 2 to 5, so the
+  machine gun (damage 1) is not caught. Reach 500 and length 180 come from the rules switch.
 - **Darkside:** ram hits (damage 10) also send a 15 damage blast within 87 of the hit car, throwing the cars in
-  range up (vehicleInitJump type 3); Axel takes x0.25 and Darkside x0.5 damage while their special is active
-  (`vehicleTakeHit`).
+  range up (vehicleInitJump type 3); the blast runs only when the hit handle matches a car. Axel takes x0.25 and
+  Darkside x0.5 damage while their special is active (`vehicleTakeHit`).
 - **Warthog:** flame length 180 steps, reach 350 (the flame endpoint and the 250 range test are scaled while
-  `UpdateSpecial` runs), flame damage 1 only on about one in four hits, and a fireball (weapon 0x1F) every 40
-  steps aimed at the special target. The fireball lock-on cone is 16 degrees.
+  `UpdateSpecial` runs). The aimed flame hit (damage 1) succeeds on one in two checks; on a miss the dispatch and
+  the follow-up `SetCarOnFire` are both skipped. A cone sweep after `UpdateSpecial` gives each live non-Warthog car
+  in an 18 degree heading and pitch cone within 350 one in four checks for 1 damage and fire (Defiance still
+  blocks the fire). A fireball (weapon 0x1F) is made every 40 steps; its target is looked up at that moment with
+  a 16 degree `GetLockOn`, so the flame's own 10 degree target search is unchanged.
 - **Minion:** length 240 steps, first fireball delay rolled in 20..65 steps, and the flame also runs without a
-  target: when `specialAimCs` is empty a fake aim CS 240 ahead along the car's forward axis is used.
+  target: a fake aim CS 200 ahead along the car's forward axis is seeded before `FireSpecial` (and in
+  `UpdateSpecial` if still empty), so the original sets `specialPhase = 1`; a real target overwrites it.
 - **Second pass:** online only, retail values stay offline:
   - **Shadow:** the blast leaves Shadow himself out (his car is skipped during `DetonateWeapon`).
   - **Manslaughter's rocks:** damage 8 + age / 30 per rock, up to 5 rocks of a throw do damage, bounce capped
@@ -265,12 +271,14 @@ All of these run only when `tmb::rules::online()` is true; offline modes keep re
   `g_assassinHidden` and vehicle `+0x49b`) and its speed is exactly 0 in `GetLockOn` or under 1.8333 in
   `GetClosestCar`; distances use `mathfManhattan` (shooter `+0x1D0` to target model position in `GetLockOn`,
   given point to target `+0x1D0` in `GetClosestCar`). Relic Buster sees through Evade in both functions and
-  Assassin in `GetLockOn` only. Crazy 8's cone is 55; Warthog's fireball cone is 16; Outlaw's 900 limit is applied
-  in both target functions while Outlaw's special is active (cone 180 comes from the rules switch). Roadkill and
-  Sweet Tooth specials allow 20 degrees more upwards and any amount below: cars outside the original sideways
-  cone or more than 20 degrees above are pre-hidden with the same state trick, and the cone passed to `GetLockOn`
-  becomes 180 so every remaining downward pitch passes. Known limits: the widened 180-degree cone also applies to
-  the fallback `lockOnPoints` scan when no car is chosen; Outlaw's 900 limit does not filter `lockOnPoints`.
+  Assassin in `GetLockOn` only. Crazy 8's cone is 55; Mr. Grimm's scythe looked up at weapon creation time uses
+  a 13 degree `GetLockOn`; Warthog's fireball uses 16 degrees when it is made. Outlaw's 900 limit is applied in both
+  target functions when the selected weapon slot is 1 (his special; cone 180 comes from the rules switch). The
+  upward rule matches TMBO: selected weapon slot 5 (the satellite) on any car, or slot 1 on Roadkill and Sweet
+  Tooth. Cars outside the original sideways cone or more than 20 degrees above are pre-hidden with the same state
+  trick, and the cone passed to `GetLockOn` becomes 180 so every remaining downward pitch passes. Known limits:
+  the widened 180-degree cone also applies to the fallback `lockOnPoints` scan when no car is chosen; Outlaw's 900
+  limit does not filter `lockOnPoints`.
 - **Blitzkrieg:** weapons whose owner has relic 11 use blast range 200 in `DetonateWeapon` (the input is halved
   in level 20 game modes 1 and 4, where the original doubles it, so the effective range stays 200), and after the
   blast every live non-Defiance car within 200 of the blast point is set on fire (direct hits were already set on
@@ -323,6 +331,7 @@ game, the launcher and the emulators.
 | 5 Relics | `e6b977a` | No | Yes |
 | Review 2 A1, B1-B6, C and section 4 second pass | `0e5c37b` | No | Yes |
 | Required gaps and exact lock-on (Warthog 350, Minion forward flame, Blitzkrieg 200, rock slope 55, Evade/Assassin, Outlaw 900, upward cone) | `53f8271` | No | Yes |
+| Section 4 bug fixes (Roadkill rules without specialActive, Warthog 1-in-2/1-in-4 and fireball lock-on 16, Minion flame start, Crazy 8 machine gun excluded, Outlaw slot 1 check, satellite upward rule, Mr. Grimm scythe lock-on 13) | `a814ad5` | No | Yes |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
@@ -335,3 +344,8 @@ deshifted).
 Required-gaps audit fix commit: `2e9d6f2` (rock ground-probe pointers saved before the originals, upward cone
 allows any downward pitch, Outlaw's 900 limit gated on his special being active, Blitzkrieg's effective blast
 range stays 200 in level 20 game modes, docs updated).
+
+Section 4 bug fix commit: `a814ad5` (Roadkill rules no longer wait for `specialActive`; Warthog aimed hit is one in
+two with fire skipped on a miss, cone sweep is one in four, fireball lock-on 16 is looked up when fired; Minion
+fake aim is seeded before `FireSpecial` at 200; Crazy 8 shock hook skips machine gun damage; Outlaw 900 and upward
+lock-on use the selected weapon slot as TMBO does; Mr. Grimm's scythe gets a 13 degree lock-on).
