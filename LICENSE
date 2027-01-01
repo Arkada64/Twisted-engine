@@ -1,6 +1,7 @@
 MIT License
 
 Copyright (c) 2026 The Bozos (boubou666, Arzaroth) and TMB_Recomp contributors
+Changes and additions: Copyright (c) 2026 Arkada64 and Twisted Engine contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -22,9 +23,9 @@ SOFTWARE.
 
 ---
 
-This licence covers TMB_Recomp's own files. It does not cover:
+This licence covers the own files of TMB_Recomp and of Twisted Engine, which is a fork of it. It does not cover:
 - BozoEngine/ (the recompiler and runtime, a separate MIT project, fetched from its releases): see BozoEngine/LICENSE.
 - Anything from Twisted Metal: Black. No game data, code or art is in this repository or its releases;
   players build the port from their own disc.
 - Third-party components with their own licences (SDL3, Dear ImGui, the Barlow and Special Elite fonts, and the build
-  kit's GCC, binutils, CMake, Ninja, FFmpeg, Python); a release lists them in LICENSES\.
+  kit's GCC, binutils, CMake, Ninja, FFmpeg, Python); see THIRD_PARTY.md; a release lists them in LICENSES\.
