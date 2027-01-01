@@ -76,6 +76,11 @@ namespace tmb::rules
     void apply(uint8_t *rdram);
 }
 
+namespace tmb::maps
+{
+    void install(tmb::Registry &runtime);
+}
+
 namespace tmb::widescreen
 {
     void update(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, bool match);
@@ -1220,6 +1225,7 @@ namespace
         tmb::menu::install(runtime); // PC SETTINGS in the game's Options screen (runtime/tmb_menu.cpp)
         tmb::multiplayer::install(runtime); // MULTIPLAYER's page: ONLINE / LAN / SPLIT SCREEN (runtime/tmb_multiplayer.cpp)
         tmb::rules::install(runtime); // online/LAN balance switch (runtime/tmb_rules.cpp)
+        tmb::maps::install(runtime); // online map pickups, points and respawn times (runtime/tmb_online_maps.cpp)
         tmb::widescreen::install(runtime); // the dialogs over a widescreen match back at 640 (runtime/tmb_widescreen.cpp)
         if (const char *fx = std::getenv("TMB_FX_TEST"); fx && *fx)
         {
