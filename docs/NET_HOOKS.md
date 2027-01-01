@@ -312,7 +312,7 @@ Review 2 (A1, B1-B6, C) and section 4's second pass were only compiled and check
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
 
-Second audit fix commit: pending (offline shot callback writes/cancels nothing, B2 death check in both modes, B6
+Second audit fix commit: `624037f` (offline shot callback writes/cancels nothing, B2 death check in both modes, B6
 controller records packed without overwriting `drivers[0]`, `placeCar` clears `fieldsSinceSpawn`, online shot rules
 applied to `fireWeapon`/Warthog fireballs, rock proximity hits use the 5-rock salvo cap, SkillHD message ids
 deshifted).
