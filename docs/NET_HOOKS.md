@@ -220,7 +220,11 @@ All of these run only when `tmb::rules::online()` is true; offline modes keep re
 - **Minion:** length 240 steps and the first fireball delay is rolled in 20..65 steps.
 - **Known limits (compiled only):** Warthog's flame reach is still retail's 250 (the limit is a constant inside the
   game's special routine and was not patched); Darkside's blast uses the game's normal hit size, does not set an
-  explicit 87 radius and does not throw the other car up; Darkside's blast is triggered from `DispatchHit` only.
+  explicit 87 radius and does not throw the other car up; Darkside's blast is triggered from `DispatchHit` only;
+  Minion's "also without a target" is not added (the retail arena-point fallback still applies). Outlaw's cancelled
+  shots free the new weapon at once and the weapon slot 1 ammo is given back at the next rule step.
+- **Test match note:** `TMB_TEST_MATCH=1` turns the rules switch on for the whole process and never turns it off
+  again (there is no match-end hook yet). Run a test match in a separate process from offline matches.
 
 ## Relics (section 5)
 
@@ -248,6 +252,7 @@ int getRelic(int car);            // -1 none or invalid car
 | 11 | Blitzkrieg | hits set the victim on fire (unless it has Defiance); the 200 blast range is not changed (compiled-only gap) |
 
 Backlash and Parasite change health directly after `vehicleTakeHit`; they do not call the damage callback again.
+Evade and Assassin clear the target cell and the lock-on point cell from `GetLockOn`.
 
 ## State
 
