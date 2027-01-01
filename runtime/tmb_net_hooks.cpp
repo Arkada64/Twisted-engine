@@ -85,7 +85,8 @@ namespace tmb::net
                            kTurningSpeed = 0x208u, kMaxHealth = 0x3f0u, kHealth = 0x3f4u, kTurbo = 0x410u,
                            kDead = 0x475u, kBlowUpPending = 0x476u, kJumping = 0x47eu, kFrozen = 0x483u,
                            kShieldUp = 0x484u, kCloaked = 0x487u, kState = 0x580u, kInputs = 0x584u, kInputCount = 18u,
-                           kAiPointer = 0x2004u, kController = 0x2000u, kCs = 0x2018u, kKind = 0x20a8u, kPlayer = 0x20b4u,
+                           kController = 0x2000u, kAiPointer = 0x2004u, kDriver = 0x2008u, kCs = 0x2018u,
+                           kKind = 0x20a8u, kPlayer = 0x20b4u,
                            kCarSlot = 0x20b8u, kHasCamera = 0x20bcu, kViewIndex = 0x20c0u, kCsPosition = 0x10u,
                            kCsYaw = 0x68u, kCsPitch = 0x60u, kCsRoll = 0x64u, kLauncherWeapon = 0x2140u, kFlag218c = 0x218cu,
                            kLauncherBackward = 0x2144u, kMuzzle = 0x2760u, kEnergy = 0x2214u,
@@ -227,9 +228,13 @@ namespace tmb::net
         uint8_t g_testInputs[kCarLimit][kInputCount] = {};
         bool g_remote[kCarLimit] = {}; // remote player-state cars: inputs are copied, combo/frozen/pad paths skipped
         // Role of every loaded car at InitPlayers (A4): bots get these back when they become bots again; the AI
-        // records behind +0x2004 (7 x 0x620 at game + 0x142990) are never written for anything else.
-        uint32_t g_savedController[kCarLimit] = {}; // +0x2000: driver record (AI car) or combo record (player car)
+        // records behind +0x2004 (7 x 0x620 at game + 0x142990) and the driver records (+0x2008, 7 x 0x2c0 at
+        // game + 0x1466d0) are never written for anything else. SetAICar leaves +0x2000 = 0, +0x2004 = AI record,
+        // +0x2008 = driver record; SetPlayerCar leaves +0x2000 = combo record (game + 0x140a00 + player * 0x7e4),
+        // +0x2004 and +0x2008 = 0.
+        uint32_t g_savedController[kCarLimit] = {}; // +0x2000: combo record (player car) or 0 (AI car)
         uint32_t g_savedAi[kCarLimit] = {};         // +0x2004: AI record (AI car), 0 for the player car
+        uint32_t g_savedDriver[kCarLimit] = {};     // +0x2008: driver record (AI car), 0 for the player car
         uint32_t g_savedPlayer[kCarLimit] = {};     // +0x20b4
         uint32_t g_savedHasCamera[kCarLimit] = {};  // +0x20bc
         uint32_t g_savedView[kCarLimit] = {};       // +0x20c0
@@ -465,6 +470,7 @@ namespace tmb::net
             {
                 g_savedController[i] = 0u;
                 g_savedAi[i] = 0u;
+                g_savedDriver[i] = 0u;
                 g_savedPlayer[i] = 0u;
                 g_savedHasCamera[i] = 0u;
                 g_savedView[i] = 0u;
@@ -472,7 +478,8 @@ namespace tmb::net
             }
         }
 
-        // Save the role fields of every loaded car (state 1 or 2) before InitPlayers reads or changes them.
+        // Save the role fields of every loaded car (state 1 or 2) after the game's InitPlayers bound them (SetAICar /
+        // SetPlayerCar), before we change their roles.
         void saveRolesLocked(uint8_t *rdram, uint32_t game)
         {
             resetSavedRolesLocked();
@@ -485,6 +492,7 @@ namespace tmb::net
                     continue;
                 g_savedController[i] = word(rdram, vehicle + kController);
                 g_savedAi[i] = word(rdram, vehicle + kAiPointer);
+                g_savedDriver[i] = word(rdram, vehicle + kDriver);
                 g_savedPlayer[i] = word(rdram, vehicle + kPlayer);
                 g_savedHasCamera[i] = word(rdram, vehicle + kHasCamera);
                 g_savedView[i] = word(rdram, vehicle + kViewIndex);
@@ -542,9 +550,10 @@ namespace tmb::net
             }
         }
 
-        // Put a loaded car into the role its owner asks for (A4, B2): bots get the driver record, AI record, player
-        // index, camera and view they had at load; remote cars share the idle combo record; our own car gets its
-        // loaded combo record back. The interactive id (+0x20b0) is put back for every owner (A2).
+        // Put a loaded car into the role its owner asks for (A4, B2): bots get their loaded controller (+0x2000, 0 for
+        // an AI car), AI record (+0x2004), driver record (+0x2008), player index, camera and view back; remote cars
+        // share the idle combo record and have no AI or driver record; our own car gets its loaded combo record back
+        // and no AI or driver record. The interactive id (+0x20b0) is put back for every owner (A2).
         void applyRoleLocked(uint8_t *rdram, uint32_t game, int slot, Owner owner, bool manageAiList)
         {
             if (rdram == nullptr || game == 0u || slot < 0 || slot >= kCarLimit)
@@ -557,6 +566,7 @@ namespace tmb::net
                 {
                     setWord(rdram, vehicle + kController, g_savedController[slot]);
                     setWord(rdram, vehicle + kAiPointer, g_savedAi[slot]);
+                    setWord(rdram, vehicle + kDriver, g_savedDriver[slot]);
                     setWord(rdram, vehicle + kPlayer, g_savedPlayer[slot]);
                     setWord(rdram, vehicle + kHasCamera, g_savedHasCamera[slot]);
                     setWord(rdram, vehicle + kViewIndex, g_savedView[slot]);
@@ -573,6 +583,7 @@ namespace tmb::net
                         g_savedValid[slot] && g_savedController[slot] != 0u ? g_savedController[slot]
                                                                             : game + kCombosBase);
                 setWord(rdram, vehicle + kAiPointer, 0u);
+                setWord(rdram, vehicle + kDriver, 0u);
                 if (g_savedValid[slot])
                 {
                     setWord(rdram, vehicle + kPlayer, g_savedPlayer[slot]);
@@ -590,6 +601,7 @@ namespace tmb::net
                 setWord(rdram, vehicle + kHasCamera, 0u);
                 setWord(rdram, vehicle + kViewIndex, kRemoteViewIndex);
                 setWord(rdram, vehicle + kAiPointer, 0u);
+                setWord(rdram, vehicle + kDriver, 0u);
                 setWord(rdram, vehicle + kController, game + kSharedController);
                 for (uint32_t b = 0; b < kInputCount; ++b)
                     setByte(rdram, vehicle + kInputs + b, 0u);
@@ -1163,7 +1175,8 @@ namespace tmb::net
                 if (runtime != nullptr && rdram != nullptr && g_game != 0u)
                 {
                     pressed = false;
-                    const uint32_t views = std::clamp(word(rdram, g_game + kGameViewCount), 1u, 4u);
+                    const uint32_t rawViews = word(rdram, g_game + kGameViewCount);
+                    const uint32_t views = rawViews < 4u ? rawViews : 4u; // 0 views: the original does nothing
                     const uint32_t sp = (getRegU32(ctx, 29) - 0x80u) & ~0x0Fu;
                     for (uint32_t i = 0; i < views; ++i)
                     {

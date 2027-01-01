@@ -7,6 +7,7 @@
 // TMB_NET_HOOKS 2: all hooks of review 3 D are present (REVIEW_4: review 3 D known limits closed; see
 // docs/NET_HOOKS.md). A match loads all eight cars; addCar only brings a loaded car back (owner None placeholders
 // are loaded like the others and removed at the first step).
+#define TMB_NET_HOOKS 2
 
 #include <cstddef>
 #include <cstdint>
