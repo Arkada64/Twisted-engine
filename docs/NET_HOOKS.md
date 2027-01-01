@@ -12,22 +12,30 @@ many frames ran 0, 1, 2 or 3+ steps.
 
 ## Test match
 
-Start the game with `TMB_TEST_MATCH=1` and enter a match. The shell's match settings select one player car (Roadkill)
-and seven computer cars of different kinds (Yellow Jacket, Outlaw, Spectre, Crazy 8, Sweet Tooth, Brimstone, Junkyard
-Dog). The game loads eight real `Vehicle` records with their own models. After `Shell::InitPlayers` binds them:
+Start the game with `TMB_TEST_MATCH=1` and enter a match. This path does not call `startMatch`: `Shell::SelectAICars`
+(0x15ea48, hooked) writes the shell's match settings through `SelectAICarsOverride` (one player car, Roadkill kind
+0x20, and seven computer cars 0x40, 0x60, 0x80, 0xa0, 0xc0, 0xe0, 0x100; the player car slot 0 is Mine and cars 1 to 7
+start as computer cars). The game loads eight real `Vehicle` records with their own models. After `Shell::InitPlayers`
+(0x15eeb0, hooked) binds them, the `TMB_TEST_MATCH` path (no configured match) does this:
 
-- car 0 (the player car) is driven by the local pad;
-- cars 1 to 7 become player-state remote slots, use the 18 input bytes written with `setCarInputs`, and have no camera,
-  no HUD and no pad. Their `playerIndex` (+0x20b4) and `viewIndex` (+0x20c0) are 3 (the game's arrays have 4 slots;
-  slot 3 has no local player), `hasCamera` (+0x20bc) is 0, each has its own zeroed 0x7e4-byte controller record
-  packed into the unused AI record block (7 x 0x7e4 fits before drivers[0]) with pad port -1 (+0x7b4), and the combo
-  and frozen-pad handlers are skipped for them. `AddMessage`
-  calls with view 3 and `playUniversalYouDidGoodSound` calls for slot 3 or a remote car are dropped;
-- they are removed from the AI list (`aiVehicles`, `aiCarCount`, `aiListCount`).
+- car 0 (the player car) is driven by the local pad and gets its loaded combo record (`combos[0]`);
+- cars 1 to 7 become player-state remote slots (state 1), use the 18 input bytes written with `setCarInputs`, and have
+  no camera, no HUD and no pad. Their `playerIndex` (+0x20b4) and `viewIndex` (+0x20c0) are 3 (the game's arrays have
+  4 slots; slot 3 has no local player) and `hasCamera` (+0x20bc) is 0. All seven use one shared zeroed 0x7e4-byte
+  controller record at `game + 0x1411e4` (the unused `combos[1]`; `combos[0]` is the local player's) as their
+  controller field (+0x2000), with pad port -1 (+0x7b4); their `+0x2004` (AI record pointer) is 0. The combo and
+  frozen-pad handlers are skipped for them, and `AddMessage` calls with view 3 and `playUniversalYouDidGoodSound`
+  calls for slot 3 or a remote car are dropped;
+- they are removed from the AI list (`aiVehicles`, `aiCarCount`, `aiListCount`), and their interactive ids
+  (`game + 0x1b3de8 + 4 * slot`, from `+0x20b0`) stay in the game's interactive table;
+- the seven AI records at `game + 0x142990` (7 x 0x620) and the driver records at `game + 0x1466d0` stay whole;
+  this path leaves `g_hold` off, because it has no `startMatch` (the test match is for looking at the cars and
+  hooks, not for the hold).
 
-The test match switches the balance rules on (`tmb::rules::setOnline(true)`) before the level loads, so online map
-files and balance values are used. The local HUD and camera stay the game's own; it is for testing the hooks and the
-network code, not a finished game mode.
+The test match switches the balance rules on (`tmb::rules::setOnline(true)`) in `SelectAICars` before the level loads,
+so online map files and balance values are used. The local HUD and camera stay the game's own. These bullets are the
+expected behavior of `TMB_TEST_MATCH=1`; `test_net_hooks.py` checks them with the hooks and stand-ins, not in a
+running game. It is for testing the hooks and the network code, not a finished game mode.
 
 ## Owner
 
@@ -372,15 +380,18 @@ All of these are online-only unless noted; offline keeps retail behaviour.
 ## Online match API (review 3 D)
 
 `runtime/tmb_net_hooks.h` declares the exact names, order and types below; `net/bridge.cpp` compiles against
-them (checked with a syntax-only g++ compile). **`#define TMB_NET_HOOKS 2` is left out**, as the exact D note
-asks when a call cannot be done as requested: `addCar` cannot load the model of a slot that was empty at level
-load (see the limits below). `showRelic` now stores its state and draws its particle visual. Without the define the bridge compiles
-with `TMB_NET_HOOKS 1` and refuses to start a match; the runtime hooks and D calls are present and unit-tested.
+them (checked with a syntax-only g++ compile). **`#define TMB_NET_HOOKS 2` is set in the header** (after REVIEW_4 A
+and B): the bridge compiles with `TMB_NET_HOOKS 2`, `Bridge::complete()` is true, and `addCar` only has to bring a
+loaded car back because `net/` always gives `startMatch` all eight cars (owner `None` for cars not in the match;
+they load like the others and `net/` calls `removeCar` at the first step). `showRelic` stores its state and draws its
+particle visual. The runtime hooks and API are present and unit-tested; the game itself was not run.
 
 ```cpp
 struct MatchCar { bool used = false; uint32_t kind = 0; Owner owner = Owner::None; };
 bool startMatch(const MatchCar cars[8], int mine, const char *map, const char *mode);
 void endMatch();
+bool setHold(bool on);
+void setMenuCallback(std::function<void()> callback);
 bool addCar(int car, uint32_t kind, Owner owner);
 bool removeCar(int car);
 bool startVolley(int car);
@@ -402,8 +413,36 @@ bool showRelic(int relic, int state, float x, float y, float z, float part);
 - `startMatch` accepts map names from the shell table (`"SUBURB"`, ...; case-insensitive) and modes
   `"deathmatch"`/empty (mode 6), `"lastman"`/`"lms"` (mode 7), `"coop"` (mode 4), or a numeric mode 0..9. It
   stores the cars and shell settings; callbacks do not run before the level and all cars are loaded (the first
-  fixed step is the sign the match can begin). `endMatch` clears the rules switch, side tables, owners, relics,
-  pending actions, events and all callbacks.
+  fixed step is the sign the match can begin). On the MULTIPLAYER page it goes on to the level load by itself as
+  `uiGameModes_MP` does after its last choice (no car/level selection, no waiting for a second controller, no
+  legal movies): it writes the shell's player car and AI car lists and counts, `backFromGame` = 0,
+  `playLegalMovies` (0x4fafbc) = 0 and `exitUi` (0x4fb3e0) = 1; `SelectAICars` applies the shell settings again
+  before the load. It also switches the hold on (A8) and clears all old callbacks. `endMatch` clears the rules
+  switch, side tables, owners, relics, pending actions, events and **all callbacks** (B4; `net/` relies on this
+  and sets them again for each match), switches the hold off, and leaves a running match: if `gameRunning` is set
+  it sets `backFromGame` = 1 and calls the game's own return to the shell with reason 3 (`a0` = 3, `a1` = 0)
+  directly (not through the hook); the next front-end frame (`uiFilmClutter`, 0x19a710, hooked) is sent to screen 2
+  (MULTIPLAYER) once and clears `backFromGame`. While the level still loads (`gameRunning` with no first step yet)
+  it clears `stayInGame` (0x1a384) and `gameRunning` (0x1a380); while the menu still waits after `startMatch` it
+  clears `exitUi`.
+- `setHold(bool on)` returns false when no match is active (`TMB_TEST_MATCH` path without `startMatch` or no
+  configured match). `startMatch` sets the hold on by itself and `endMatch` switches it off; while it is on,
+  `vehicleUpdate`, `UpdateWeapons` and `gameResolveCollisions` are skipped, and pending Fire, SpecialOn, Jump,
+  Hurt and Detonate actions are dropped when the step processes its queue. Cars do not move or steer, weapons,
+  machine guns and specials do nothing, bots do nothing and health does not change; steps, both step callbacks,
+  camera, sound, picture, other state actions and `placeCar` still run. `setCarInputs`, `fireWeapon` and the other
+  queued actions can still be called while held; Fire/SpecialOn/Jump/Hurt/Detonate are dropped, Place goes on.
+- `setMenuCallback(callback)`: while a match from `startMatch` runs, START in `rtPauseRT` (0x15ba28, hooked) and a
+  lost local controller (`playerUpdateInputs` calling `rtReturnToShell(6, 0)`) call this callback and do nothing
+  else: no pause, no leaving the race, no `shellSetPlayerThatPaused`. START is latched per press with the game's
+  pad calls (`inputGetPlayerPad` 0x1d8658, `inputGetInput` 0x1d8770, button 8, pauseSelect words at 0x255b00 + 4 * i
+  for each view; a null runtime counts as pressed for tests). A lost controller calls the callback once per lost
+  sequence, not every step. `endMatch` clears the callback (B4). The game's own ends (`rtReturnToShell` 0x15bb58,
+  all reasons, and `gameCheckPlayerHealth` 0x133360) are swallowed while the match runs; `endMatch` calls the
+  original return directly for its reason 3. Losing the window focus does not stop the steps: the window program
+  (`bozo/tmb_window.cpp`, through `tmb::menu::Hooks::keepFramesGoing`) turns `pauseInBackground` off and releases
+  `FramePacer::backgroundHold` while the online rules run, and puts the setting back after; the headless host has
+  no window hold.
 - **Car numbers everywhere in this API, callbacks and events are match entries 0..7** (the indices of the
   `MatchCar cars[8]` array passed to `startMatch`), not the game's vehicle-record slots. `initPlayers` maps each
   entry to the loaded vehicle slot (`g_entryToSlot` / `g_matchEntryForSlot`); sparse rosters (for example entries
@@ -412,11 +451,22 @@ bool showRelic(int relic, int state, float x, float y, float z, float part);
 - `removeCar` takes the entry's slot out without an explosion or wreck (state 0, model/shadow hidden, inputs
   cleared, interactive id cleared, side state, owner/relic, weapon tags and matching pending actions dropped; the
   vehicle is taken out of the AI list and its two count words, `+0x1b3dc4` and `+0x1b3dc0`, are decremented).
-  `addCar` brings a loaded slot back: it restores the entry mapping, kind, state and owner; a bot owner (MyBot or
-  HostBot) keeps the game's driver state 2, puts the vehicle back in the AI list/count, and restores its
-  interactive id; switching MyBot <-> HostBot in a running match keeps state 2. `setCarOwner` handles the same
-  bot/remote transitions. `addCar` returns false for an entry that was empty at level load (no loaded vehicle
-  record / model; see the limit below).
+  `addCar` brings a loaded slot back only when `kind` equals the kind the slot was loaded with (`+0x20a8`); another
+  kind returns false before anything changes (A3). It restores the entry mapping, kind, state and owner, and puts
+  the interactive id (`game + 0x1b3de8 + 4 * slot`, from `+0x20b0`) back for every owner (A2), not only bots. A
+  bot owner (MyBot or HostBot) keeps the game's driver state 2, gets back its saved driver record (+0x2000) and
+  AI record (+0x2004), its saved player index, camera and view, and goes back into the AI list/count; a remote or
+  local owner gets the shared idle controller record (or its loaded combo/player role for Mine) and leaves the AI
+  list; switching MyBot <-> HostBot in a running match keeps state 2. `setCarOwner` handles the same
+  bot/remote transitions and clears `g_remote` for MyBot/HostBot (B2). `addCar` returns false for an entry that
+  was empty at level load (no loaded vehicle record / model; see the limit below).
+- **Roles at load (A4):** `initPlayers` saves `+0x2000`, `+0x2004`, `+0x20b4`, `+0x20bc` and `+0x20c0` of every
+  loaded car (state 1 or 2) before changing anything, and keeps all seven AI records at `game + 0x142990`
+  (7 x 0x620) untouched. The driver records at `game + 0x1466d0` (stride 0x2c0) are used by the AI cars. The
+  remaining readers of a controller record for a car whose inputs and combos are skipped only read
+  `Combo::padPort` (+0x7b4) and are inert when it is negative; nothing in the record differs between cars, so one
+  shared zeroed 0x7e4-byte record is enough (at `game + 0x140a00 + 0x7e4`, `combos[1]`, with pad port -1). All
+  remote cars point their controller field there and have AI pointer 0 (A4 finding).
 - `showRelic` stores the called state/position/part for all 12 relics and draws a particle marker (kind 0x46, 20
   units above the relic, 12 for state 2 lying). The marker refreshes every 12 rule steps and on a state change;
   its scale follows state and part (appearing 0.35..1.0, lying 1.0, leaving pulses 0.55/0.90, vanishes
@@ -443,34 +493,72 @@ bool showRelic(int relic, int state, float x, float y, float z, float part);
   `CreateWeapon` calls from Other/HostBot cars are dropped unless they are machine guns or come from
   `fireWeapon`; every refused `CreateWeapon` returns 0 in v0 (no stale pointer) and a refused shot frees its
   weapon record and hides its model. `Weapons::CreateWeapon` can be refused without harm for specials.
-- **Known limit (why `TMB_NET_HOOKS 2` is left out):** `addCar` cannot load a car model for an entry that was
-  empty at level load; such an entry returns false. The game only loads car `.NGP`, `.RTX` and `.TEX` files in
-  `LoadLevelResTexture`, `LoadLevelTexture` and `LoadCarsDB` at level load, from the shell car lists written by
-  `startMatch`, and installs all of them together with `dbInitDb`, `texmResInit` and `texmInit`. Those car file
-  loops are gated on `commandLinePageCars` and read the shell lists (4 player cars + 10 AI cars; play mode 7
-  adds one round list). There is no per-car loader during a match. Preloading every car kind at level load is
-  not possible either: there are 15 kinds (0x20..0x1e0), more than the 4 + 10 shell entries, all car `.TEX`
-  files would have to fit at once in the fixed `0x1b7fff0` texture area filled by `texmInit`, and `dbInitDb`
-  relocates and parses every loaded NGP file. Adding a car later would need a new NGP pointer relocation
-  (`dbsRelocateViaPtrListFile` uses the texture maxima of the file before it), new texture/resource upload and a
-  new `Vehicle` record from `VehicleParse`; calling the level loaders again re-relocates the loaded DB and
-  reloads all textures from the start. These hooks do not have a safe way to do that, and running-game checks
-  were not possible, so this part is not implemented. `showRelic` draws the added particle marker above, not
-  a retail visual. `removeCar` clears the AI list, count words, interactive id and our side tables; the game's
-  vehicle table still has the slot at state 0 (lock-on skips state 0) and its radar entry is not separately
-  removed. `breakObject` depends on the interactive type-8 table present at level load (up to 1500 objects).
-  These limits are recorded here as required by the exact D note; set `#define TMB_NET_HOOKS 2` in
-  `runtime/tmb_net_hooks.h` when `addCar` can load the missing model.
+- **Closed limit (review 4 open point):** `TMB_NET_HOOKS 2` is set. `net/` now always gives `startMatch` all eight
+  cars with `used` = true; cars not in the match have owner `None`, load like the others, and `net/` calls
+  `removeCar` for them at the first step. `addCar` only has to bring a loaded car back (and refuses another kind,
+  A3). The game still only loads car `.NGP`, `.RTX` and `.TEX` files at level load, from the shell car lists
+  written by `startMatch` or `SelectAICars`, together with `dbInitDb`, `texmResInit` and `texmInit`; those loops
+  read the shell lists (4 player cars + 10 AI cars; play mode 7 adds one round list). There is no per-car loader
+  during a match, and preloading every car kind at level load is not possible: there are 15 kinds (0x20..0x1e0),
+  more than the 4 + 10 shell entries, all car `.TEX` files would have to fit at once in the fixed `0x1b7fff0`
+  texture area filled by `texmInit`, and `dbInitDb` relocates and parses every loaded NGP file. An entry that was
+  empty at level load still returns false from `addCar`; with all eight cars loaded by every match this is no
+  longer a limit for the bridge. `showRelic` draws an added particle marker above the relic, not a retail
+  visual. `removeCar` clears the AI list, count words, interactive id and our side tables; the game's vehicle
+  table still has the slot at state 0 (lock-on skips state 0) and its radar entry is not separately removed.
+  `breakObject` depends on the interactive type-8 table present at level load (up to 1500 objects).
+
+## Review 4
+
+REVIEW_4 was done in the order A, B, C; the game was not run (Ark starts the game, the launcher and the emulators).
+All checks are `tests/test_net_hooks.py` (it compiles the real hooks against a small memory block and stand-in
+originals, with `TMB_TEST_MATCH=1` set before `install` so both the configured and the test match paths are
+compiled in) and a full CMake build of `tmb.exe` and `tmb-headless.exe`; `net/bridge.cpp` was syntax-only compiled
+with `TMB_NET_HOOKS 2`.
+
+- **A1:** the D6 refusal in `weaponsCreateWeaponOverride` now sets `pc = ra` (31). The test checks `pc == ra` for
+  every hook that can skip its original, including the D6 branch and the pickup refusals; the `detonateWeaponOverride`
+  returns are inside a lambda and are fine.
+- **A2/A3:** see `addCar` above; tests remove and add for Other, MyBot, HostBot and Mine, and refuse another kind
+  before any change (active and removed slots).
+- **A4:** memory finding and role save/restore are described under `addCar`/Roles at load above. Tests check the
+  shared controller (pad port -1), all seven AI records whole, saved driver/AI record restoration on bot roles and
+  owner changes, and Mine's restored loaded role.
+- **A5:** `aiUpdateInputs` (0x1014a0, hooked) copies the 18 input bytes from `setCarInputs` for a `HostBot` and
+  skips the original; state 2, the AI record and the AI list place stay. MyBot still runs the game's AI; switching
+  HostBot -> MyBot -> Other is tested.
+- **A6:** `startMatch` drives the load and `endMatch` returns to the MULTIPLAYER page (see `startMatch`/`endMatch`
+  above). Tests check the shell settings, `exitUi`/`playLegalMovies`, cancel before the load, stop during the load,
+  the reason 3 return mid-race, `backFromGame`, and `uiFilmClutter` forcing screen 2 once. No car/level selection,
+  no second controller wait and no legal movies are done by `startMatch` itself.
+- **A7:** START and lost-pad menu callback, swallowed returns/health check, and the focus hook are described under
+  `setMenuCallback` above. Tests check the callback on START, the swallowed reasons 1, 2 and 6, the health check,
+  `shellSetPlayerThatPaused`, one callback per lost sequence and the normal behavior again outside a match. The
+  window focus part was compiled (full build) but not tried in a running window.
+- **A8:** `setHold` is described above. Tests check hold on from `startMatch`, skipped `vehicleUpdate`,
+  `UpdateWeapons` and `gameResolveCollisions`, queued Fire dropped, `placeCar` working while held, release with
+  `setHold(false)`, and `setHold` refused outside a match (including after `endMatch`).
+- **B1:** Darkside's ram/explosion branch gives `Cause::Ram` to every 10-damage hit in the step and runs the 15
+  damage / 87 radius blast only once per step (`blastStep == ruleStep`). The test sends two hits in one step: both
+  get cause Ram, the target takes 10 + 10 + 15, the second car takes 15 once.
+- **B2:** `setCarOwner` to MyBot or HostBot sets `g_remote` false through the role path; tested with the combo
+  skip hook (the skip no longer happens after the owner change).
+- **B3:** the test removes, adds, hits, drives (inputs / AI) and shoots (`fireWeapon`) with entry 1 as a player car
+  (Other) and entry 2 as a bot (MyBot).
+- **B4:** `endMatch` still forgets all callbacks; this is required by `net/` and is written down above. The test
+  sets a menu callback and a before-step callback, ends the match, and checks both are gone.
+- **C:** the `TMB_TEST_MATCH=1` path is kept working: `testR4C` checks `SelectAICars`'s shell settings, the
+  `InitPlayers` remote cars 1 to 7 (shared idle controller, interactive ids, no camera/HUD/pad), the emptied AI
+  list, whole AI records and `setCarInputs`. The expected behavior is listed under Test match above.
 
 ## State
 
-Review 3 (A0, A/B, C, D) and the earlier review 2 work were only compiled and checked with the Python unit tests
-(37 tests, 1 skipped) plus a syntax-only compile of `net/bridge.cpp`; none of it was tried in a running game.
-`TMB_NET_HOOKS 2` is left out because `addCar` model loading has the limit recorded above, so the bridge compiles with
-`TMB_NET_HOOKS 1` and refuses a match; the D runtime hooks and API are tested directly by `test_net_hooks.py`. Ark
-starts the game, the launcher and the emulators. `tests/test_port_original.py` checks A0 and
-`tests/test_net_hooks.py` compiles the real hooks against a small memory block and stand-in originals for A1-A6
-and D; the tests do not run the game.
+Review 3 (A0, A/B, C, D), REVIEW_4 (A, B, C) and the earlier review 2 work were compiled and checked with the
+Python unit tests plus a full CMake build and a syntax-only compile of `net/bridge.cpp` with `TMB_NET_HOOKS 2`;
+none of it was tried in a running game. `TMB_NET_HOOKS 2` is set in the header, so the bridge compiles with
+`TMB_NET_HOOKS 2` and `Bridge::complete()` is true. Ark starts the game, the launcher and the emulators.
+`tests/test_port_original.py` checks A0 and `tests/test_net_hooks.py` compiles the real hooks against a small
+memory block and stand-in originals for A1-A6, D, REVIEW_4 A1-A8, B1-B4 and C; the tests do not run the game.
 
 | Part | Commit | Tested in running game | Only compiled / unit-tested |
 |---|---|---|---|
@@ -488,6 +576,7 @@ and D; the tests do not run the game.
 | Review 3 audit fixes (entry/slot map for sparse rosters, removeCar AI/count/tag cleanup, addCar bot list restore, D6 refusal return 0, sparse + D6 tests) | `0b21cab` | No | Yes (hook test and build) |
 | Review 3 D showRelic particle visual (state/part scaling, 12-step refresh, hidden/killed states, stale/start/end cleanup, test) | `a932e1e` | No | Yes (hook test and build) |
 | Review 3 D audit fixes (drop relic particle handles on level load, ignore handle 0 which `particleKillFx` ignores, shared hide/reset helpers and named constants, expanded visual lifecycle tests, docs add preload limits) | `b53690d` | No | Yes (hook test and build) |
+| Review 4 A and B fixes and `TMB_NET_HOOKS 2` (D6 returns to ra, addCar interactive id/kind check, saved roles and shared idle controller, HostBot inputs, startMatch load and endMatch return, menu callback and swallowed ends, focus hook, setHold, Darkside second hit cause, tests) | `ef27e10` | No | Yes (hook test and build; bridge.cpp syntax-only with `TMB_NET_HOOKS 2`) |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
