@@ -434,6 +434,7 @@ TMB_ROUTINE(0x199b30, "uiSetScreen__Fv", calls, none)
     sdata->select = 0;
     call.close64(0x10, {{ra, 0}});
 }
+TMB_PORT_ORIGINAL(0x199b30);
 TMB_RESUMES(0x199b30, 0x199b84u);
 
 // void uiSetPov(int point, bool other): the camera to a point of pov_x / pov_y / pov_z (setPov, tail-jumped to):
@@ -3163,6 +3164,7 @@ TMB_ROUTINE(0x195408, "uiGameModes_MP__Fv", calls, none)
     }
     finish();
 }
+TMB_PORT_ORIGINAL(0x195408);
 TMB_RESUMES(0x195408, 0x19542cu, 0x195434u, 0x19544cu, 0x195474u, 0x195484u, 0x195494u, 0x1954a4u, 0x195578u);
 TMB_WAITS(0x195408);
 // void levelLoadCharBlurb(int level, int page, float x): the story level's character blurb on the loading screen.

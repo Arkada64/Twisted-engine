@@ -582,6 +582,7 @@ counted:
     call.close64(0x20, {{ra, 0x10}, {s0, 0}});
     call.jumpGuest(kClearTaken);
 }
+TMB_PORT_ORIGINAL(0x108bb0);
 TMB_RESUMES(0x108bb0, 0x108bc8u, 0x108bf8u, 0x108c44u);
 
 // int AttractorPoints::attractGetClosestPoint(_fvector *point): attractGetClosestPointInGroup(point, -1).
@@ -1965,6 +1966,7 @@ mark:
     }
     return finish();
 }
+TMB_PORT_ORIGINAL(0x109430);
 TMB_RESUMES(0x109430, 0x1094d0u, 0x1094e8u);
 
 // int AttractorPoints::attractGetClosestStartPoint(_fvector *point): the free start point (start list +4, 4-byte

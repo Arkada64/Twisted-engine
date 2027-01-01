@@ -347,6 +347,7 @@ TMB_ROUTINE(0x1dbbf0, "mathfManhatDist2D__FP8_fvectorT0", leaf, f0)
         }
     }
 }
+TMB_PORT_ORIGINAL(0x1dbbf0);
 
 // void mathfMulMatrix(float (*product)[3], float (*lhs)[3], float (*rhs)[3]): dst = a b, row by row (v1 the row, then
 // b's column; a3 a's row; v0 dst's element; t0 the columns left; t1 the next row).
@@ -1807,6 +1808,7 @@ TMB_ROUTINE(0x1dc248, "mathfRand__Fii", calls, v0)
     call.leave(v0, randomInt);
     call.close64(0x10, {{ra, 0}});
 }
+TMB_PORT_ORIGINAL(0x1dc248);
 TMB_RESUMES(0x1dc248, 0x1dc290u);
 
 // void mathfRotationFromPointToPoint(_fvector *angles, _fvector *from, _fvector *to): the angles pointing from one

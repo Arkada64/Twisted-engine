@@ -1520,6 +1520,7 @@ TMB_ROUTINE(0x15ea48, "SelectAICars__5Shell", calls, none)
     }
     call.close64(0x20, {{ra, 0x10}, {s0, 0}});
 }
+TMB_PORT_ORIGINAL(0x15ea48);
 TMB_RESUMES(0x15ea48, 0x15eb30u);
 // void Shell::formatFilename(char *out, const char *dir, const char *name, const char *ext): out = sprintf of the
 // format "\%s\%s.%s;1" (0x4e80c0, copied to sp with its 20 bytes after cleared by memset) with dir, name and ext, then
@@ -5968,6 +5969,7 @@ toFodder:
 fodder:
     return finish();
 }
+TMB_PORT_ORIGINAL(0x15eeb0);
 TMB_RESUMES(0x15eeb0, 0x15ef00u, 0x15ef28u, 0x15ef78u, 0x15ef90u, 0x15f000u, 0x15f030u, 0x15f050u, 0x15f0c0u, 0x15f0d8u, 0x15f158u, 0x15f178u, 0x15f1a8u);
 TMB_WAITS(0x15eeb0);
 

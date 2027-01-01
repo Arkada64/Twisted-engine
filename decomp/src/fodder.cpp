@@ -1397,6 +1397,7 @@ TMB_ROUTINE(0x12b418, "fodderRespawn__7Vehicle", calls, none)
     }
     close();
 }
+TMB_PORT_ORIGINAL(0x12b418);
 TMB_RESUMES(0x12b418, 0x12b45cu, 0x12b4b0u, 0x12b4c8u, 0x12b520u, 0x12b528u, 0x12b538u);
 TMB_WAITS(0x12b418);
 // void Vehicle::fodderInit(void): a traffic car: +0x580 = 3, vehicleInit(this), +0x1a44 = +0x2090 = 0, then places it on

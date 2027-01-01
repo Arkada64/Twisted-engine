@@ -243,6 +243,7 @@ TMB_ROUTINE(0x1c4e70, "hdPntSphereTest__FP8_fvectorT0P9_hdResultUi", calls, none
     call.close64(0x10, {{ra, 0}});
     call.jumpGuest(kHier);
 }
+TMB_PORT_ORIGINAL(0x1c4e70);
 TMB_RESUMES(0x1c4e70, 0x1c4eb4u);
 TMB_WAITS(0x1c4e70);
 

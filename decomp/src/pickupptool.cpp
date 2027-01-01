@@ -165,5 +165,6 @@ afterRead:
     call.leave(sp, call.sp() + 0xa0);
     return;
 }
+TMB_PORT_ORIGINAL(0x1565d8);
 TMB_RESUMES(0x1565d8, 0x1565fcu, 0x156624u, 0x156630u, 0x156658u, 0x156680u, 0x1566ccu);
 TMB_WAITS(0x1565d8);
