@@ -106,6 +106,10 @@ namespace tmb::net
     bool setCarOwner(int car, Owner owner);
     Owner getCarOwner(int car); // Owner::None if car is invalid
 
+    // Relic side table (PICKUPS.md). relic is -1 (none) or 0..11. The effects are applied only while online.
+    bool setRelic(int car, int relic);
+    int getRelic(int car); // -1 if none or car is invalid
+
     // Events. setEventCallback runs on the game thread when the event happens; pollEvent takes the oldest queued
     // event without a callback. Without a callback up to 256 events are kept, oldest dropped first.
     void setEventCallback(std::function<void(const Event &)> callback);
@@ -143,4 +147,6 @@ namespace tmb::net
     void onRuleStepEnd(uint8_t *rdram, uint32_t game);
     // Internal: called at the top of TheGame::Update with the live game context, for queued actions.
     void onGameUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    // Internal: called after the rules switch's vehicleInitDynamics override.
+    void onVehicleInitDynamics(uint8_t *rdram, uint32_t vehicle);
 }

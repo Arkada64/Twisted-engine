@@ -32,7 +32,8 @@ namespace tmb::net
                            kChangePickupType = 0x00155a68u, kGameGetStartPoint = 0x00133ed8u,
                            kFodderRespawn = 0x0012b418u, kVehicleInit = 0x001a3ef8u,
                            kVehicleSetToPosition = 0x001a3c68u, kDispatchHit = 0x00142d98u,
-                           kGetLockOn = 0x0014ba40u, kUpdateSpecial = 0x0014dae0u;
+                           kGetLockOn = 0x0014ba40u, kUpdateSpecial = 0x0014dae0u,
+                           kVehicleResetStrength = 0x001aee40u, kSetCarOnFire = 0x001b0560u;
         constexpr uint32_t kShellPointer = 0x004fad28u;
         constexpr uint32_t kShellPlayerCar = 0x0019da4u, kShellAiCar = 0x0019db4u, kShellNumPlayers = 0x001a360u,
                            kShellNumAiCars = 0x001a368u;
@@ -49,7 +50,9 @@ namespace tmb::net
                            kCsYaw = 0x68u, kLauncherWeapon = 0x2140u, kFlag218c = 0x218cu, kEnergy = 0x2214u,
                            kEnergyMax = 0x2218u, kWeaponVariant = 0x2238u, kWeaponAmmo = 0x22c4u, kSpecialActive = 0x23bcu,
                            kSpecialTimer = 0x23c0u, kSpecialShotDelay = 0x21d8u, kSpecialTarget = 0x2434u,
-                           kChargerCharge = 0x220cu, kChargerChargeMax = 0x2210u, kFlag49e = 0x49eu;
+                           kSpecialRechargeTimer = 0x23b4u, kSpecialRechargeMax = 0x23b8u,
+                           kChargerCharge = 0x220cu, kChargerChargeMax = 0x2210u, kMegaGuns = 0x2234u,
+                           kShadowCs = 0x201cu, kFlag49e = 0x49eu;
         constexpr uint32_t kPickupSlots = 0x44u, kPickupSlotStride = 0xcu, kPickupSlotCount = 0x2158u,
                            kPickupSlotSuppressed = 0u, kPickupSlotKind = 4u, kPickupSlotCs = 8u;
         constexpr uint32_t kWeaponPool = 0xa0u, kWeaponStride = 0x1c0u, kWeaponCount = 100u;
@@ -90,6 +93,9 @@ namespace tmb::net
             uint32_t blastStep = 0u;
         };
         OnlineSpecial g_special[kCarLimit];
+        int8_t g_relic[kCarLimit] = {-1, -1, -1, -1, -1, -1, -1, -1};
+        float g_relicBaseMax[kCarLimit] = {};
+        bool g_assassinHidden[kCarLimit] = {};
 
         struct Pending
         {
@@ -266,6 +272,10 @@ namespace tmb::net
             {
                 g_remote[i] = false;
                 g_owner[i] = Owner::None;
+                g_relic[i] = -1;
+                g_relicBaseMax[i] = 0.0f;
+                g_assassinHidden[i] = false;
+                g_special[i] = OnlineSpecial{};
                 std::memset(g_testInputs[i], 0, kInputCount);
             }
             const uint32_t playerVehicle = word(rdram, game + kPlayerVehicles);
@@ -314,6 +324,10 @@ namespace tmb::net
                 {
                     g_remote[i] = false;
                     g_owner[i] = Owner::None;
+                    g_relic[i] = -1;
+                    g_relicBaseMax[i] = 0.0f;
+                    g_assassinHidden[i] = false;
+                    g_special[i] = OnlineSpecial{};
                     std::memset(g_testInputs[i], 0, kInputCount);
                 }
             }
@@ -404,6 +418,9 @@ namespace tmb::net
             return true;
         }
 
+        int maxMachineGunAmmo(int car);
+        int maxMissileAmmo(int car);
+
         // Online-only shot changes: Roadkill's damage table and charge rule, Outlaw's ten-shot cap.
         bool adjustShotOnlineLocked(uint8_t *rdram, uint32_t w, Event &e)
         {
@@ -474,16 +491,18 @@ namespace tmb::net
                 const uint32_t vehicle = carAddress(i);
                 if (vehicle == 0u || word(g_rdram, vehicle + kKind) == 0u)
                     continue;
-                if (word(g_rdram, vehicle + kWeaponAmmo) > 60u)
-                    setWord(g_rdram, vehicle + kWeaponAmmo, 60u);
+                const uint32_t mgCap = static_cast<uint32_t>(maxMachineGunAmmo(i));
+                const uint32_t missileCap = static_cast<uint32_t>(maxMissileAmmo(i));
+                if (word(g_rdram, vehicle + kWeaponAmmo) > mgCap)
+                    setWord(g_rdram, vehicle + kWeaponAmmo, mgCap);
                 uint32_t total = 0u;
                 for (int s = 1; s <= 8; ++s)
                     total += word(g_rdram, vehicle + kWeaponAmmo + 4u * static_cast<uint32_t>(s));
-                for (int s = 8; s >= 1 && total > 30u; --s)
+                for (int s = 8; s >= 1 && total > missileCap; --s)
                 {
                     const uint32_t at = vehicle + kWeaponAmmo + 4u * static_cast<uint32_t>(s);
                     const uint32_t have = word(g_rdram, at);
-                    const uint32_t cut = std::min(have, total - 30u);
+                    const uint32_t cut = std::min(have, total - missileCap);
                     if (cut > 0u)
                     {
                         setWord(g_rdram, at, have - cut);
@@ -534,6 +553,131 @@ namespace tmb::net
                     setWord(g_rdram, vehicle + kSpecialTimer, remaining);
                 }
                 ++s.elapsed;
+            }
+        }
+
+        void reapplyRestorationLocked(int car, bool fresh)
+        {
+            const uint32_t vehicle = carAddress(car);
+            if (vehicle == 0u || g_rdram == nullptr)
+                return;
+            float base = g_relicBaseMax[car];
+            if (base <= 0.0f)
+            {
+                const float current = flt(g_rdram, vehicle + kMaxHealth);
+                base = current > 0.0f ? current : 100.0f;
+                g_relicBaseMax[car] = base;
+            }
+            const float doubled = base * 2.0f;
+            setFlt(g_rdram, vehicle + kMaxHealth, doubled);
+            float health = flt(g_rdram, vehicle + kHealth);
+            if (fresh && health <= base + 0.01f)
+                health = doubled;
+            setFlt(g_rdram, vehicle + kHealth, std::min(doubled, std::max(0.0f, health)));
+        }
+
+        void applyRelicLocked(int car, int relic)
+        {
+            if (car < 0 || car >= kCarLimit)
+                return;
+            const int old = g_relic[car];
+            if (old == relic)
+                return;
+            g_relic[car] = static_cast<int8_t>(relic);
+            if (!tmb::rules::online())
+                return;
+            const uint32_t vehicle = carAddress(car);
+            if (vehicle == 0u)
+                return;
+            if (old == 6 && relic != 6)
+            {
+                const float base = g_relicBaseMax[car] > 0.0f ? g_relicBaseMax[car] : flt(g_rdram, vehicle + kMaxHealth) * 0.5f;
+                const float health = flt(g_rdram, vehicle + kHealth) * 0.5f;
+                setFlt(g_rdram, vehicle + kMaxHealth, base);
+                setFlt(g_rdram, vehicle + kHealth, std::min(base, std::max(0.0f, health)));
+                g_relicBaseMax[car] = 0.0f;
+            }
+            else if (old != 6 && relic == 6)
+            {
+                const float base = flt(g_rdram, vehicle + kMaxHealth);
+                const float useBase = base > 0.0f ? base : 100.0f;
+                g_relicBaseMax[car] = useBase;
+                const float doubled = useBase * 2.0f;
+                setFlt(g_rdram, vehicle + kMaxHealth, doubled);
+                const float health = flt(g_rdram, vehicle + kHealth) * 2.0f;
+                setFlt(g_rdram, vehicle + kHealth, std::min(doubled, std::max(0.0f, health)));
+            }
+            if (old == 7 && relic != 7)
+                setWord(g_rdram, vehicle + kMegaGuns, 0u);
+            if (relic == 7)
+                setWord(g_rdram, vehicle + kMegaGuns, 1u);
+            if (g_assassinHidden[car] && relic != 9)
+            {
+                const uint32_t cs = word(g_rdram, vehicle + kCs);
+                const uint32_t shadow = word(g_rdram, vehicle + kShadowCs);
+                if (cs != 0u)
+                    setByte(g_rdram, cs + 0xcu, 1u);
+                if (shadow != 0u)
+                    setByte(g_rdram, shadow + 0xcu, 1u);
+                g_assassinHidden[car] = false;
+            }
+        }
+
+        // Per fixed step online: relic effects that are not tied to a single hit (Restoration regen, Mega Guns,
+        // Assassin visibility, Special Regen turbo and recharge).
+        void updateRelicsLocked()
+        {
+            if (g_rdram == nullptr || g_game == 0u)
+                return;
+            for (int i = 0; i < kCarLimit; ++i)
+            {
+                const uint32_t vehicle = carAddress(i);
+                if (vehicle == 0u)
+                    continue;
+                const int relic = g_relic[i];
+                if (relic < 0)
+                    continue;
+                const bool dead = byte(g_rdram, vehicle + kDead) != 0u;
+                const bool standing = std::fabs(flt(g_rdram, vehicle + kSpeed)) < 0.05f;
+                if (relic == 6 && !dead)
+                {
+                    const float base = g_relicBaseMax[i];
+                    if (base > 0.0f && std::fabs(flt(g_rdram, vehicle + kMaxHealth) - base * 2.0f) > 0.01f)
+                        reapplyRestorationLocked(i, false);
+                    const float maxHealth = flt(g_rdram, vehicle + kMaxHealth);
+                    const float health = flt(g_rdram, vehicle + kHealth);
+                    const float rate = standing ? 0.00015f : 0.000075f;
+                    if (health > 0.0f && health < maxHealth)
+                        setFlt(g_rdram, vehicle + kHealth, std::min(maxHealth, health + rate * maxHealth));
+                }
+                else if (relic == 7)
+                {
+                    setWord(g_rdram, vehicle + kMegaGuns, 1u);
+                }
+                else if (relic == 9)
+                {
+                    const bool hide = !dead && standing;
+                    if (hide != g_assassinHidden[i])
+                    {
+                        const uint32_t cs = word(g_rdram, vehicle + kCs);
+                        const uint32_t shadow = word(g_rdram, vehicle + kShadowCs);
+                        if (cs != 0u)
+                            setByte(g_rdram, cs + 0xcu, hide ? 0u : 1u);
+                        if (shadow != 0u)
+                            setByte(g_rdram, shadow + 0xcu, hide ? 0u : 1u);
+                        g_assassinHidden[i] = hide;
+                    }
+                }
+                if (relic == 10 && !dead)
+                {
+                    const float turbo = flt(g_rdram, vehicle + kTurbo);
+                    if (turbo < 100.0f)
+                        setFlt(g_rdram, vehicle + kTurbo, std::min(100.0f, turbo + (standing ? 0.02f : 0.01f)));
+                    const uint32_t timer = word(g_rdram, vehicle + kSpecialRechargeTimer);
+                    const uint32_t maxTimer = word(g_rdram, vehicle + kSpecialRechargeMax);
+                    if (maxTimer > 0u && timer < maxTimer)
+                        setWord(g_rdram, vehicle + kSpecialRechargeTimer, std::min(maxTimer, timer + 1u));
+                }
             }
         }
 
@@ -624,7 +768,7 @@ namespace tmb::net
             }
         }
 
-        // Crazy 8's online lock-on cone is 55 degrees (retail 45).
+        // Crazy 8's online lock-on cone is 55 degrees (retail 45). Evade and Assassin remove the lock-on at range.
         void getLockOnOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             if (tmb::rules::online())
@@ -637,6 +781,42 @@ namespace tmb::net
                     ctx->f[12] = 55.0f;
             }
             tmb::original(GetLockOn__8LauncherP7VehiclePP7VehiclePP8_fvectorf_0x14ba40, rdram, ctx, runtime);
+            if (tmb::rules::online())
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                const uint32_t outCell = getRegU32(ctx, 6);
+                if (outCell != 0u && g_game != 0u)
+                {
+                    const uint32_t targetVehicle = word(rdram, outCell);
+                    const int target = carIndex(rdram, g_game, targetVehicle);
+                    if (target >= 0)
+                    {
+                        const int tr = g_relic[target];
+                        const uint32_t self = getRegU32(ctx, 5);
+                        const int shooter = carIndex(rdram, g_game, self);
+                        const int ar = shooter >= 0 ? g_relic[shooter] : -1;
+                        float dist = 0.0f;
+                        if (self != 0u && targetVehicle != 0u)
+                        {
+                            const float dx = flt(rdram, self + kPosition) - flt(rdram, targetVehicle + kPosition);
+                            const float dy = flt(rdram, self + kPosition + 4u) - flt(rdram, targetVehicle + kPosition + 4u);
+                            const float dz = flt(rdram, self + kPosition + 8u) - flt(rdram, targetVehicle + kPosition + 8u);
+                            dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+                        }
+                        bool block = false;
+                        if (tr == 2 && ar != 4 && dist > 200.0f)
+                            block = true; // Evade: no lock-on beyond 150..300; 200 is used here
+                        if (tr == 9 && dist > 300.0f)
+                            block = true; // Assassin: no lock-on beyond 300
+                        if (block)
+                        {
+                            setWord(rdram, outCell, 0u);
+                            SET_GPR_U32(ctx, 2, 0u);
+                        }
+                    }
+                }
+            }
         }
 
         // Shot event and before-shot callback at Weapons::CreateWeapon (TheGame::CreateWeapon tail-jumps here).
@@ -731,6 +911,12 @@ namespace tmb::net
                             else if (kind == 0x1a0u)
                                 damage *= 0.5f; // Darkside's special
                         }
+                        const int victimRelic = g_relic[victimIndex];
+                        const int attackerRelic = attackerIndex >= 0 ? g_relic[attackerIndex] : -1;
+                        if (attackerRelic == 0 && attackerIndex != victimIndex) // Slayer: damage given x2
+                            damage *= 2.0f;
+                        if (victimRelic == 1) // Defiance: damage taken x0.42
+                            damage *= 0.42f;
                     }
                     if (g_damageCallback)
                     {
@@ -748,11 +934,61 @@ namespace tmb::net
                 const float after = flt(rdram, victim + kHealth);
                 if (after < before)
                 {
+                    const float dealt = before - after;
+                    if (tmb::rules::online())
+                    {
+                        if (attackerIndex >= 0 && attackerIndex < kCarLimit && attackerIndex != victimIndex)
+                        {
+                            const int aRelic = g_relic[attackerIndex];
+                            if (aRelic == 8) // Parasite: 70% of damage given comes back as health
+                            {
+                                const uint32_t av = carAddress(attackerIndex);
+                                if (av != 0u && byte(rdram, av + kDead) == 0u)
+                                {
+                                    const float mh = flt(rdram, av + kMaxHealth);
+                                    const float ah = flt(rdram, av + kHealth);
+                                    if (ah > 0.0f && ah < mh)
+                                        setFlt(rdram, av + kHealth, std::min(mh, ah + 0.7f * dealt));
+                                }
+                            }
+                            if (aRelic == 4 && g_relic[victimIndex] >= 0) // Relic Buster knocks the relic off
+                                applyRelicLocked(victimIndex, -1);
+                            if (aRelic == 11 && byte(rdram, victim + kDead) == 0u && g_relic[victimIndex] != 1)
+                            {
+                                R5900Context fire = *ctx;
+                                SET_GPR_U32(&fire, 4, victim);
+                                tmb::original(SetCarOnFire__7Vehicle_0x1b0560, rdram, &fire, runtime);
+                            }
+                        }
+                        if (g_relic[victimIndex] == 3 && attackerIndex >= 0 && attackerIndex < kCarLimit &&
+                            attackerIndex != victimIndex && byte(rdram, victim + kShieldUp) != 0u)
+                        {
+                            const uint32_t av = carAddress(attackerIndex);
+                            if (av != 0u)
+                            {
+                                const float ah = flt(rdram, av + kHealth);
+                                const float reflected = std::min(ah, dealt);
+                                if (reflected > 0.0f)
+                                {
+                                    setFlt(rdram, av + kHealth, std::max(0.0f, ah - reflected));
+                                    Event back;
+                                    back.type = EventType::Damage;
+                                    back.car = attackerIndex;
+                                    back.other = victimIndex;
+                                    back.value = reflected;
+                                    back.x = flt(rdram, av + kPosition);
+                                    back.y = flt(rdram, av + kPosition + 4u);
+                                    back.z = flt(rdram, av + kPosition + 8u);
+                                    emitLocked(back);
+                                }
+                            }
+                        }
+                    }
                     Event e;
                     e.type = EventType::Damage;
                     e.car = victimIndex;
                     e.other = attackerIndex;
-                    e.value = before - after;
+                    e.value = dealt;
                     e.x = x;
                     e.y = y;
                     e.z = z;
@@ -786,6 +1022,8 @@ namespace tmb::net
             tmb::original(vehicleBlowUpCar__7Vehicle_0x1ae2f0, rdram, ctx, runtime);
             if (car >= 0)
             {
+                if (g_relic[car] >= 0)
+                    applyRelicLocked(car, -1);
                 Event e;
                 e.type = EventType::Death;
                 e.car = car;
@@ -937,8 +1175,14 @@ namespace tmb::net
             return slot >= 0 && slot <= 8 ? slot : -1;
         }
 
-        int maxMachineGunAmmo() { return 60; }
-        int maxMissileAmmo() { return 30; }
+        int maxMachineGunAmmo(int car)
+        {
+            return car >= 0 && car < kCarLimit && g_relic[car] == 5 ? 120 : 60;
+        }
+        int maxMissileAmmo(int car)
+        {
+            return car >= 0 && car < kCarLimit && g_relic[car] == 5 ? 45 : 30;
+        }
 
         // Give a pickup's contents directly (PICKUPS.md). Full health (17) stands in for the map pickup.
         bool givePickupLocked(int car, int kind)
@@ -948,13 +1192,14 @@ namespace tmb::net
             const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
             if (word(g_rdram, vehicle + kDead) != 0u)
                 return false;
-            const int amount = pickupCountFor(g_rdram, kind);
+            const int amount = pickupCountFor(g_rdram, kind) *
+                               ((g_relic[car] == 5 && kind != 17 && tmb::rules::online()) ? 2 : 1);
             switch (kind)
             {
             case 0:
             {
                 const int old = static_cast<int>(word(g_rdram, vehicle + kWeaponAmmo));
-                const int next = std::min(maxMachineGunAmmo(), old + amount);
+                const int next = std::min(maxMachineGunAmmo(car), old + amount);
                 setWord(g_rdram, vehicle + kWeaponAmmo, static_cast<uint32_t>(std::max(0, next)));
                 return true;
             }
@@ -975,7 +1220,7 @@ namespace tmb::net
                 const int slot = pickupWeaponSlot(g_rdram, kind);
                 if (slot < 1 || slot > 8)
                     return false;
-                const int room = maxMissileAmmo() - total;
+                const int room = maxMissileAmmo(car) - total;
                 if (room <= 0)
                     return false;
                 const int add = std::min(amount, room);
@@ -1385,6 +1630,34 @@ namespace tmb::net
         return g_owner[car];
     }
 
+    bool setRelic(int car, int relic)
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit || relic < -1 || relic > 11)
+            return false;
+        applyRelicLocked(car, relic);
+        return true;
+    }
+
+    int getRelic(int car)
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
+            return -1;
+        return g_relic[car];
+    }
+
+    void onVehicleInitDynamics(uint8_t *rdram, uint32_t vehicle)
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        g_rdram = rdram;
+        if (!tmb::rules::online() || g_game == 0u)
+            return;
+        const int car = carIndex(rdram, g_game, vehicle);
+        if (car >= 0 && g_relic[car] == 6)
+            reapplyRestorationLocked(car, true);
+    }
+
     void setEventCallback(std::function<void(const Event &)> callback)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
@@ -1556,6 +1829,35 @@ namespace tmb::net
         return g_ruleStep;
     }
 
+    void vehicleResetStrengthOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        tmb::original(vehicleResetStrength__7Vehicle_0x1aee40, rdram, ctx, runtime);
+        if (!tmb::rules::online())
+            return;
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        g_rdram = rdram;
+        const int car = carIndex(rdram, g_game, getRegU32(ctx, 4));
+        if (car >= 0 && g_relic[car] == 6)
+            reapplyRestorationLocked(car, true);
+    }
+
+    // Defiance: the car cannot be set on fire.
+    void setCarOnFireOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (tmb::rules::online())
+        {
+            std::lock_guard<std::recursive_mutex> lock(g_mutex);
+            g_rdram = rdram;
+            const int car = carIndex(rdram, g_game, getRegU32(ctx, 4));
+            if (car >= 0 && g_relic[car] == 1)
+            {
+                ctx->pc = getRegU32(ctx, 31);
+                return;
+            }
+        }
+        tmb::original(SetCarOnFire__7Vehicle_0x1b0560, rdram, ctx, runtime);
+    }
+
     void install(tmb::Registry &runtime)
     {
         const char *env = std::getenv("TMB_TEST_MATCH");
@@ -1576,6 +1878,8 @@ namespace tmb::net
         runtime.registerFunction(kDispatchHit, &dispatchHitOverride);
         runtime.registerFunction(kUpdateSpecial, &updateSpecialOverride);
         runtime.registerFunction(kGetLockOn, &getLockOnOverride);
+        runtime.registerFunction(kVehicleResetStrength, &vehicleResetStrengthOverride);
+        runtime.registerFunction(kSetCarOnFire, &setCarOnFireOverride);
     }
 
     void onRuleStep(uint8_t *rdram, uint32_t game)
@@ -1589,6 +1893,7 @@ namespace tmb::net
         {
             enforceOnlineAmmoCapsLocked();
             updateOnlineSpecialsLocked();
+            updateRelicsLocked();
         }
         if (g_beforeStepCallback)
             g_beforeStepCallback(g_ruleStep);

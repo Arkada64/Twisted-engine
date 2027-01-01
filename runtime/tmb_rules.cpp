@@ -7,6 +7,7 @@
 // +0x3f4 health), then the per-frame derived values vehicleRecomputeDeltas would make from them are written too.
 #include "tmb_rules.h"
 #include "tmb_native_blocks.h"
+#include "tmb_net_hooks.h"
 #include "tmb_original.h"
 
 #include <atomic>
@@ -158,7 +159,10 @@ namespace tmb::rules
             const uint32_t vehicle = getRegU32(ctx, 4);
             tmb::original(vehicleInitDynamics__7Vehicle_0x1a4238, rdram, ctx, runtime);
             if (g_online.load(std::memory_order_relaxed) && vehicle != 0u)
+            {
                 applyCar(rdram, vehicle);
+                tmb::net::onVehicleInitDynamics(rdram, vehicle);
+            }
         }
     }
 

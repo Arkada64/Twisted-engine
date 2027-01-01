@@ -222,9 +222,36 @@ All of these run only when `tmb::rules::online()` is true; offline modes keep re
   game's special routine and was not patched); Darkside's blast uses the game's normal hit size, does not set an
   explicit 87 radius and does not throw the other car up; Darkside's blast is triggered from `DispatchHit` only.
 
+## Relics (section 5)
+
+Effects run only while `tmb::rules::online()` is true; the side table is kept in all modes and is cleared when the
+match loads and when a car blows up. One relic per car.
+
+```cpp
+bool setRelic(int car, int relic); // -1 none, or 0..11; false for an invalid car/relic or no game
+int getRelic(int car);            // -1 none or invalid car
+```
+
+| No. | Name | Implemented effect |
+|---|---|---|
+| 0 | Slayer | damage given x2 |
+| 1 | Defiance | damage taken x0.42; `SetCarOnFire` is skipped for this car |
+| 2 | Evade | `GetLockOn` target cleared beyond 200 units (PICKUPS says 150..300); Relic Buster sees through it |
+| 3 | Backlash | a hit on a car with its shield up sends the same damage back to the shooter |
+| 4 | Relic Buster | a hit clears the victim's relic; sees through Evade |
+| 5 | Demolition | ammo caps 120 / 45 and pickup amounts doubled (except full health 17) |
+| 6 | Restoration | max health and health x2 while held, x0.5 and cap restored when lost; heals 0.00015 x max (standing) or 0.000075 x max (moving) per step; re-applied after `vehicleInitDynamics` and `vehicleResetStrength` |
+| 7 | Mega Guns | `Vehicle +0x2234` (`megaGunsCheat`) forced to 1; cleared when the relic is lost |
+| 8 | Parasite | 70 % of damage dealt is added to the attacker's health (clamped to max) |
+| 9 | Assassin | while standing still (speed under 0.05) the model cs and shadow cs draw byte is cleared; no lock-on beyond 300 |
+| 10 | Special Regen | turbo +0.02 (standing) or +0.01 (moving) per step up to 100; one extra `specialRechargeTimer` tick per step |
+| 11 | Blitzkrieg | hits set the victim on fire (unless it has Defiance); the 200 blast range is not changed (compiled-only gap) |
+
+Backlash and Parasite change health directly after `vehicleTakeHit`; they do not call the damage callback again.
+
 ## State
 
-Every game behaviour in sections 1 to 4 was only compiled and checked with the Python unit tests (35 tests, 1
+Every game behaviour in sections 1 to 5 was only compiled and checked with the Python unit tests (35 tests, 1
 skipped). None of it was tried in a running game; Ark starts the game, the launcher and the emulators.
 
 | Part | Commit | Tested in running game | Only compiled / unit-tested |
@@ -232,4 +259,5 @@ skipped). None of it was tried in a running game; Ark starts the game, the launc
 | 1 Test match, owners, remote slots | `9004d85` | No | Yes |
 | 2 Fixed steps, offline unchanged | `67bf360` | No (the one-minute offline step log was not run) | Yes |
 | 3 Hooks, actions, pickup control, weapon data | `7bce861` | No | Yes |
-| 4 Online balance extras | commit after `7bce861` (see git log) | No | Yes |
+| 4 Online balance extras | `33f16ef` | No | Yes |
+| 5 Relics | commit after `33f16ef` (see git log) | No | Yes |
