@@ -421,7 +421,9 @@ bool showRelic(int relic, int state, float x, float y, float z, float part);
   units above the relic, 12 for state 2 lying). The marker refreshes every 12 rule steps and on a state change;
   its scale follows state and part (appearing 0.35..1.0, lying 1.0, leaving pulses 0.55/0.90, vanishes
   1.0..0.15, flies 0.4..1.0). States 5 (away) and 6 (carried) kill the particle. A slot not called for 30 rule
-  steps, `startMatch` and `endMatch` also hide it; the kill runs on the next `onGameUpdate`. There is no retail
+  steps, `startMatch` and `endMatch` also hide it; the kill runs on the next `onGameUpdate`. A level load
+  (`initAfterDbLoad` / `initPlayers`) drops old handles without killing because `particleInit` resets the fx list.
+  `particleKillFx` ignores handle 0, so that handle is dropped and left to expire. There is no retail
   relic-pickup visual to drive, so this marker is an added effect, not a game effect.
 - `startVolley` writes a new salvo stamp (+0x2504) and clears the hit count (+0x2508). `startSpecial`/`endSpecial`
   set up or end another player's special: start sets active, timer start, phase/aim/fx and Sweet Tooth's armed
@@ -444,8 +446,12 @@ bool showRelic(int relic, int state, float x, float y, float z, float part);
 - **Known limit (why `TMB_NET_HOOKS 2` is left out):** `addCar` cannot load a car model for an entry that was
   empty at level load; such an entry returns false. The game only loads car `.NGP`, `.RTX` and `.TEX` files in
   `LoadLevelResTexture`, `LoadLevelTexture` and `LoadCarsDB` at level load, from the shell car lists written by
-  `startMatch`, and installs all of them together with `dbInitDb`, `texmResInit` and `texmInit`. There is no
-  per-car loader during a match. Adding a car later would need a new NGP pointer relocation
+  `startMatch`, and installs all of them together with `dbInitDb`, `texmResInit` and `texmInit`. Those car file
+  loops are gated on `commandLinePageCars` and read the shell lists (4 player cars + 10 AI cars; play mode 7
+  adds one round list). There is no per-car loader during a match. Preloading every car kind at level load is
+  not possible either: there are 15 kinds (0x20..0x1e0), more than the 4 + 10 shell entries, all car `.TEX`
+  files would have to fit at once in the fixed `0x1b7fff0` texture area filled by `texmInit`, and `dbInitDb`
+  relocates and parses every loaded NGP file. Adding a car later would need a new NGP pointer relocation
   (`dbsRelocateViaPtrListFile` uses the texture maxima of the file before it), new texture/resource upload and a
   new `Vehicle` record from `VehicleParse`; calling the level loaders again re-relocates the loaded DB and
   reloads all textures from the start. These hooks do not have a safe way to do that, and running-game checks
@@ -481,6 +487,7 @@ and D; the tests do not run the game.
 | Review 3 A/B/C/D fixes, exact D API and native hook tests | `83382e0` | No | Yes (hook test and build) |
 | Review 3 audit fixes (entry/slot map for sparse rosters, removeCar AI/count/tag cleanup, addCar bot list restore, D6 refusal return 0, sparse + D6 tests) | `0b21cab` | No | Yes (hook test and build) |
 | Review 3 D showRelic particle visual (state/part scaling, 12-step refresh, hidden/killed states, stale/start/end cleanup, test) | `a932e1e` | No | Yes (hook test and build) |
+| Review 3 D audit fixes (drop relic particle handles on level load, ignore handle 0 which `particleKillFx` ignores, shared hide/reset helpers and named constants, expanded visual lifecycle tests, docs add preload limits) | `b53690d` | No | Yes (hook test and build) |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
