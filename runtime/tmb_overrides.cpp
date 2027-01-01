@@ -697,20 +697,22 @@ namespace
         ctx->pc = getRegU32(ctx, 31);
     }
 
-    // TheGame::Update moves each car by its velocity times the vblank fields since the previous frame
-    // (timerGetFieldsLastFrame, copied to vehicle+0x20C8) and tests the collisions once, after the move. Built for
-    // 50 fps (one field per frame, two when the PS2 is overloaded), at the two to four fields of a slow host each
-    // step goes two to four times as far, and fast cars landing or hitting a slope go through the ground (bots fall
-    // under the arena until the game teleports them back). Run it once per field instead, the fields, update rate
-    // and frame time (weapons, debris) split over the steps, at most TMB_SUBSTEPS (default 4, 1 disables) steps.
-    // Update ends in a tail call and may be preempted, so each step returns through the dispatcher to
-    // kSubstepReturn (padding between two functions, never executed), which starts the next one.
+    // Match rules run in fixed 1/60 s steps (TMB Online's rate). The rule clock is an accumulator fed by the PC clock
+    // (not by drawn frames): each fixed step gives TheGame::Update one field at update rate 60 and 576000/60 = 9600
+    // timer tics (timerGetFrameTime's unit), so cars, weapons and debris all move 1/60 s at a time. Drawing can run
+    // faster or slower; only the number of elapsed fixed steps matters. Headless/checked runs take one fixed step
+    // per game update. Update ends in a tail call and may be preempted, so each step returns through the dispatcher
+    // to kSubstepReturn (padding between two functions, never executed), which starts the next one.
     constexpr uint32_t kTheGameUpdate = 0x0012FE28u;
     constexpr uint32_t kSubstepReturn = 0x0012FE24u;
     constexpr int32_t kFieldsLastFrameGpOffset = -0x2EF8;
     constexpr int32_t kUpdateRateGpOffset = -0x2EF4;
-    constexpr int32_t kFieldRateGpOffset = -0x2ED8; // fields per second (50)
-    int32_t g_maxSubsteps = 4;
+    constexpr int32_t kFieldRateGpOffset = -0x2ED8; // fields per second
+    constexpr int32_t kRuleRate = 60;
+    constexpr int32_t kRuleTicks = 9600; // 576000 timer tics a second / 60
+    int32_t g_maxSubsteps = 8; // most fixed steps caught up in one game frame
+    double g_ruleAccumulator = 0.0;
+    double g_lastRuleClock = -1.0;
 
     struct Substeps
     {
@@ -727,12 +729,9 @@ namespace
     void runSubstep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         Substeps &s = g_substeps;
-        const int32_t fields = s.step + 1 < s.steps ? 1 : s.totalFields - (s.steps - 1);
-        *gpGlobal(rdram, kFieldsLastFrameGpOffset) = fields;
-        *gpGlobal(rdram, kUpdateRateGpOffset) = std::max(1, *gpGlobal(rdram, kFieldRateGpOffset) / fields);
-        const int32_t ticks = static_cast<int32_t>(static_cast<int64_t>(s.totalTicks) * (s.step + 1) / s.steps) - s.ticksDone;
-        s.ticksDone += ticks;
-        *gpGlobal(rdram, kFrameTicksGpOffset) = ticks;
+        *gpGlobal(rdram, kFieldsLastFrameGpOffset) = 1;
+        *gpGlobal(rdram, kUpdateRateGpOffset) = kRuleRate;
+        *gpGlobal(rdram, kFrameTicksGpOffset) = kRuleTicks;
         SET_GPR_U32(ctx, 4, s.self);
         SET_GPR_U32(ctx, 31, kSubstepReturn);
         ctx->pc = kTheGameUpdate;
@@ -995,16 +994,34 @@ namespace
         if (s.steps == 0)
             g_vblanks.store(bozo::port::vblankCount(runtime), std::memory_order_relaxed);
         s.gp = getRegU32(ctx, 28);
-        const int32_t fields = *gpGlobal(rdram, kFieldsLastFrameGpOffset);
-        const int32_t steps = std::min(fields, g_maxSubsteps);
-        if (steps <= 1 || s.steps != 0)
+        int32_t steps = 1;
+        if (bozo::port::realTime(runtime) && !bozo::det::enabled())
         {
-            tmb::original(Update__7TheGame_0x12fe28, rdram, ctx, runtime);
-            return;
+            const double now = hitchClock();
+            if (g_lastRuleClock < 0.0)
+                g_lastRuleClock = now;
+            double elapsed = now - g_lastRuleClock;
+            g_lastRuleClock = now;
+            elapsed = std::clamp(elapsed, 0.0, 0.25);
+            g_ruleAccumulator += elapsed * static_cast<double>(kRuleRate);
+            steps = static_cast<int32_t>(std::floor(g_ruleAccumulator));
+            if (steps > g_maxSubsteps)
+            {
+                steps = g_maxSubsteps;
+                g_ruleAccumulator = 0.0;
+            }
+            else
+                g_ruleAccumulator -= static_cast<double>(steps);
+            if (steps <= 0)
+            {
+                // No 1/60 s rule step is due on this drawn frame.
+                ctx->pc = getRegU32(ctx, 31);
+                return;
+            }
         }
         s.step = 0;
         s.steps = steps;
-        s.totalFields = fields;
+        s.totalFields = *gpGlobal(rdram, kFieldsLastFrameGpOffset);
         s.totalRate = *gpGlobal(rdram, kUpdateRateGpOffset);
         s.totalTicks = *gpGlobal(rdram, kFrameTicksGpOffset);
         s.ticksDone = 0;
