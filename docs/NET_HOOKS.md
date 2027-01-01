@@ -380,11 +380,12 @@ All of these are online-only unless noted; offline keeps retail behaviour.
 ## Online match API (review 3 D)
 
 `runtime/tmb_net_hooks.h` declares the exact names, order and types below; `net/bridge.cpp` compiles against
-them (checked with a syntax-only g++ compile). **`#define TMB_NET_HOOKS 2` is set in the header** (after REVIEW_4 A
-and B): the bridge compiles with `TMB_NET_HOOKS 2`, `Bridge::complete()` is true, and `addCar` only has to bring a
-loaded car back because `net/` always gives `startMatch` all eight cars (owner `None` for cars not in the match;
-they load like the others and `net/` calls `removeCar` at the first step). `showRelic` stores its state and draws its
-particle visual. The runtime hooks and API are present and unit-tested; the game itself was not run.
+them (checked with a syntax-only g++ compile). **`TMB_NET_HOOKS` is 3 now** (REVIEW_6 part 3, see below); this section
+describes the Review 3/4 API that `TMB_NET_HOOKS 2` covered: the bridge compiles with `TMB_NET_HOOKS 3`,
+`Bridge::complete()` is true, and `addCar` only has to bring a loaded car back because `net/` always gives
+`startMatch` all eight cars (owner `None` for cars not in the match; they load like the others and `net/` calls
+`removeCar` at the first step). `showRelic` stores its state and draws its particle visual. The runtime hooks and API
+are present and unit-tested; the game itself was not run.
 
 ```cpp
 struct MatchCar { bool used = false; uint32_t kind = 0; Owner owner = Owner::None; };
@@ -498,7 +499,7 @@ bool showRelic(int relic, int state, float x, float y, float z, float part);
   `CreateWeapon` calls from Other/HostBot cars are dropped unless they are machine guns or come from
   `fireWeapon`; every refused `CreateWeapon` returns 0 in v0 (no stale pointer) and a refused shot frees its
   weapon record and hides its model. `Weapons::CreateWeapon` can be refused without harm for specials.
-- **Closed limit (review 4 open point):** `TMB_NET_HOOKS 2` is set. `net/` now always gives `startMatch` all eight
+- **Closed limit (review 4 open point):** `TMB_NET_HOOKS` is 3 now (2 closed this limit). `net/` always gives `startMatch` all eight
   cars with `used` = true; cars not in the match have owner `None`, load like the others, and `net/` calls
   `removeCar` for them at the first step. `addCar` only has to bring a loaded car back (and refuses another kind,
   A3). The game still only loads car `.NGP`, `.RTX` and `.TEX` files at level load, from the shell car lists
@@ -606,18 +607,75 @@ REVIEW_5 was done in the order 1, 2, 3; the game was not run (Ark starts the gam
   running game.
 - **Not done:** no running-game test. The drawing, font output, SDL text input, controller page input, background
   frames and the connection to `net/` were only compiled and unit-tested. `net/` files were left alone and out of
-  the commits; `TMB_NET_HOOKS 2` stays set; no launcher or map JSON files were changed.
+  the commits; `TMB_NET_HOOKS 2` stayed set for Review 5; no launcher or map JSON files were changed.
+
+## Review 6
+
+REVIEW_6 was done in the order 1, 2, 3, then the audit fixes and a fresh full build; the game was not run (Ark starts
+the game, the launcher and the emulators). `net/` files were not changed.
+
+- **1. Enter is OK on the pages:** `bozo/tmb_page_keys.h` maps the page keys in one pure function (`pageKeyAction`):
+  Enter and keypad Enter send `Button::Ok` (key repeat ignored, not with Alt; letters, space and Backspace unchanged,
+  Backspace repeats too, arrows and Escape as before). `bozo/tmb_window.cpp` uses it for the ONLINE / LAN pages.
+  `tests/test_multiplayer.py`'s `test_page_enter_is_ok` compiles the helper with a stub `SDL_keycode.h` and checks
+  Enter, keypad Enter, repeat, Alt, Backspace repeat, arrows, Escape and letters; the window source check requires
+  `pageKeyAction`.
+- **2. `net/` in `tmb.exe`:** `cmake/bozo.cmake`, target `tmb` only and only if `net/plug.cpp` exists: all
+  `net/*.cpp` except `https_openssl.cpp` on Windows and `https_win.cpp` elsewhere, `net` include, C++20,
+  `TMB_HAS_NET=1`; Windows links `ws2_32 winhttp bcrypt crypt32 iphlpapi`, elsewhere OpenSSL SSL/Crypto; `net/tests`
+  is not built. `bozo/tmb_window.cpp` constructs one `tw::net::Plug` under `#if TMB_HAS_NET`, after the menu hooks,
+  `game`/`host` exist and just before `runWindow`, so it is destroyed after the window closes and before `host`.
+  Settings: `--name <name>` (the launcher passes `player_name` when non-empty), `TMB_SERVER` (empty is right: no
+  public server yet), `TMB_ONLINE_ALONE=1`, `maps` = absolute `online/maps` beside the ELF, `build` = version and
+  commit from `built_from.ini` beside the ELF (`buildStamp()`, fallback `TMB_PORT_VERSION`). The 24 measured JSON
+  files from `reference/online/maps/` are committed in `online/maps/`; `tools/tmb_build.py`'s stage step and stamp
+  include them and copy the folder into the game folder, and the release source comes from `git archive HEAD`, so
+  the tracked maps ship and its build stage copies them too. The build log shows all `net/*.cpp` (except
+  `https_openssl.cpp` on Windows) compiled and linked, and `online/maps` with 24 files staged.
+- **3. Words on the picture, match input and capture:** `runtime/tmb_net_hooks.h` has `TMB_NET_HOOKS 3` and the exact
+  API: `OverlayText { float x = 0, y = 0; float size = 1; uint32_t color = 0xFFFFFFFF; int align = 0; std::string
+  text; }`, `setOverlayCallback`, `setMatchInput` and `captureInput`, plus the window-facing `matchInputOpen`,
+  `matchButton`, `matchText`, `matchCapturePad` and `matchCaptureKeyboard`. The overlay callback runs on the game
+  thread with no lock held for each drawn match frame (also while held) from `timerEndOfRealTimeProcessing`, before
+  `native::onFrameEnd` publishes the frame; it also runs on displayDialog's pause / won / lost / results frames at
+  the dialog font flush after the darkening, so the overlay is drawn last over the HUD. Text uses the HUD messages'
+  font (font 1, `Hud::UpdateMessage` normal paths): size 1 is the font's default size 12 / spacing 1 (153 x 96
+  sub-pixels, advance 169), other sizes scale it; `color` is RRGGBBAA (the AA byte goes into the font record's alpha
+  and the GIF colour tag is rebuilt); characters are sanitised like the pages (space, 0x21..0x60, a-z), texts are
+  cut to 80 characters and at most 64 texts are drawn; x is 640 x 480 with the `(viewW - 640) / 2` offset of the
+  middle 4:3 part of a wide view and y scales by `viewH / 480`; the overlay uses the `tmb::twod` overlay-text anchor
+  so it stays out of the own-pass HUD shift and view clipping. The font 1 record and gp font state are restored after
+  drawing. `setMatchInput` uses the same window event watch as the pages (player 1 gamepad bindings, arrows,
+  Backspace = 8 with repeat, Enter = 13, Escape = 27, typed characters via SDL text input); events are queued and
+  drained at the top of `onGameUpdate` before the game lock, callbacks are copied under the lock and called without
+  it. With nothing captured only T and Enter come, as `type('t')` and `type(13)`; Enter from the keyboard does not
+  trigger START while match input is open. `captureInput(true, ..)` routes pad buttons to `button` and removes the
+  pad from player 1's car input (the car rolls on); `(.., true)` does the same for the keyboard; the other device
+  keeps driving. START from the gamepad/mouse is always kept for `setMenuCallback`. `endMatch` clears the overlay and
+  input callbacks, capture flags, queue and open state, as for the other callbacks. Tests in
+  `tests/test_net_hooks.py` cover the API, sanitising, 64/80 limits, HUD font metrics, RGBA alpha, middle-4:3
+  position, 640x480 y scale, held frames, font record restore, match input order/Enter 13/Escape 27, callback with no
+  lock held (another thread calls `setHold`), capture flags and `endMatch` clearing; `tests/test_multiplayer.py` checks
+  the window event-watch and capture source and the dialog overlay call.
+- **Audit fixes (`61cfded`):** overlay size 1 uses font 1 HUD message metrics (153 x 96, spacing 16, advance 169) and
+  restores the font 1 record and colour tag after drawing; the AA byte of RRGGBBAA is applied; the overlay also draws
+  on pause/results dialog frames; keyboard Enter opens chat without also firing START (gamepad/mouse START kept).
+- **Not done:** no running-game test. The overlay drawing on HUD and pause/results dialogs, font output and alpha,
+  SDL text input/event routing, controller capture and START routing, LAN/online play with the compiled `net/` and
+  maps were compiled and unit-tested only. Ark starts the game, the launcher and the emulators.
 
 ## State
 
-Review 3 (A0, A/B, C, D), REVIEW_4 (A, B, C), REVIEW_5 (1, 2, 3) and the earlier review 2 work were compiled and
-checked with the Python unit tests plus a full CMake build and a syntax-only compile of `net/bridge.cpp` with
-`TMB_NET_HOOKS 2`; none of it was tried in a running game. `TMB_NET_HOOKS 2` is set in the header, so the bridge
-compiles with `TMB_NET_HOOKS 2` and `Bridge::complete()` is true. Ark starts the game, the launcher and the
-emulators. `tests/test_port_original.py` checks A0, `tests/test_net_hooks.py` compiles the real hooks against a
-small memory block and stand-in originals for A1-A6, D, REVIEW_4 A1-A8, B1-B4 and C, and
-`tests/test_multiplayer.py` compiles the real MULTIPLAYER page against stubs for REVIEW_5 parts 2 and 3; none of
-the tests run the game.
+Review 3 (A0, A/B, C, D), REVIEW_4 (A, B, C), REVIEW_5 (1, 2, 3), REVIEW_6 (1, 2, 3) and the audit fixes were
+compiled and checked with the Python unit tests plus a full `tools/tmb_build.py` build and a syntax-only compile of
+`net/bridge.cpp` with `TMB_NET_HOOKS 3`; none of it was tried in a running game. `TMB_NET_HOOKS 3` is set in the
+header, so the bridge compiles with `TMB_NET_HOOKS 3` and `Bridge::complete()` is true. Ark starts the game, the
+launcher and the emulators. The fresh full build after the Review 6 commits stages `online/maps` (24 files) in
+`builds/ours/game` and its `built_from.ini` names the final commit; the game was not started.
+`tests/test_port_original.py` checks A0, `tests/test_net_hooks.py` compiles the real hooks against a small memory block
+and stand-in originals for A1-A6, D, REVIEW_4 A1-A8, B1-B4, C and REVIEW_6 part 3, and
+`tests/test_multiplayer.py` compiles the real MULTIPLAYER page against stubs for REVIEW_5 parts 2 and 3 and tests the
+REVIEW_6 part 1 Enter mapping and window source; none of the tests run the game.
 
 | Part | Commit | Tested in running game | Only compiled / unit-tested |
 |---|---|---|---|
@@ -641,6 +699,8 @@ the tests run the game.
 | Review 5 part 2 (frames keep going on ONLINE/LAN pages: `onlinePageOpen()`, keepFramesGoing, window comment, `test_multiplayer.py`) | `f004d5b` | No | Yes (multiplayer + hook tests and build) |
 | Review 5 part 3 (`setPages` API, drawing, scrolling, sanitising, SDL event watch keyboard/controller input, page after `endMatch`, tests) | `494105c` | No | Yes (multiplayer + hook tests, build; bridge.cpp syntax-only with `TMB_NET_HOOKS 2`) |
 | Review 5 audit fixes (`onlinePageOpen()` only while a page is open; controller trigger remaps; docs/tests) | `0c91dd0` | No | Yes (multiplayer + hook tests and build) |
+| Review 6 parts 1-3 (Enter/Keypad Enter Ok on pages; `net/` in `tmb.exe`, `--name`, `TMB_SERVER`, `online/maps`, build stamp; `TMB_NET_HOOKS 3` overlay text, match input, capture input) | `ccc82c1` | No | Yes (multiplayer + hook tests, full build with `net/` and 24 maps; bridge.cpp syntax-only with `TMB_NET_HOOKS 3`) |
+| Review 6 audit fixes (overlay HUD message font metrics, RRGGBBAA, font record restore, overlay on pause/results dialogs, keyboard Enter vs START) | `61cfded` | No | Yes (multiplayer + hook tests, full build; bridge.cpp syntax-only with `TMB_NET_HOOKS 3`) |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
