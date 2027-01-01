@@ -30,6 +30,9 @@ namespace tmb::menu
         // default 4:3, 16:9 while a view is wide).
         std::function<float()> widescreenAspect, hudAspect;
         std::function<void(float)> setPictureAspect;
+        // An online match must not stop when the window loses focus (runtime/tmb_overrides.cpp): true while the
+        // online rules run; the window drops "pause in background" and its frame hold, and puts the setting back after.
+        std::function<void(bool)> keepFramesGoing;
     };
     void setHooks(Hooks hooks);
     Hooks currentHooks();

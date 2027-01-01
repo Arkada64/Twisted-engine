@@ -30,6 +30,10 @@ namespace tmb::net
     namespace
     {
         constexpr uint32_t kInitAfterDbLoad = 0x0012f258u, kPlayerUpdateInputs = 0x00156810u;
+        constexpr uint32_t kRtPauseRT = 0x0015ba28u, kRtReturnToShell = 0x0015bb58u,
+                           kShellSetPlayerThatPaused = 0x00168148u, kGameCheckPlayerHealth = 0x00133360u,
+                           kAiUpdateInputs = 0x001014a0u, kUiFilmClutter = 0x0019a710u,
+                           kGameResolveCollisions = 0x001335c8u, kUpdateWeapons = 0x001b1120u;
         constexpr uint32_t kCreateWeapon = 0x001515b8u, kVehicleTakeHit = 0x001ad208u,
                            kVehicleBlowUp = 0x001ae2f0u, kPickupsTakeHit = 0x00155c10u;
         constexpr uint32_t kSelectAICars = 0x0015ea48u, kInitPlayers = 0x0015eeb0u;
@@ -61,11 +65,18 @@ namespace tmb::net
                            kChargerHD = 0x001b61a8u, kCopHD = 0x001b6840u, kSpectreHD = 0x001b69d8u,
                            kComputeReflection = 0x001b7200u;
         constexpr uint32_t kPlayerPos = 0x004fc430u, kCameraViewFlags = 0x001504d4u, kHudsBase = 0x001abe50u,
-                           kHudStride = 0xa00u, kGoodSoundOffset = 0x7e4u, kAiRecordsBase = 0x00142990u,
+                           kHudStride = 0xa00u, kGoodSoundOffset = 0x7e4u, kCombosBase = 0x00140a00u,
                            kComboStride = 0x7e4u, kRemoteViewIndex = 3u; 
+        // TheGame::combos[1]: free controller record (combos[0] belongs to the one local player), shared by all
+        // remote cars because nothing in it differs from car to car while their input and combo paths are skipped.
+        constexpr uint32_t kSharedController = kCombosBase + kComboStride;
         constexpr uint32_t kShellPointer = 0x004fad28u;
         constexpr uint32_t kShellPlayerCar = 0x0019da4u, kShellAiCar = 0x0019db4u, kShellNumPlayers = 0x001a360u,
-                           kShellNumAiCars = 0x001a368u;
+                           kShellNumAiCars = 0x001a368u, kShellBackFromGame = 0x001a364u, kShellGameRunning = 0x001a380u,
+                           kShellStayInGame = 0x001a384u;
+        constexpr uint32_t kSdataPlayLegalMovies = 0x004fafbcu, kSdataExitUi = 0x004fb3e0u,
+                           kSdataScreen = 0x004fb144u, kSdataNextScreen = 0x004fb148u, kSdataOldScreen = 0x004fb14cu,
+                           kPauseSelectBase = 0x00255b00u, kGameViewCount = 0x001504b0u;
         constexpr uint32_t kVehicleStride = 0x2d00u, kVehicleCount = 0x001b3db4u;
         constexpr uint32_t kPlayerVehicles = 0x001b28b0u, kAiVehicles = 0x001b28c0u, kAiCarListCount = 0x001b3dc4u,
                            kPickupsBase = 0x0019be40u, kWeaponsBase = 0x00190c20u, kOwnerId = 0x20b0u;
@@ -96,8 +107,7 @@ namespace tmb::net
                            kSweetToothArmed = 0x243cu, kFreezeTransitionAnim = 0x2a50u,
                            kMapWeaponFlag = 0x23a0u, kVehicleInteractiveIds = 0x1b3de8u,
                            kShellLevel = 0x1a354u, kShellGameMode = 0x1a35cu,
-                           kGameLevel = 0x1b3db0u, kGameMode = 0x1ae650u, kAiRecordBlockSize = 0x3d40u,
-                           kAiRecordStride = 0x620u, kInteractivesAddress = 0x426720u; 
+                           kGameLevel = 0x1b3db0u, kGameMode = 0x1ae650u, kInteractivesAddress = 0x426720u; 
         constexpr uint32_t kPickupSlots = 0x44u, kPickupSlotStride = 0xcu, kPickupSlotCount = 0x2158u,
                            kPickupSlotSuppressed = 0u, kPickupSlotKind = 4u, kPickupSlotCs = 8u;
         constexpr uint32_t kWeaponPool = 0xa0u, kWeaponStride = 0x1c0u, kWeaponCount = 100u;
@@ -215,7 +225,20 @@ namespace tmb::net
         uint8_t g_pickupFullHealth[kPickupFullHealthCount] = {};
         uint8_t g_halLanded[kWeaponCount] = {};
         uint8_t g_testInputs[kCarLimit][kInputCount] = {};
-        bool g_remote[kCarLimit] = {}; // test match slots 1..7 converted from AI cars
+        bool g_remote[kCarLimit] = {}; // remote player-state cars: inputs are copied, combo/frozen/pad paths skipped
+        // Role of every loaded car at InitPlayers (A4): bots get these back when they become bots again; the AI
+        // records behind +0x2004 (7 x 0x620 at game + 0x142990) are never written for anything else.
+        uint32_t g_savedController[kCarLimit] = {}; // +0x2000: driver record (AI car) or combo record (player car)
+        uint32_t g_savedAi[kCarLimit] = {};         // +0x2004: AI record (AI car), 0 for the player car
+        uint32_t g_savedPlayer[kCarLimit] = {};     // +0x20b4
+        uint32_t g_savedHasCamera[kCarLimit] = {};  // +0x20bc
+        uint32_t g_savedView[kCarLimit] = {};       // +0x20c0
+        bool g_savedValid[kCarLimit] = {};
+        bool g_hold = false;                 // setHold: simulation frozen until setHold(false) or endMatch
+        bool g_forceMultiplayerPage = false; // endMatch mid-race: uiFilmClutter sends the front end to screen 2
+        bool g_lostPadSeen = false;          // rtReturnToShell(6, ...) was called during the current playerUpdateInputs
+        bool g_lostPadNotified = false;      // the menu callback already told about the lost controller
+        PS2Runtime *g_runtime = nullptr;     // live runtime, kept for calls made outside a hook (endMatch)
         Owner g_owner[kCarLimit] = {};
         std::deque<Event> g_events;
         std::function<void(const Event &)> g_callback;
@@ -228,6 +251,7 @@ namespace tmb::net
         std::function<void(const RelicEffect &)> g_relicCallback;
         std::function<void(const ShotChange &)> g_shotChangeCallback;
         std::function<void(int)> g_objectCallback;
+        std::function<void()> g_menuCallback;
 
         // Online-only special state, keyed by car slot. The retail special code counts frames in the vehicle's own
         // fields; these side counters add the extra TMBO rules without changing offline play.
@@ -433,6 +457,146 @@ namespace tmb::net
         uint32_t carCs(uint32_t vehicle)
         {
             return vehicle != 0u ? word(g_rdram, vehicle + kCs) : 0u;
+        }
+
+        void resetSavedRolesLocked()
+        {
+            for (int i = 0; i < kCarLimit; ++i)
+            {
+                g_savedController[i] = 0u;
+                g_savedAi[i] = 0u;
+                g_savedPlayer[i] = 0u;
+                g_savedHasCamera[i] = 0u;
+                g_savedView[i] = 0u;
+                g_savedValid[i] = false;
+            }
+        }
+
+        // Save the role fields of every loaded car (state 1 or 2) before InitPlayers reads or changes them.
+        void saveRolesLocked(uint8_t *rdram, uint32_t game)
+        {
+            resetSavedRolesLocked();
+            if (game == 0u)
+                return;
+            for (int i = 0; i < kCarLimit; ++i)
+            {
+                const uint32_t vehicle = game + static_cast<uint32_t>(i) * kVehicleStride;
+                if (word(rdram, vehicle + kState) == 0u)
+                    continue;
+                g_savedController[i] = word(rdram, vehicle + kController);
+                g_savedAi[i] = word(rdram, vehicle + kAiPointer);
+                g_savedPlayer[i] = word(rdram, vehicle + kPlayer);
+                g_savedHasCamera[i] = word(rdram, vehicle + kHasCamera);
+                g_savedView[i] = word(rdram, vehicle + kViewIndex);
+                g_savedValid[i] = true;
+            }
+        }
+
+        void initSharedControllerLocked(uint8_t *rdram, uint32_t game)
+        {
+            if (game == 0u || rdram == nullptr)
+                return;
+            const uint32_t record = game + kSharedController;
+            for (uint32_t off = 0; off < kComboStride; off += 4u)
+                setWord(rdram, record + off, 0u);
+            setWord(rdram, record + 0x7b4u, 0xffffffffu); // padPort = -1: readers of the record stay inert
+        }
+
+        void aiListAddLocked(uint8_t *rdram, uint32_t game, uint32_t vehicle)
+        {
+            if (game == 0u || vehicle == 0u)
+                return;
+            uint32_t count = word(rdram, game + kAiCarListCount);
+            for (uint32_t i = 0; i < count && i < 10u; ++i)
+                if (word(rdram, game + kAiVehicles + 4u * i) == vehicle)
+                    return;
+            if (count < 10u)
+            {
+                setWord(rdram, game + kAiVehicles + 4u * count, vehicle);
+                ++count;
+                setWord(rdram, game + kAiCarListCount, count);
+                setWord(rdram, game + kAiCarListCount - 4u, count);
+            }
+        }
+
+        void aiListRemoveLocked(uint8_t *rdram, uint32_t game, uint32_t vehicle)
+        {
+            if (game == 0u || vehicle == 0u)
+                return;
+            for (int i = 0; i < 10; ++i)
+            {
+                const uint32_t at = game + kAiVehicles + 4u * static_cast<uint32_t>(i);
+                if (word(rdram, at) == vehicle)
+                {
+                    for (int j = i + 1; j < 10; ++j)
+                        setWord(rdram, game + kAiVehicles + 4u * static_cast<uint32_t>(j - 1),
+                                word(rdram, game + kAiVehicles + 4u * static_cast<uint32_t>(j)));
+                    setWord(rdram, game + kAiVehicles + 36u, 0u);
+                    uint32_t count = word(rdram, game + kAiCarListCount);
+                    if (count > 0u)
+                        --count;
+                    setWord(rdram, game + kAiCarListCount, count);
+                    setWord(rdram, game + kAiCarListCount - 4u, count);
+                    break;
+                }
+            }
+        }
+
+        // Put a loaded car into the role its owner asks for (A4, B2): bots get the driver record, AI record, player
+        // index, camera and view they had at load; remote cars share the idle combo record; our own car gets its
+        // loaded combo record back. The interactive id (+0x20b0) is put back for every owner (A2).
+        void applyRoleLocked(uint8_t *rdram, uint32_t game, int slot, Owner owner, bool manageAiList)
+        {
+            if (rdram == nullptr || game == 0u || slot < 0 || slot >= kCarLimit)
+                return;
+            const uint32_t vehicle = game + static_cast<uint32_t>(slot) * kVehicleStride;
+            if (owner == Owner::MyBot || owner == Owner::HostBot)
+            {
+                g_remote[slot] = false;
+                if (g_savedValid[slot])
+                {
+                    setWord(rdram, vehicle + kController, g_savedController[slot]);
+                    setWord(rdram, vehicle + kAiPointer, g_savedAi[slot]);
+                    setWord(rdram, vehicle + kPlayer, g_savedPlayer[slot]);
+                    setWord(rdram, vehicle + kHasCamera, g_savedHasCamera[slot]);
+                    setWord(rdram, vehicle + kViewIndex, g_savedView[slot]);
+                }
+                setWord(rdram, vehicle + kState, 2u);
+                if (manageAiList)
+                    aiListAddLocked(rdram, game, vehicle);
+            }
+            else if (owner == Owner::Mine)
+            {
+                g_remote[slot] = false;
+                setWord(rdram, vehicle + kState, 1u);
+                setWord(rdram, vehicle + kController,
+                        g_savedValid[slot] && g_savedController[slot] != 0u ? g_savedController[slot]
+                                                                            : game + kCombosBase);
+                setWord(rdram, vehicle + kAiPointer, 0u);
+                if (g_savedValid[slot])
+                {
+                    setWord(rdram, vehicle + kPlayer, g_savedPlayer[slot]);
+                    setWord(rdram, vehicle + kHasCamera, g_savedHasCamera[slot]);
+                    setWord(rdram, vehicle + kViewIndex, g_savedView[slot]);
+                }
+                if (manageAiList)
+                    aiListRemoveLocked(rdram, game, vehicle);
+            }
+            else // Other, Watching, None: remote player-state car with the shared idle controller record
+            {
+                g_remote[slot] = true;
+                setWord(rdram, vehicle + kState, 1u);
+                setWord(rdram, vehicle + kPlayer, kRemoteViewIndex);
+                setWord(rdram, vehicle + kHasCamera, 0u);
+                setWord(rdram, vehicle + kViewIndex, kRemoteViewIndex);
+                setWord(rdram, vehicle + kAiPointer, 0u);
+                setWord(rdram, vehicle + kController, game + kSharedController);
+                for (uint32_t b = 0; b < kInputCount; ++b)
+                    setByte(rdram, vehicle + kInputs + b, 0u);
+                if (manageAiList)
+                    aiListRemoveLocked(rdram, game, vehicle);
+            }
+            setWord(rdram, game + kVehicleInteractiveIds + 4u * static_cast<uint32_t>(slot), word(rdram, vehicle + kOwnerId));
         }
 
         void emitLocked(Event event)
@@ -685,6 +849,8 @@ namespace tmb::net
             }
             std::memset(g_pickupFullHealth, 0, sizeof(g_pickupFullHealth));
             std::memset(g_halLanded, 0, sizeof(g_halLanded));
+            saveRolesLocked(rdram, game);
+            initSharedControllerLocked(rdram, game);
             const uint32_t playerVehicle = word(rdram, game + kPlayerVehicles);
             const int playerSlot = carIndex(rdram, game, playerVehicle);
             // Loaded AI vehicle slots in their original list order (before the list is changed).
@@ -723,24 +889,26 @@ namespace tmb::net
                     g_matchEntryForSlot[playerSlot] = orderCount > 0 ? order[0] : -1;
                     if (orderCount > 0 && order[0] >= 0)
                         g_entryToSlot[order[0]] = playerSlot;
-                    Owner owner = g_mySlot >= 0 && orderCount > 0 && g_matchCars[order[0]].owner != Owner::None
-                                      ? g_matchCars[order[0]].owner
-                                      : Owner::Mine;
+                    Owner owner = orderCount > 0 ? g_matchCars[order[0]].owner : Owner::Mine;
                     if (g_mySlot < 0)
                     {
                         // Watching: the game's player car is still a remote car.
-                        owner = g_matchCars[order[0]].owner == Owner::None ? Owner::Other : g_matchCars[order[0]].owner;
-                        g_remote[playerSlot] = true;
-                        setWord(rdram, playerVehicle + kPlayer, kRemoteViewIndex);
-                        setWord(rdram, playerVehicle + kHasCamera, 0u);
-                        setWord(rdram, playerVehicle + kViewIndex, kRemoteViewIndex);
-                        setWord(rdram, playerVehicle + kAiPointer, 0u);
+                        g_owner[playerSlot] = owner;
+                        applyRoleLocked(rdram, game, playerSlot, owner == Owner::Mine ? Owner::Other : owner, false);
                     }
-                    g_owner[playerSlot] = owner;
-                    setWord(rdram, playerVehicle + kState, 1u);
+                    else
+                    {
+                        if (owner != Owner::Mine)
+                            owner = Owner::Mine;
+                        g_owner[playerSlot] = owner;
+                        applyRoleLocked(rdram, game, playerSlot, owner, false);
+                    }
+                    if (g_remote[playerSlot])
+                        ++remoteCount;
+                    else if (g_owner[playerSlot] == Owner::MyBot || g_owner[playerSlot] == Owner::HostBot)
+                        ++botCount;
                 }
                 int nextEntry = 1;
-                uint32_t remoteRecordsBase = game + kAiRecordsBase;
                 for (int i = 0; i < aiCount; ++i)
                 {
                     const uint32_t vehicle = aiPtrs[i];
@@ -751,7 +919,7 @@ namespace tmb::net
                     {
                         entry = order[nextEntry++];
                         owner = g_matchCars[entry].owner;
-                        if (owner == Owner::None || owner == Owner::Mine)
+                        if (owner == Owner::Mine)
                             owner = Owner::Other;
                     }
                     g_slotActive[slot] = true;
@@ -760,31 +928,11 @@ namespace tmb::net
                         g_entryToSlot[entry] = slot;
                     g_owner[slot] = owner;
                     setByte(rdram, vehicle + kAssassinFlag, 0u);
-                    if (owner == Owner::MyBot || owner == Owner::HostBot)
-                    {
-                        // Bots keep the game's own driver: state 2, AI pointer and controller record untouched.
-                        setWord(rdram, vehicle + kState, 2u);
-                        botPtrs[botCount++] = vehicle;
-                    }
-                    else
-                    {
-                        g_remote[slot] = true;
-                        setWord(rdram, vehicle + kState, 1u);
-                        setWord(rdram, vehicle + kPlayer, kRemoteViewIndex);
-                        setWord(rdram, vehicle + kHasCamera, 0u);
-                        setWord(rdram, vehicle + kViewIndex, kRemoteViewIndex);
-                        setWord(rdram, vehicle + kAiPointer, 0u);
-                        // Dummy controller records after the active bots' AI records (0x620 each).
-                        const uint32_t recordBase = remoteRecordsBase + static_cast<uint32_t>(botCount) * kAiRecordStride;
-                        const uint32_t record = recordBase + static_cast<uint32_t>(remoteCount) * kComboStride;
-                        for (uint32_t off = 0; off < kComboStride; off += 4u)
-                            setWord(rdram, record + off, 0u);
-                        setWord(rdram, record + 0x7b4u, 0xffffffffu);
-                        setWord(rdram, vehicle + kController, record);
-                        for (uint32_t b = 0; b < kInputCount; ++b)
-                            setByte(rdram, vehicle + kInputs + b, 0u);
+                    applyRoleLocked(rdram, game, slot, owner, false);
+                    if (g_remote[slot])
                         ++remoteCount;
-                    }
+                    else if (owner == Owner::MyBot || owner == Owner::HostBot)
+                        botPtrs[botCount++] = vehicle;
                 }
                 // Keep only the bot vehicles in the AI list.
                 for (int i = 0; i < 10; ++i)
@@ -798,27 +946,14 @@ namespace tmb::net
                 {
                     g_owner[playerSlot] = Owner::Mine;
                     g_slotActive[playerSlot] = true;
-                    setWord(rdram, playerVehicle + kState, 1u);
+                    applyRoleLocked(rdram, game, playerSlot, Owner::Mine, false);
                 }
                 for (int i = 0; i < aiCount; ++i)
                 {
-                    const uint32_t vehicle = aiPtrs[i];
                     const int slot = aiSlots[i];
-                    g_remote[slot] = true;
                     g_owner[slot] = Owner::Other;
                     g_slotActive[slot] = true;
-                    setWord(rdram, vehicle + kState, 1u);       // player-update path, not AI
-                    setWord(rdram, vehicle + kPlayer, kRemoteViewIndex); // sentinel: arrays are 0..3, slot 3 has no local player
-                    setWord(rdram, vehicle + kHasCamera, 0u);   // remote cars have no camera
-                    setWord(rdram, vehicle + kViewIndex, kRemoteViewIndex); // sentinel; AddMessage/good sound drop it
-                    setWord(rdram, vehicle + kAiPointer, 0u);
-                    const uint32_t record = game + kAiRecordsBase + static_cast<uint32_t>(remoteCount) * kComboStride;
-                    for (uint32_t off = 0; off < kComboStride; off += 4u)
-                        setWord(rdram, record + off, 0u);
-                    setWord(rdram, record + 0x7b4u, 0xffffffffu); // padPort = -1 (unused AI record memory)
-                    setWord(rdram, vehicle + kController, record);
-                    for (uint32_t b = 0; b < kInputCount; ++b)
-                        setByte(rdram, vehicle + kInputs + b, 0u);
+                    applyRoleLocked(rdram, game, slot, Owner::Other, false);
                     ++remoteCount;
                 }
                 // The cars are no longer in the AI list; only the local player stays in playerCount/playerVehicles.
@@ -872,6 +1007,7 @@ namespace tmb::net
                 std::memset(g_halLanded, 0, sizeof(g_halLanded));
                 g_ruleStep = 0;
                 g_matchStarted.store(false);
+                resetSavedRolesLocked();
                 clearFakeAimLocked(rdram);
                 std::memset(g_damageRest, 0, sizeof(g_damageRest));
                 g_fakeAimChecked = false;
@@ -891,6 +1027,13 @@ namespace tmb::net
             {
                 std::lock_guard<std::recursive_mutex> lock(g_mutex);
                 g_rdram = rdram;
+                g_runtime = runtime;
+                if (g_hold)
+                {
+                    // A8: the car's whole frame is frozen while the match holds.
+                    ctx->pc = getRegU32(ctx, 31);
+                    return;
+                }
                 const uint32_t vehicle = getRegU32(ctx, 4);
                 const int car = carIndex(rdram, g_game, vehicle);
                 if (car >= 0 && g_deathCallback && byte(rdram, vehicle + kBlowUpPending) != 0u &&
@@ -935,20 +1078,226 @@ namespace tmb::net
         }
 
         // Local player input: the original reads the pad. In the test match slots 1..7 get the set inputs instead.
+        // In a match from startMatch a lost controller asks the menu callback once instead of leaving the race (A7).
         void playerUpdateInputsOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
+            std::function<void()> menu;
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                g_runtime = runtime;
+                const uint32_t vehicle = getRegU32(ctx, 4);
+                const int slot = carIndex(rdram, g_game, vehicle);
+                if (g_testMatch && slot >= 0 && g_remote[slot])
+                {
+                    for (uint32_t b = 0; b < kInputCount; ++b)
+                        setByte(rdram, vehicle + kInputs + b, g_testInputs[slot][b]);
+                    ctx->pc = getRegU32(ctx, 31);
+                    return;
+                }
+                if (g_matchConfigured && slot >= 0)
+                {
+                    g_lostPadSeen = false;
+                    callPrior(kPlayerUpdateInputs, playerUpdateInputs__7Vehicle_0x156810, rdram, ctx, runtime);
+                    if (g_lostPadSeen)
+                    {
+                        g_lostPadSeen = false;
+                        if (!g_lostPadNotified)
+                        {
+                            g_lostPadNotified = true;
+                            menu = g_menuCallback;
+                        }
+                    }
+                    else
+                    {
+                        g_lostPadNotified = false;
+                    }
+                }
+                else
+                {
+                    callPrior(kPlayerUpdateInputs, playerUpdateInputs__7Vehicle_0x156810, rdram, ctx, runtime);
+                    return;
+                }
+            }
+            if (menu)
+                menu();
+        }
+
+        // A5: a HostBot runs the host's inputs, like playerUpdateInputs does for another player, and nothing else.
+        // State 2, its AI record and its place in the AI list stay, so MyBot <-> HostBot needs no more than the owner.
+        void aiUpdateInputsOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                g_runtime = runtime;
+                const uint32_t vehicle = getRegU32(ctx, 4);
+                const int slot = carIndex(rdram, g_game, vehicle);
+                if (g_testMatch && slot >= 0 && g_owner[slot] == Owner::HostBot)
+                {
+                    for (uint32_t b = 0; b < kInputCount; ++b)
+                        setByte(rdram, vehicle + kInputs + b, g_testInputs[slot][b]);
+                    ctx->pc = getRegU32(ctx, 31);
+                    return;
+                }
+            }
+            callPrior(kAiUpdateInputs, aiUpdateInputs__7Vehicle_0x1014a0, rdram, ctx, runtime);
+        }
+
+        // A7: START during a match from startMatch calls the menu callback and nothing else (no pause, no leave).
+        // The game's pause latch (pauseSelect, cleared when START is up) keeps one press to one call.
+        void rtPauseRTOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            g_runtime = runtime;
+            std::function<void()> menu;
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                if (!g_matchConfigured)
+                {
+                    callPrior(kRtPauseRT, rtPauseRT__Fv_0x15ba28, rdram, ctx, runtime);
+                    return;
+                }
+                ctx->pc = getRegU32(ctx, 31);
+                bool pressed = true;
+                if (runtime != nullptr && rdram != nullptr && g_game != 0u)
+                {
+                    pressed = false;
+                    const uint32_t views = std::clamp(word(rdram, g_game + kGameViewCount), 1u, 4u);
+                    const uint32_t sp = (getRegU32(ctx, 29) - 0x80u) & ~0x0Fu;
+                    for (uint32_t i = 0; i < views; ++i)
+                    {
+                        R5900Context padCall = *ctx;
+                        SET_GPR_U32(&padCall, 29, sp);
+                        SET_GPR_U32(&padCall, 4, i);
+                        tmb::original(inputGetPlayerPad__Fi_0x1d8658, rdram, &padCall, runtime);
+                        const uint32_t pad = getRegU32(&padCall, 2);
+                        R5900Context inputCall = *ctx;
+                        SET_GPR_U32(&inputCall, 29, sp);
+                        SET_GPR_U32(&inputCall, 4, 8u); // START
+                        SET_GPR_U32(&inputCall, 5, pad);
+                        tmb::original(inputGetInput__Fii_0x1d8770, rdram, &inputCall, runtime);
+                        const uint32_t at = kPauseSelectBase + 4u * i;
+                        if (getRegU32(&inputCall, 2) == 0u)
+                        {
+                            setWord(rdram, at, 0u);
+                            continue;
+                        }
+                        if (word(rdram, at) == 0u)
+                        {
+                            setWord(rdram, at, 1u);
+                            pressed = true;
+                        }
+                    }
+                }
+                if (pressed)
+                    menu = g_menuCallback;
+            }
+            if (menu)
+                menu();
+        }
+
+        // A7/A6: while a match from startMatch runs, the game's own returns to the shell do nothing (pause, lost
+        // pad, kills reached, one left, everybody dead). endMatch uses the original directly with reason 3.
+        void rtReturnToShellOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            g_runtime = runtime;
             std::lock_guard<std::recursive_mutex> lock(g_mutex);
             g_rdram = rdram;
-            const uint32_t vehicle = getRegU32(ctx, 4);
-            const int slot = carIndex(rdram, g_game, vehicle);
-            if (g_testMatch && slot >= 0 && g_remote[slot])
+            if (g_matchConfigured)
             {
-                for (uint32_t b = 0; b < kInputCount; ++b)
-                    setByte(rdram, vehicle + kInputs + b, g_testInputs[slot][b]);
+                if (getRegU32(ctx, 4) == 6u)
+                    g_lostPadSeen = true;
+                SET_GPR_U32(ctx, 2, 0u);
                 ctx->pc = getRegU32(ctx, 31);
                 return;
             }
-            callPrior(kPlayerUpdateInputs, playerUpdateInputs__7Vehicle_0x156810, rdram, ctx, runtime);
+            callPrior(kRtReturnToShell, rtReturnToShell__F14RtReturnReasoni_0x15bb58, rdram, ctx, runtime);
+        }
+
+        // A7: the lost-controller path calls shellSetPlayerThatPaused after its swallowed return; do nothing else.
+        void shellSetPlayerThatPausedOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                g_runtime = runtime;
+                if (g_matchConfigured)
+                {
+                    SET_GPR_U32(ctx, 2, 0u);
+                    ctx->pc = getRegU32(ctx, 31);
+                    return;
+                }
+            }
+            callPrior(kShellSetPlayerThatPaused, shellSetPlayerThatPaused__Fi_0x168148, rdram, ctx, runtime);
+        }
+
+        // A7: our death must not count as the end of a match from startMatch (the host ends it).
+        void gameCheckPlayerHealthOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                g_runtime = runtime;
+                if (g_matchConfigured)
+                {
+                    ctx->pc = getRegU32(ctx, 31);
+                    return;
+                }
+            }
+            callPrior(kGameCheckPlayerHealth, gameCheckPlayerHealth__7TheGame_0x133360, rdram, ctx, runtime);
+        }
+
+        // A6: after endMatch left a running match, the first front-end frame goes to the MULTIPLAYER page (screen 2).
+        void uiFilmClutterOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            g_runtime = runtime;
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                if (g_forceMultiplayerPage && rdram != nullptr)
+                {
+                    g_forceMultiplayerPage = false;
+                    setWord(rdram, kSdataScreen, 2u);
+                    setWord(rdram, kSdataNextScreen, 2u);
+                    setWord(rdram, kSdataOldScreen, 2u);
+                    const uint32_t shell = word(rdram, kShellPointer);
+                    if (shell != 0u)
+                        setWord(rdram, shell + kShellBackFromGame, 0u); // uiMain read it at entry; do not keep it
+                }
+            }
+            callPrior(kUiFilmClutter, uiFilmClutter__FP8_fvectorT0_0x19a710, rdram, ctx, runtime);
+        }
+
+        // A8: while the match holds, weapons do not move or hit and the collisions/physics pass does not run.
+        void updateWeaponsOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                g_runtime = runtime;
+                if (g_hold)
+                {
+                    ctx->pc = getRegU32(ctx, 31);
+                    return;
+                }
+            }
+            callPrior(kUpdateWeapons, UpdateWeapons__7Weapons_0x1b1120, rdram, ctx, runtime);
+        }
+
+        void gameResolveCollisionsOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                g_runtime = runtime;
+                if (g_hold)
+                {
+                    ctx->pc = getRegU32(ctx, 31);
+                    return;
+                }
+            }
+            callPrior(kGameResolveCollisions, gameResolveCollisions__7TheGame_0x1335c8, rdram, ctx, runtime);
         }
 
         uint32_t mixRand(uint32_t &state)
@@ -1569,10 +1918,13 @@ namespace tmb::net
                             skipTankcarMiss = true;
                         }
                     }
-                    else if (g_darksideReach && active && kind == 0x1a0u && damage == 10 && s.blastStep != g_ruleStep)
+                    else if (g_darksideReach && active && kind == 0x1a0u && damage == 10)
                     {
-                        s.blastStep = g_ruleStep;
+                        // B1: every ram hit in the step is cause Ram; the blast itself runs once per step.
                         causeKind = 2;
+                        if (s.blastStep != g_ruleStep) // second hit in the same step: cause Ram, no second blast
+                        {
+                        s.blastStep = g_ruleStep;
                         const uint32_t ownerId = getRegU32(ctx, 7);
                         const uint32_t hitHandle = getRegU32(ctx, 8);
                         uint32_t sp = (getRegU32(ctx, 29) - 0x180u) & ~0x0Fu;
@@ -1607,6 +1959,7 @@ namespace tmb::net
                                 if (byte(rdram, target + kDead) == 0u)
                                     jumpVehicleLocked(rdram, ctx, runtime, target, 3u);
                             }
+                        }
                         }
                     }
                 }
@@ -2153,10 +2506,11 @@ namespace tmb::net
             if (tmb::rules::online() && !g_inFireWeaponCreate && g_game != 0u && createOwner != 0u)
             {
                 const int ownerSlot = carIndex(rdram, g_game, createOwner);
-                if (ownerSlot >= 0 && (g_owner[ownerSlot] == Owner::Other || g_owner[ownerSlot] == Owner::HostBot) &&
+                if (ownerSlot >= 0 && (g_remote[ownerSlot] || g_owner[ownerSlot] == Owner::HostBot) &&
                     createKind != 0x00u && createKind != 0x09u)
                 {
                     SET_GPR_U32(ctx, 2, 0u);
+                    ctx->pc = getRegU32(ctx, 31); // A1: return to the caller, not back into CreateWeapon
                     return;
                 }
             }
@@ -2957,6 +3311,22 @@ namespace tmb::net
             {
                 const Pending p = g_pending.front();
                 g_pending.pop_front();
+                if (g_hold)
+                {
+                    // A8: no weapons, no specials, no jump and no health change while the match holds; placeCar,
+                    // pickup kinds, breakObject and the state switches still go through.
+                    switch (p.type)
+                    {
+                    case Pending::Type::Fire:
+                    case Pending::Type::SpecialOn:
+                    case Pending::Type::Jump:
+                    case Pending::Type::Hurt:
+                    case Pending::Type::Detonate:
+                        continue;
+                    default:
+                        break;
+                    }
+                }
                 switch (p.type)
                 {
                 case Pending::Type::Fire:
@@ -3192,6 +3562,11 @@ namespace tmb::net
         g_matchConfigured = true;
         g_testMatch = false;
         g_matchStarted.store(false);
+        g_hold = true; // A8: hold everybody from startMatch until net/ calls setHold(false)
+        g_forceMultiplayerPage = false;
+        g_lostPadSeen = false;
+        g_lostPadNotified = false;
+        resetSavedRolesLocked();
         g_pending.clear();
         g_events.clear();
         for (int i = 0; i < kCarLimit; ++i)
@@ -3208,12 +3583,19 @@ namespace tmb::net
             g_damageRest[i] = 0.0f;
         }
         tmb::rules::setOnline(true);
-        // If the shell is already alive, apply the settings now; SelectAICars applies them again before the load.
+        // A6: on the MULTIPLAYER page, go on to the level load by itself as uiGameModes_MP does after its last
+        // choice: uiMain exits (exitUi, no legal movies; no car/level choice and no waiting for a second pad) and
+        // the main loop loads the level with the shell settings. SelectAICars applies them again before the load.
         if (g_rdram != nullptr)
         {
             const uint32_t shell = word(g_rdram, kShellPointer);
             if (shell != 0u)
+            {
                 applyMatchShellLocked(g_rdram, shell);
+                setWord(g_rdram, kSdataPlayLegalMovies, 0u);
+                setWord(g_rdram, kSdataExitUi, 1u);
+                setWord(g_rdram, shell + kShellBackFromGame, 0u);
+            }
         }
         return true;
     }
@@ -3222,6 +3604,42 @@ namespace tmb::net
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
         tmb::rules::setOnline(false);
+        g_forceMultiplayerPage = false;
+        // A6: in the middle of a match, leave the race and come back to the MULTIPLAYER page. The return uses
+        // the game's own reason 3 path (EvaluateMultiPlayerBattleStatus clears stayInGame and gameRunning
+        // silently); backFromGame makes uiMain come back without the intro, and uiFilmClutter sends that first
+        // frame to screen 2. A level still loading is stopped with stayInGame/gameRunning cleared; a startMatch
+        // still waiting in uiMain takes its exitUi request back.
+        if (g_matchConfigured && g_rdram != nullptr)
+        {
+            const uint32_t shell = word(g_rdram, kShellPointer);
+            if (shell != 0u)
+            {
+                const uint32_t gameRunning = word(g_rdram, shell + kShellGameRunning);
+                if (gameRunning != 0u)
+                {
+                    setWord(g_rdram, shell + kShellBackFromGame, 1u);
+                    if (g_game != 0u && g_matchStarted.load())
+                    {
+                        R5900Context ctx{};
+                        SET_GPR_U32(&ctx, 4, 3u); // reason 3
+                        SET_GPR_U32(&ctx, 5, 0u);
+                        SET_GPR_U32(&ctx, 29, 0x001ff000u);
+                        callPrior(kRtReturnToShell, rtReturnToShell__F14RtReturnReasoni_0x15bb58, g_rdram, &ctx, g_runtime);
+                    }
+                    else
+                    {
+                        setWord(g_rdram, shell + kShellStayInGame, 0u);
+                        setWord(g_rdram, shell + kShellGameRunning, 0u);
+                    }
+                    g_forceMultiplayerPage = true;
+                }
+                else if (word(g_rdram, kSdataExitUi) != 0u)
+                {
+                    setWord(g_rdram, kSdataExitUi, 0u);
+                }
+            }
+        }
         if (g_rdram != nullptr && g_game != 0u)
         {
             for (int i = 0; i < kCarLimit; ++i)
@@ -3246,6 +3664,10 @@ namespace tmb::net
         g_matchModeName.clear();
         g_matchLevel = -1;
         g_matchStarted.store(false);
+        g_hold = false;
+        g_lostPadSeen = false;
+        g_lostPadNotified = false;
+        resetSavedRolesLocked();
         g_pending.clear();
         g_events.clear();
         g_weaponTags.clear();
@@ -3285,6 +3707,7 @@ namespace tmb::net
         g_objectCallback = nullptr;
         g_beforeStepCallback = nullptr;
         g_afterStepCallback = nullptr;
+        g_menuCallback = nullptr;
     }
 
     bool removeCar(int car)
@@ -3307,25 +3730,9 @@ namespace tmb::net
         if (shadow != 0u)
             setByte(g_rdram, shadow + 0xcu, 0u);
         // Remove the vehicle from the AI list and the interactive/vehicle tables.
-        for (int i = 0; i < 10; ++i)
-        {
-            const uint32_t at = g_game + kAiVehicles + 4u * static_cast<uint32_t>(i);
-            if (word(g_rdram, at) == vehicle)
-            {
-                for (int j = i + 1; j < 10; ++j)
-                    setWord(g_rdram, g_game + kAiVehicles + 4u * static_cast<uint32_t>(j - 1),
-                            word(g_rdram, g_game + kAiVehicles + 4u * static_cast<uint32_t>(j)));
-                setWord(g_rdram, g_game + kAiVehicles + 36u, 0u);
-                uint32_t count = word(g_rdram, g_game + kAiCarListCount);
-                if (count > 0u)
-                    --count;
-                setWord(g_rdram, g_game + kAiCarListCount, count);
-                setWord(g_rdram, g_game + kAiCarListCount - 4u, count);
-                break;
-            }
-        }
+        aiListRemoveLocked(g_rdram, g_game, vehicle);
         setWord(g_rdram, g_game + kVehicleInteractiveIds + 4u * static_cast<uint32_t>(car), 0u);
-        for (int i = 0; i < kInputCount; ++i)
+        for (uint32_t i = 0; i < kInputCount; ++i)
             setByte(g_rdram, vehicle + kInputs + i, 0u);
         for (auto it2 = g_weaponTags.begin(); it2 != g_weaponTags.end();)
         {
@@ -3369,66 +3776,29 @@ namespace tmb::net
         const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
         if (vehicle == 0u)
             return false;
-        const bool wasActive = g_slotActive[car];
-        if (!wasActive)
+        // A3: only the kind the slot was loaded with can come back; model and tables must fit each other.
+        if (word(g_rdram, vehicle + kKind) != kind)
+            return false;
+        if (!g_slotActive[car])
         {
-            if (word(g_rdram, vehicle + kKind) != kind)
-                setWord(g_rdram, vehicle + kKind, kind); // model loading is documented in NET_HOOKS.md
             const uint32_t cs = word(g_rdram, vehicle + kCs);
             const uint32_t shadow = word(g_rdram, vehicle + kShadowCs);
             if (cs != 0u)
                 setByte(g_rdram, cs + 0xcu, 1u);
             if (shadow != 0u)
                 setByte(g_rdram, shadow + 0xcu, 1u);
-            setByte(g_rdram, vehicle + kDead, 0u);
-            setByte(g_rdram, vehicle + kBlowUpPending, 0u);
-            g_relic[car] = -1;
-            g_special[car] = OnlineSpecial{};
-            g_damageRest[car] = 0.0f;
-            g_matchEntryForSlot[car] = car;
         }
-        else if (word(g_rdram, vehicle + kKind) != kind)
-        {
-            setWord(g_rdram, vehicle + kKind, kind);
-        }
+        setByte(g_rdram, vehicle + kDead, 0u);
+        setByte(g_rdram, vehicle + kBlowUpPending, 0u);
+        g_relic[car] = -1;
+        g_special[car] = OnlineSpecial{};
+        g_damageRest[car] = 0.0f;
         g_owner[car] = owner;
         g_matchCars[entry] = MatchCar{true, kind, owner};
         g_entryToSlot[entry] = car;
         g_matchEntryForSlot[car] = entry;
-        if (owner == Owner::MyBot || owner == Owner::HostBot)
-        {
-            g_remote[car] = false;
-            setWord(g_rdram, vehicle + kState, 2u);
-            bool present = false;
-            uint32_t count = word(g_rdram, g_game + kAiCarListCount);
-            for (uint32_t i = 0; i < count && i < 10u; ++i)
-                if (word(g_rdram, g_game + kAiVehicles + 4u * i) == vehicle)
-                    present = true;
-            if (!present && count < 10u)
-            {
-                setWord(g_rdram, g_game + kAiVehicles + 4u * count, vehicle);
-                ++count;
-                setWord(g_rdram, g_game + kAiCarListCount, count);
-                setWord(g_rdram, g_game + kAiCarListCount - 4u, count);
-            }
-            setWord(g_rdram, g_game + kVehicleInteractiveIds + 4u * static_cast<uint32_t>(car),
-                    word(g_rdram, vehicle + kOwnerId));
-        }
-        else if (owner == Owner::Other || owner == Owner::Watching)
-        {
-            g_remote[car] = true;
-            setWord(g_rdram, vehicle + kState, 1u);
-            setWord(g_rdram, vehicle + kPlayer, kRemoteViewIndex);
-            setWord(g_rdram, vehicle + kHasCamera, 0u);
-            setWord(g_rdram, vehicle + kViewIndex, kRemoteViewIndex);
-            setWord(g_rdram, vehicle + kAiPointer, 0u);
-        }
-        else
-        {
-            g_remote[car] = false;
-            if (wasActive)
-                setWord(g_rdram, vehicle + kState, 1u);
-        }
+        // A2/A4: interactive id for every owner, saved driver/AI record for bots, shared controller for remotes.
+        applyRoleLocked(g_rdram, g_game, car, owner, true);
         g_slotActive[car] = true;
         return true;
     }
@@ -3899,32 +4269,9 @@ namespace tmb::net
         case Owner::HostBot:
         case Owner::Watching:
             g_owner[car] = owner;
+            // B2/A4: the whole role follows the owner, also MyBot <-> HostBot (g_remote false, bot record restored).
             if (g_slotActive[car] && g_rdram != nullptr)
-            {
-                const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
-                if (vehicle != 0u)
-                {
-                    if (owner == Owner::MyBot || owner == Owner::HostBot)
-                    {
-                        // Bots keep the game's driver (state 2), also when changing MyBot <-> HostBot.
-                        setWord(g_rdram, vehicle + kState, 2u);
-                    }
-                    else if (owner == Owner::Other || owner == Owner::Watching)
-                    {
-                        g_remote[car] = true;
-                        setWord(g_rdram, vehicle + kState, 1u);
-                        setWord(g_rdram, vehicle + kPlayer, kRemoteViewIndex);
-                        setWord(g_rdram, vehicle + kHasCamera, 0u);
-                        setWord(g_rdram, vehicle + kViewIndex, kRemoteViewIndex);
-                        setWord(g_rdram, vehicle + kAiPointer, 0u);
-                    }
-                    else if (owner == Owner::Mine)
-                    {
-                        g_remote[car] = false;
-                        setWord(g_rdram, vehicle + kState, 1u);
-                    }
-                }
-            }
+                applyRoleLocked(g_rdram, g_game, car, owner, true);
             return true;
         }
         return false;
@@ -3967,6 +4314,21 @@ namespace tmb::net
         const int car = carIndex(rdram, g_game, vehicle);
         if (car >= 0 && g_relic[car] == 6)
             reapplyRestorationLocked(car, true);
+    }
+
+    void setMenuCallback(std::function<void()> callback)
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        g_menuCallback = std::move(callback);
+    }
+
+    bool setHold(bool on)
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        if (!g_testMatch && !g_matchConfigured)
+            return false;
+        g_hold = on;
+        return true;
     }
 
     void setEventCallback(std::function<void(const Event &)> callback)
@@ -4971,6 +5333,22 @@ namespace tmb::net
         runtime.registerFunction(kPlayUniversalYouDidGoodSound, &playUniversalYouDidGoodSoundOverride);
         rememberPrior(runtime, kPlayerUpdateInputs);
         runtime.registerFunction(kPlayerUpdateInputs, &playerUpdateInputsOverride);
+        rememberPrior(runtime, kAiUpdateInputs);
+        runtime.registerFunction(kAiUpdateInputs, &aiUpdateInputsOverride);
+        rememberPrior(runtime, kRtPauseRT);
+        runtime.registerFunction(kRtPauseRT, &rtPauseRTOverride);
+        rememberPrior(runtime, kRtReturnToShell);
+        runtime.registerFunction(kRtReturnToShell, &rtReturnToShellOverride);
+        rememberPrior(runtime, kShellSetPlayerThatPaused);
+        runtime.registerFunction(kShellSetPlayerThatPaused, &shellSetPlayerThatPausedOverride);
+        rememberPrior(runtime, kGameCheckPlayerHealth);
+        runtime.registerFunction(kGameCheckPlayerHealth, &gameCheckPlayerHealthOverride);
+        rememberPrior(runtime, kUiFilmClutter);
+        runtime.registerFunction(kUiFilmClutter, &uiFilmClutterOverride);
+        rememberPrior(runtime, kUpdateWeapons);
+        runtime.registerFunction(kUpdateWeapons, &updateWeaponsOverride);
+        rememberPrior(runtime, kGameResolveCollisions);
+        runtime.registerFunction(kGameResolveCollisions, &gameResolveCollisionsOverride);
         rememberPrior(runtime, kWeaponsCreateWeapon);
         runtime.registerFunction(kWeaponsCreateWeapon, &weaponsCreateWeaponOverride);
         rememberPrior(runtime, kVehicleTakeHit);
@@ -5176,6 +5554,7 @@ namespace tmb::net
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
         g_rdram = rdram;
+        g_runtime = runtime;
         updateRelicVisualsLocked(rdram, ctx, runtime);
         if (g_game == 0u || g_pending.empty())
             return;

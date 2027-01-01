@@ -74,6 +74,7 @@ HARNESS = r'''
 #include "tmb_net_hooks.h"
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <vector>
@@ -177,6 +178,29 @@ static void priorSetFire(uint8_t *, R5900Context *, Runtime *)
     if (f_setFire) return;
     ++priorSetFireCount;
 }
+static int priorAiInputs = 0, priorPauseRT = 0, priorReturnToShell = 0, priorCheckHealth = 0, priorShellPaused = 0,
+    priorFilmClutter = 0, priorVehicleUpdate = 0, priorUpdateWeapons = 0, priorResolveCollisions = 0;
+static uint32_t lastReturnReason = 0xffffffffu, lastReturnDelay = 0xffffffffu;
+static std::function<void(uint8_t *, R5900Context *, Runtime *)> f_playerUpdateInputs;
+static void priorAiInputsFn(uint8_t *, R5900Context *, Runtime *) { ++priorAiInputs; }
+static void priorPauseRTFn(uint8_t *, R5900Context *, Runtime *) { ++priorPauseRT; }
+static void priorReturnToShellFn(uint8_t *, R5900Context *c, Runtime *)
+{
+    ++priorReturnToShell;
+    lastReturnReason = getRegU32(c, 4);
+    lastReturnDelay = getRegU32(c, 5);
+}
+static void priorCheckHealthFn(uint8_t *, R5900Context *, Runtime *) { ++priorCheckHealth; }
+static void priorShellPausedFn(uint8_t *, R5900Context *, Runtime *) { ++priorShellPaused; }
+static void priorFilmClutterFn(uint8_t *, R5900Context *, Runtime *) { ++priorFilmClutter; }
+static void priorVehicleUpdateFn(uint8_t *, R5900Context *, Runtime *) { ++priorVehicleUpdate; }
+static void priorUpdateWeaponsFn(uint8_t *, R5900Context *, Runtime *) { ++priorUpdateWeapons; }
+static void priorResolveCollisionsFn(uint8_t *, R5900Context *, Runtime *) { ++priorResolveCollisions; }
+static void priorPlayerUpdateInputs(uint8_t *r, R5900Context *c, Runtime *rt)
+{
+    if (f_playerUpdateInputs)
+        f_playerUpdateInputs(r, c, rt);
+}
 static void priorParticleCreateFx(uint8_t *r, R5900Context *c, Runtime *)
 {
     ++priorRelicFxCreates;
@@ -249,6 +273,7 @@ static void begin(int count, const uint32_t *kinds = nullptr)
         cars[i] = net::MatchCar{true, kind, net::Owner::Other};
     }
     check(net::startMatch(cars, 0, "SUBURB", "deathmatch"), "startMatch");
+    check(net::setHold(false), "A8: setHold(false) after startMatch");
     net::onRuleStep(ram.data(), GAME);
     SW(GAME + 0x1b3db4u, static_cast<uint32_t>(count));
     SW(0x4fad28u, SHELL);
@@ -267,6 +292,60 @@ static void begin(int count, const uint32_t *kinds = nullptr)
     priorDispatchDamage = -1;
     priorDetonateCount = 0;
     priorSetFireCount = 0;
+}
+
+static void callHook(uint32_t address, R5900Context &c);
+
+// A configured match with all eight cars loaded by the game: player car in game slot 0, the other seven as the
+// game's AI cars (slots 1..7 in AI list order), each with its own driver and AI record. InitPlayers binds them.
+static void beginRoles(const net::MatchCar cars[8], int mine)
+{
+    net::endMatch();
+    std::fill(ram.begin(), ram.end(), 0);
+    check(net::startMatch(cars, mine, "SUBURB", "deathmatch"), "roles: startMatch");
+    net::setHold(false);
+    net::onRuleStep(ram.data(), GAME);
+    SW(GAME + 0x1b3db4u, 8u);
+    SW(0x4fad28u, SHELL);
+    SW(SHELL + 0x1a360u, 1u);
+    SW(SHELL + 0x1a368u, 7u);
+    for (int i = 0; i < 8; ++i)
+    {
+        priorTakeDamage[i] = 0;
+        SW(veh(i) + 0x20b0u, 0x1000u + static_cast<uint32_t>(i));
+        setupCar(i, cars[i].kind, net::Owner::None, 0.0f, 0.0f, 0.0f, 0x1000u + static_cast<uint32_t>(i));
+    }
+    SW(GAME + 0x1b28b0u, veh(0)); // game player vehicle
+    for (int i = 0; i < 8; ++i)
+        SW(GAME + 0x1b28c0u + 4u * static_cast<uint32_t>(i), veh(i + 1)); // game AI list, 7 cars
+    SW(GAME + 0x1b3dc4u, 7u);
+    SW(GAME + 0x1b3dc0u, 7u);
+    // Loaded roles: the player car owns combos[0]; AI car i uses drivers[i-1] (+0x2000) and aiRecords[i-1] (+0x2004).
+    SW(veh(0) + 0x2000u, GAME + 0x140a00u);
+    SW(veh(0) + 0x2004u, 0u);
+    SW(veh(0) + 0x580u, 1u);
+    SW(veh(0) + 0x20b4u, 0u);
+    SW(veh(0) + 0x20bcu, 1u);
+    SW(veh(0) + 0x20c0u, 0u);
+    for (int i = 1; i < 8; ++i)
+    {
+        SW(veh(i) + 0x2000u, GAME + 0x1466d0u + static_cast<uint32_t>(i - 1) * 0x2c0u);
+        SW(veh(i) + 0x2004u, GAME + 0x142990u + static_cast<uint32_t>(i - 1) * 0x620u);
+        SW(veh(i) + 0x580u, 2u);
+        SW(veh(i) + 0x20b4u, 3u);
+        SW(veh(i) + 0x20bcu, 0u);
+        SW(veh(i) + 0x20c0u, 3u);
+    }
+    for (uint32_t off = 0; off < 7u * 0x620u; off += 4u)
+        SW(GAME + 0x142990u + off, 0x5a000000u + off); // AI record block pattern: must stay whole
+    priorCreateSlot = 0;
+    priorLockCone = 0;
+    priorDispatchDamage = -1;
+    priorDetonateCount = 0;
+    priorSetFireCount = 0;
+    R5900Context ip = baseCtx();
+    SET_GPR_U32(&ip, 4, SHELL);
+    callHook(0x15eeb0u, ip);
 }
 
 static void runRule() { net::onRuleStep(ram.data(), GAME); }
@@ -571,6 +650,7 @@ static void testD()
     // addCar / removeCar, and MyBot <-> HostBot keeps state 2.
     begin(1);
     setupCar(0, 0x20u, net::Owner::Mine, 0, 0, 0, 0x1000u);
+    setupCar(1, 0x40u, net::Owner::None, 0, 0, 0, 0x1001u); // A3: loaded kind must match addCar's kind
     check(net::addCar(1, 0x40u, net::Owner::MyBot), "D: addCar");
     check(W(veh(1) + 0x580u) == 2u, "D: MyBot keeps game driver state 2");
     check(net::addCar(1, 0x40u, net::Owner::HostBot), "D: change MyBot to HostBot");
@@ -769,9 +849,681 @@ static void testShowRelicAndObject()
     net::endMatch();
 }
 
+static bool aiRecordsPattern()
+{
+    for (uint32_t off = 0; off < 7u * 0x620u; off += 4u)
+        if (W(GAME + 0x142990u + off) != 0x5a000000u + off)
+            return false;
+    return true;
+}
+
+static void testR4A1()
+{
+    // A1: every hook that skips its original returns straight to its caller (pc == ra).
+    begin(2);
+    setupCar(0, 0x20u, net::Owner::Mine, 0, 0, 0, 0x1000u);
+    setupCar(1, 0x40u, net::Owner::Other, 10, 0, 0, 0x1001u);
+    SW(GAME + 0x1b28b0u, veh(0));
+    SW(GAME + 0x1b28c0u, veh(1));
+    SW(GAME + 0x1b3dc0u, 1u);
+    SW(GAME + 0x1b3dc4u, 1u);
+    {
+        R5900Context ip = baseCtx();
+        SET_GPR_U32(&ip, 4, SHELL);
+        callHook(0x15eeb0u, ip); // InitPlayers: the test match is on, slot 1 is remote
+    }
+    const uint32_t ra = 0x00123450u;
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 31, ra);
+        SET_GPR_U32(&c, 2, 0xdeadbeefu);
+        SET_GPR_U32(&c, 4, GAME + 0x190c20u);
+        SET_GPR_U32(&c, 5, 0x11u);
+        SET_GPR_U32(&c, 6, veh(1));
+        callHook(0x1b72f0u, c);
+        check(getRegU32(&c, 2) == 0u && c.pc == ra, "A1: D6 refusal returns to the caller (pc == ra)");
+    }
+    uint8_t in[18];
+    for (int i = 0; i < 18; ++i) in[i] = static_cast<uint8_t>(0x30 + i);
+    check(net::setCarInputs(1, in), "A1: remote inputs set");
+    for (int i = 0; i < 18; ++i) SB(veh(1) + 0x584u + i, 0);
+    const uint32_t skipAddrs[3] = {0x1af4c0u, 0x1a90b8u, 0x156810u}; // combos, frozen pad, player inputs
+    for (uint32_t addr : skipAddrs)
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 31, ra);
+        SET_GPR_U32(&c, 4, veh(1));
+        callHook(addr, c);
+        check(c.pc == ra, "A1: remote skip hook returns to the caller (pc == ra)");
+    }
+    bool same = true;
+    for (int i = 0; i < 18; ++i) same = same && B(veh(1) + 0x584u + i) == in[i];
+    check(same, "A1: remote player inputs copied");
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 31, ra);
+        callHook(0x155318u, c); // UpdatePickups online
+        check(c.pc == ra, "A1: online UpdatePickups skip returns to the caller");
+    }
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 31, ra);
+        callHook(0x133ed8u, c); // gameGetStartPoint after the match started
+        check(c.pc == ra, "A1: gameGetStartPoint skip returns to the caller");
+    }
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 31, ra);
+        callHook(0x12b418u, c); // fodderRespawn online
+        check(c.pc == ra, "A1: online fodderRespawn skip returns to the caller");
+    }
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 31, ra);
+        SET_GPR_U32(&c, 7, 3u);
+        callHook(0x112358u, c); // AddMessage with view 3 while a remote car exists
+        check(c.pc == ra, "A1: remote AddMessage skip returns to the caller");
+    }
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 31, ra);
+        SET_GPR_U32(&c, 4, GAME + 0x1abe50u + 3u * 0xa00u + 0x7e4u);
+        SET_GPR_U32(&c, 5, veh(1));
+        callHook(0x1867c0u, c); // good sound for remote view 3
+        check(c.pc == ra, "A1: remote good-sound skip returns to the caller");
+    }
+    check(net::setRelic(0, 1), "A1: Defiance on the local car");
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 31, ra);
+        SET_GPR_U32(&c, 4, veh(0));
+        callHook(0x1b0560u, c); // SetCarOnFire refused by Defiance
+        check(c.pc == ra, "A1: Defiance fire skip returns to the caller");
+    }
+    net::setRelic(0, -1);
+    net::setDeathCallback([](int) { return false; });
+    SF(veh(0) + 0x3f4u, 0.0f);
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 31, ra);
+        SET_GPR_U32(&c, 4, veh(0));
+        callHook(0x1ae2f0u, c); // refused blow-up
+        check(c.pc == ra && near(F(veh(0) + 0x3f4u), 1.0f), "A1: refused blow-up returns to the caller");
+    }
+    net::setDeathCallback({});
+    {
+        const uint32_t cs = csOf(1);
+        SB(cs + 0xcu, 0);
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 31, ra);
+        SET_GPR_U32(&c, 4, GAME + 0x19be40u);
+        SET_GPR_U32(&c, 5, veh(1));
+        SET_GPR_U32(&c, 6, cs);
+        callHook(0x155c10u, c); // hidden pickup
+        check(c.pc == ra, "A1: hidden pickup skip returns to the caller");
+        SB(cs + 0xcu, 1);
+        net::setPickupCallback([](int, int, int) { return false; });
+        R5900Context c2 = baseCtx();
+        SET_GPR_U32(&c2, 31, ra);
+        SET_GPR_U32(&c2, 4, GAME + 0x19be40u);
+        SET_GPR_U32(&c2, 5, veh(1));
+        SET_GPR_U32(&c2, 6, cs);
+        callHook(0x155c10u, c2); // refused pickup
+        check(c2.pc == ra, "A1: refused pickup returns to the caller");
+        net::setPickupCallback({});
+    }
+    net::endMatch();
+}
+
+static void testR4A4()
+{
+    net::MatchCar cars[8];
+    const net::Owner owners[8] = {net::Owner::Mine, net::Owner::Other, net::Owner::MyBot, net::Owner::HostBot,
+                                  net::Owner::None, net::Owner::None, net::Owner::None, net::Owner::None};
+    for (int i = 0; i < 8; ++i)
+        cars[i] = net::MatchCar{true, 0x20u + 0x20u * static_cast<uint32_t>(i), owners[i]};
+    beginRoles(cars, 0);
+    const uint32_t shared = GAME + 0x140a00u + 0x7e4u;
+    check(W(veh(0) + 0x580u) == 1u && W(veh(0) + 0x2000u) == GAME + 0x140a00u && W(veh(0) + 0x2004u) == 0u &&
+          W(veh(0) + 0x20b4u) == 0u && W(veh(0) + 0x20bcu) == 1u && net::getCarOwner(0) == net::Owner::Mine,
+          "A4: local player car keeps combos[0]");
+    check(W(veh(1) + 0x580u) == 1u && W(veh(1) + 0x2000u) == shared && W(veh(1) + 0x2004u) == 0u &&
+          W(veh(1) + 0x20b4u) == 3u && W(veh(1) + 0x20bcu) == 0u && W(veh(1) + 0x20c0u) == 3u &&
+          net::getCarOwner(1) == net::Owner::Other, "A4: remote car uses the shared controller record");
+    check(W(shared + 0x7b4u) == 0xffffffffu && W(shared) == 0u && W(shared + 4u) == 0u,
+          "A4: shared controller is zeroed with pad port -1");
+    for (int i = 2; i <= 3; ++i)
+        check(W(veh(i) + 0x580u) == 2u &&
+              W(veh(i) + 0x2004u) == GAME + 0x142990u + static_cast<uint32_t>(i - 1) * 0x620u &&
+              W(veh(i) + 0x2000u) == GAME + 0x1466d0u + static_cast<uint32_t>(i - 1) * 0x2c0u &&
+              W(veh(i) + 0x20b4u) == 3u && W(veh(i) + 0x20bcu) == 0u && W(veh(i) + 0x20c0u) == 3u,
+              "A4: bot car keeps its driver and AI record");
+    check(aiRecordsPattern(), "A4: all seven AI records stay whole after InitPlayers");
+    check(W(GAME + 0x1b3dc4u) == 2u && W(GAME + 0x1b3dc0u) == 2u && W(GAME + 0x1b28c0u) == veh(2) &&
+          W(GAME + 0x1b28c4u) == veh(3) && W(GAME + 0x1b28c8u) == 0u, "A4: AI list keeps only the bot cars");
+    check(net::getCarOwner(4) == net::Owner::None && W(veh(4) + 0x580u) == 1u && W(veh(4) + 0x2000u) == shared &&
+          W(veh(4) + 0x2004u) == 0u, "A4: owner None car loads as a remote placeholder");
+
+    // A4/B2: remote player -> MyBot/HostBot -> remote player; saved records come back, g_remote follows.
+    check(net::setCarOwner(1, net::Owner::MyBot), "A4: remote player car becomes a bot");
+    check(W(veh(1) + 0x580u) == 2u && W(veh(1) + 0x2004u) == GAME + 0x142990u &&
+          W(veh(1) + 0x2000u) == GAME + 0x1466d0u && W(veh(1) + 0x20b4u) == 3u && W(veh(1) + 0x20bcu) == 0u &&
+          W(veh(1) + 0x20c0u) == 3u, "A4: bot gets its saved driver, AI record and view back");
+    check(W(GAME + 0x1b3dc4u) == 3u && W(GAME + 0x1b28c8u) == veh(1), "A4: bot added to the AI list");
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 31, 0x00125000u);
+        SET_GPR_U32(&c, 4, veh(1));
+        callHook(0x1af4c0u, c);
+        check(c.pc != 0x00125000u, "B2: setCarOwner to MyBot clears g_remote");
+    }
+    check(net::setCarOwner(1, net::Owner::HostBot), "A4: MyBot -> HostBot");
+    check(W(veh(1) + 0x580u) == 2u && W(veh(1) + 0x2004u) == GAME + 0x142990u && W(GAME + 0x1b3dc4u) == 3u &&
+          W(GAME + 0x1b28c8u) == veh(1) && net::getCarOwner(1) == net::Owner::HostBot,
+          "A4: HostBot keeps its AI record and list place");
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 31, 0x00125000u);
+        SET_GPR_U32(&c, 4, veh(1));
+        callHook(0x1af4c0u, c);
+        check(c.pc != 0x00125000u, "B2: setCarOwner to HostBot clears g_remote");
+    }
+    check(net::setCarOwner(1, net::Owner::Other), "A4: bot becomes a remote player");
+    check(W(veh(1) + 0x580u) == 1u && W(veh(1) + 0x2000u) == shared && W(veh(1) + 0x2004u) == 0u &&
+          W(veh(1) + 0x20b4u) == 3u && W(veh(1) + 0x20bcu) == 0u && W(GAME + 0x1b3dc4u) == 2u &&
+          W(GAME + 0x1b28c8u) == 0u, "A4: remote player gets the shared controller; AI list drops the car");
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 31, 0x00125000u);
+        SET_GPR_U32(&c, 4, veh(1));
+        callHook(0x1af4c0u, c);
+        check(c.pc == 0x00125000u, "B2: Other is remote again");
+    }
+
+    // A2/A3: addCar restores the interactive id for every owner and refuses another kind.
+    const net::Owner addOwners[4] = {net::Owner::Other, net::Owner::MyBot, net::Owner::HostBot, net::Owner::Mine};
+    const int addEntries[4] = {1, 2, 3, 0};
+    for (int k = 0; k < 4; ++k)
+    {
+        const int entry = addEntries[k];
+        const uint32_t kind = cars[entry].kind;
+        check(net::removeCar(entry), "A2: removeCar");
+        check(W(GAME + 0x1b3de8u + 4u * static_cast<uint32_t>(entry)) == 0u, "A2: removeCar clears the interactive id");
+        check(!net::addCar(entry, kind + 0x20u, addOwners[k]), "A3: addCar refuses another kind than the loaded one");
+        check(W(veh(entry) + 0x580u) == 0u && W(veh(entry) + 0x20a8u) == kind, "A3: a refused addCar changes nothing");
+        check(net::addCar(entry, kind, addOwners[k]), "A2: addCar with the loaded kind");
+        check(W(GAME + 0x1b3de8u + 4u * static_cast<uint32_t>(entry)) == 0x1000u + static_cast<uint32_t>(entry),
+              "A2: addCar restores the interactive id for every owner");
+    }
+    check(W(veh(0) + 0x580u) == 1u && W(veh(0) + 0x2000u) == GAME + 0x140a00u && W(veh(0) + 0x2004u) == 0u &&
+          W(veh(0) + 0x20b4u) == 0u && W(veh(0) + 0x20bcu) == 1u, "A4: Mine addCar restores the loaded player role");
+    check(!net::addCar(0, 0x40u, net::Owner::Mine), "A3: active addCar with another kind refused");
+    check(W(veh(0) + 0x20a8u) == 0x20u && W(veh(0) + 0x580u) == 1u, "A3: active kind stays unchanged");
+    check(!net::addCar(1, 0x80u, net::Owner::Other), "A3: active remote addCar with another kind refused");
+    check(W(veh(1) + 0x20a8u) == 0x40u && W(veh(1) + 0x580u) == 1u, "A3: remote kind stays unchanged");
+    check(aiRecordsPattern(), "A4: AI records still whole after every role change");
+    net::endMatch();
+}
+
+static void testR4A5()
+{
+    net::MatchCar cars[8];
+    cars[0] = net::MatchCar{true, 0x20u, net::Owner::Mine};
+    cars[1] = net::MatchCar{true, 0x40u, net::Owner::HostBot};
+    cars[2] = net::MatchCar{true, 0x60u, net::Owner::MyBot};
+    for (int i = 3; i < 8; ++i)
+        cars[i] = net::MatchCar{true, 0x20u + 0x20u * static_cast<uint32_t>(i), net::Owner::None};
+    beginRoles(cars, 0);
+    const uint32_t shared = GAME + 0x140a00u + 0x7e4u;
+    check(W(veh(1) + 0x580u) == 2u && W(veh(1) + 0x2004u) == GAME + 0x142990u &&
+          W(veh(1) + 0x2000u) == GAME + 0x1466d0u, "A5: HostBot stays a state 2 AI car with its records");
+    check(W(GAME + 0x1b3dc4u) == 2u && W(GAME + 0x1b28c0u) == veh(1) && W(GAME + 0x1b28c4u) == veh(2),
+          "A5: HostBot stays in the AI list");
+    uint8_t in[18];
+    for (int i = 0; i < 18; ++i) in[i] = static_cast<uint8_t>(0x40 + i);
+    check(net::setCarInputs(1, in), "A5: inputs set for HostBot");
+    for (int i = 0; i < 18; ++i) SB(veh(1) + 0x584u + i, 0);
+    int before = priorAiInputs;
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 31, 0x00126000u);
+        SET_GPR_U32(&c, 4, veh(1));
+        callHook(0x1014a0u, c);
+        bool same = true;
+        for (int i = 0; i < 18; ++i) same = same && B(veh(1) + 0x584u + i) == in[i];
+        check(c.pc == 0x00126000u && same && priorAiInputs == before,
+              "A5: HostBot copies the host's inputs and skips the AI");
+        check(W(veh(1) + 0x580u) == 2u && W(veh(1) + 0x2004u) == GAME + 0x142990u && W(GAME + 0x1b3dc4u) == 2u,
+              "A5: HostBot keeps state 2, AI record and list place after the copy");
+    }
+    check(net::setCarOwner(1, net::Owner::MyBot), "A5: HostBot becomes MyBot");
+    for (int i = 0; i < 18; ++i) SB(veh(1) + 0x584u + i, 0);
+    {
+        int before2 = priorAiInputs;
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 4, veh(1));
+        callHook(0x1014a0u, c);
+        check(priorAiInputs == before2 + 1 && B(veh(1) + 0x584u) == 0u, "A5: MyBot runs the game's AI again");
+    }
+    check(net::setCarOwner(1, net::Owner::Other), "A5: bot becomes a remote player");
+    check(W(veh(1) + 0x580u) == 1u && W(veh(1) + 0x2000u) == shared && W(veh(1) + 0x2004u) == 0u,
+          "A5: remote player gets the shared controller record");
+    bool firstRecord = true;
+    for (uint32_t off = 0; off < 0x620u; off += 4u)
+        firstRecord = firstRecord && W(GAME + 0x142990u + off) == 0x5a000000u + off;
+    check(firstRecord, "A4: the first AI record was never overwritten");
+    net::endMatch();
+}
+
+static void testR4A6()
+{
+    net::endMatch();
+    std::fill(ram.begin(), ram.end(), 0);
+    R5900Context init = baseCtx();
+    SET_GPR_U32(&init, 4, GAME);
+    callHook(0x12f258u, init); // initAfterDbLoad: the game pointer is known, no match
+    net::MatchCar cars[8];
+    cars[0] = net::MatchCar{true, 0x20u, net::Owner::Mine};
+    SW(0x4fad28u, SHELL);
+    SW(SHELL + 0x1a364u, 5u);
+    check(net::startMatch(cars, 0, "SUBURB", "deathmatch"), "A6: startMatch on the multiplayer page");
+    check(W(0x4fb3e0u) == 1u && W(0x4fafbcu) == 0u, "A6: startMatch asks uiMain to leave and load, no legal movies");
+    check(W(SHELL + 0x1a360u) == 1u && W(SHELL + 0x19da4u) == 0x20u && W(SHELL + 0x1a368u) == 0u &&
+          W(SHELL + 0x1a35cu) == 6u && W(SHELL + 0x1a364u) == 0u, "A6: shell settings for the load");
+
+    // A8: startMatch turns the hold on by itself; the freeze hooks skip their originals; placeCar works.
+    const int vu = priorVehicleUpdate, rcol = priorResolveCollisions, uw = priorUpdateWeapons;
+    {
+        R5900Context c = baseCtx(); SET_GPR_U32(&c, 31, 0x00124000u); SET_GPR_U32(&c, 4, veh(0)); callHook(0x1a83a8u, c);
+        check(c.pc == 0x00124000u, "A8: frozen car frame returns to the caller");
+    }
+    {
+        R5900Context c = baseCtx(); SET_GPR_U32(&c, 31, 0x00124004u); callHook(0x1335c8u, c);
+        check(c.pc == 0x00124004u, "A8: collisions/physics pass skipped while held");
+    }
+    {
+        R5900Context c = baseCtx(); SET_GPR_U32(&c, 31, 0x00124008u); callHook(0x1b1120u, c);
+        check(c.pc == 0x00124008u, "A8: weapons update skipped while held");
+    }
+    check(priorVehicleUpdate == vu && priorResolveCollisions == rcol && priorUpdateWeapons == uw, "A8: hold skips the originals");
+    {
+        const int pc0 = priorCreateSlot;
+        R5900Context upd = baseCtx();
+        check(net::fireWeapon(0, 0x11, 3, 0, 0, 0, 0, -1, 30.0f, 0), "A8: fireWeapon queued while held");
+        net::onGameUpdate(ram.data(), &upd, nullptr);
+        check(priorCreateSlot == pc0, "A8: weapons do not fire while held");
+        SW(veh(0) + 0x2104u, 5u);
+        check(net::placeCar(0, 1.0f, 2.0f, 3.0f, 0.5f), "A8: placeCar queued while held");
+        net::onGameUpdate(ram.data(), &upd, nullptr);
+        check(W(veh(0) + 0x2104u) == 0u, "A8: placeCar works while held");
+    }
+    check(net::setHold(false), "A8: setHold(false)");
+    {
+        R5900Context c = baseCtx(); SET_GPR_U32(&c, 4, veh(0)); callHook(0x1a83a8u, c);
+        R5900Context c2 = baseCtx(); callHook(0x1335c8u, c2);
+        R5900Context c3 = baseCtx(); callHook(0x1b1120u, c3);
+        check(priorVehicleUpdate == vu + 1 && priorResolveCollisions == rcol + 1 && priorUpdateWeapons == uw + 1,
+              "A8: setHold(false) runs the originals again");
+    }
+
+    // A6: endMatch while the menu load request is pending takes it back.
+    const int retLeave = priorReturnToShell;
+    net::endMatch();
+    check(W(0x4fb3e0u) == 0u && priorReturnToShell == retLeave, "A6: endMatch before the load cancels it");
+    check(!net::setHold(true), "A8: setHold outside a match is refused");
+
+    // A6: endMatch while the level loads stops the load without the race return.
+    check(net::startMatch(cars, 0, "SUBURB", "deathmatch"), "A6: second startMatch");
+    SW(SHELL + 0x1a380u, 1u);
+    SW(SHELL + 0x1a384u, 1u);
+    net::endMatch();
+    check(W(SHELL + 0x1a380u) == 0u && W(SHELL + 0x1a384u) == 0u && W(SHELL + 0x1a364u) == 1u &&
+          priorReturnToShell == retLeave, "A6: endMatch while loading stops the load");
+    SW(0x4fb144u, 9u); SW(0x4fb148u, 9u); SW(0x4fb14cu, 9u);
+    {
+        const int fc = priorFilmClutter;
+        R5900Context c = baseCtx();
+        callHook(0x19a710u, c);
+        check(priorFilmClutter == fc + 1 && W(0x4fb144u) == 2u && W(0x4fb148u) == 2u && W(0x4fb14cu) == 2u &&
+              W(SHELL + 0x1a364u) == 0u, "A6: uiFilmClutter sends the return to the MULTIPLAYER page");
+    }
+
+    // A6: endMatch in the middle of a race leaves with reason 3 and returns to the MULTIPLAYER page.
+    check(net::startMatch(cars, 0, "SUBURB", "deathmatch"), "A6: third startMatch");
+    net::onRuleStep(ram.data(), GAME);
+    SW(SHELL + 0x1a380u, 1u);
+    int menu = 0, stepCalls = 0;
+    net::setMenuCallback([&] { ++menu; });
+    net::setBeforeStepCallback([&](uint64_t) { ++stepCalls; });
+    net::endMatch();
+    check(priorReturnToShell == retLeave + 1 && lastReturnReason == 3u && lastReturnDelay == 0u,
+          "A6: endMatch mid-race uses the game's return with reason 3");
+    check(W(SHELL + 0x1a364u) == 1u, "A6: backFromGame set for the return (no intro movie)");
+    net::onRuleStep(ram.data(), GAME);
+    check(stepCalls == 0, "B4: endMatch forgets the step callbacks");
+    {
+        const int fc = priorFilmClutter;
+        R5900Context c = baseCtx();
+        SW(0x4fb144u, 9u); SW(0x4fb148u, 9u); SW(0x4fb14cu, 9u);
+        callHook(0x19a710u, c);
+        check(priorFilmClutter == fc + 1 && W(0x4fb144u) == 2u && W(0x4fb148u) == 2u && W(0x4fb14cu) == 2u &&
+              W(SHELL + 0x1a364u) == 0u, "A6: the front end lands on screen 2 (MULTIPLAYER)");
+        SW(0x4fb144u, 5u);
+        callHook(0x19a710u, c);
+        check(W(0x4fb144u) == 5u, "A6: only the first frame is forced");
+    }
+    check(net::startMatch(cars, 0, "SUBURB", "deathmatch"), "A6: fourth startMatch");
+    {
+        R5900Context p = baseCtx();
+        callHook(0x15ba28u, p);
+        check(menu == 0, "B4: endMatch cleared the menu callback");
+    }
+    net::endMatch();
+}
+
+static void testR4A7()
+{
+    begin(2);
+    setupCar(0, 0x20u, net::Owner::Mine, 0, 0, 0, 0x1000u);
+    setupCar(1, 0x40u, net::Owner::Other, 10, 0, 0, 0x1001u);
+    int menu = 0;
+    net::setMenuCallback([&] { ++menu; });
+    const int pauseBefore = priorPauseRT, retBefore = priorReturnToShell;
+    {
+        R5900Context p = baseCtx();
+        SET_GPR_U32(&p, 31, 0x00123000u);
+        callHook(0x15ba28u, p);
+        check(menu == 1 && p.pc == 0x00123000u && priorPauseRT == pauseBefore && priorReturnToShell == retBefore,
+              "A7: START calls the menu callback and nothing else");
+    }
+    const uint32_t reasons[3] = {1u, 2u, 6u};
+    for (uint32_t reason : reasons)
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 31, 0x00123010u);
+        SET_GPR_U32(&c, 2, 0xdeadbeefu);
+        SET_GPR_U32(&c, 4, reason);
+        SET_GPR_U32(&c, 5, reason == 1u ? 1u : 0u);
+        callHook(0x15bb58u, c);
+        check(getRegU32(&c, 2) == 0u && c.pc == 0x00123010u && priorReturnToShell == retBefore,
+              "A7: the game's own return to the shell is swallowed");
+    }
+    check(menu == 1, "A7: swallowed returns do not call the menu callback by themselves");
+    {
+        R5900Context hc = baseCtx();
+        SET_GPR_U32(&hc, 31, 0x00123020u);
+        callHook(0x133360u, hc);
+        check(hc.pc == 0x00123020u && priorCheckHealth == 0, "A7: gameCheckPlayerHealth does not end the match");
+    }
+    {
+        R5900Context sc = baseCtx();
+        SET_GPR_U32(&sc, 31, 0x00123030u);
+        callHook(0x168148u, sc);
+        check(sc.pc == 0x00123030u && priorShellPaused == 0, "A7: lost pad path does not mark a pause");
+    }
+    auto lostController = [](uint8_t *r, R5900Context *, Runtime *) {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 4, 6u);
+        SET_GPR_U32(&c, 5, 0u);
+        reg.funcs.at(0x15bb58u)(r, &c, nullptr);
+    };
+    auto callPlayerInputs = [&] {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 4, veh(0));
+        callHook(0x156810u, c);
+    };
+    f_playerUpdateInputs = lostController;
+    callPlayerInputs();
+    check(menu == 2 && priorReturnToShell == retBefore, "A7: lost controller calls the menu callback once, no leave");
+    callPlayerInputs();
+    check(menu == 2, "A7: lost controller does not repeat the callback while still lost");
+    f_playerUpdateInputs = {};
+    callPlayerInputs();
+    f_playerUpdateInputs = lostController;
+    callPlayerInputs();
+    check(menu == 3, "A7: a later lost controller calls the menu callback again");
+    f_playerUpdateInputs = {};
+    net::endMatch();
+    {
+        R5900Context p = baseCtx();
+        callHook(0x15ba28u, p);
+        check(priorPauseRT == pauseBefore + 1, "A7: outside a match from startMatch START pauses as before");
+        R5900Context r = baseCtx();
+        SET_GPR_U32(&r, 4, 1u);
+        SET_GPR_U32(&r, 5, 1u);
+        callHook(0x15bb58u, r);
+        check(priorReturnToShell == retBefore + 1 && lastReturnReason == 1u && lastReturnDelay == 1u,
+              "A7: outside a match from startMatch rtReturnToShell runs as before");
+        R5900Context c = baseCtx();
+        callHook(0x133360u, c);
+        check(priorCheckHealth == 1, "A7: outside a match gameCheckPlayerHealth runs as before");
+    }
+    net::endMatch();
+}
+
+static void testR4B1()
+{
+    uint32_t kinds[3] = {0x1a0u, 0x40u, 0x60u};
+    begin(3, kinds);
+    setupCar(0, 0x1a0u, net::Owner::Other, 0, 0, 0, 0x1000u);
+    setupCar(1, 0x40u, net::Owner::Other, 5, 0, 0, 0x1001u);
+    setupCar(2, 0x60u, net::Owner::Other, 12, 0, 0, 0x1002u);
+    SW(veh(0) + 0x23bcu, 1u);
+    SW(veh(0) + 0x23c0u, 60u);
+    SW(GAME + 0x1b3de8u, 0x1000u);
+    SW(GAME + 0x1b3decu, 0x1001u);
+    SW(GAME + 0x1b3df0u, 0x1002u);
+    static int directRam[2];
+    static int directCount;
+    directRam[0] = directRam[1] = -1;
+    directCount = 0;
+    f_dispatchHit = [](uint8_t *, R5900Context *c, Runtime *) {
+        const uint32_t handle = getRegU32(c, 8);
+        if (directCount < 2) directRam[directCount] = static_cast<int>(net::damageCause());
+        ++directCount;
+        if (handle == 0x1001u)
+        {
+            R5900Context h = takeHitCtx(1, 0, 10);
+            reg.funcs.at(0x1ad208u)(ram.data(), &h, nullptr);
+        }
+    };
+    f_updateSpecial = [](uint8_t *r, R5900Context *, Runtime *) {
+        for (int i = 0; i < 2; ++i)
+        {
+            R5900Context d = baseCtx();
+            SET_GPR_U32(&d, 4, 0x426720u);
+            SET_GPR_U32(&d, 5, 0x001e0000u);
+            SET_GPR_U32(&d, 6, 10u);
+            SET_GPR_U32(&d, 7, W(veh(0) + 0x20b0u));
+            SET_GPR_U32(&d, 8, 0x1001u);
+            reg.funcs.at(0x142d98u)(r, &d, nullptr);
+        }
+    };
+    R5900Context du = baseCtx();
+    SET_GPR_U32(&du, 5, veh(0));
+    callHook(0x14dae0u, du);
+    f_updateSpecial = {};
+    f_dispatchHit = {};
+    check(directCount == 2 && directRam[0] == static_cast<int>(net::Cause::Ram) &&
+          directRam[1] == static_cast<int>(net::Cause::Ram), "B1: both Darkside hits in the same step have cause Ram");
+    check(near(F(veh(2) + 0x3f4u), 85.0f), "B1: the second hit in the same step does not blast again");
+    check(near(F(veh(1) + 0x3f4u), 65.0f), "B1: target takes two 10 hits and one 15 blast");
+    net::endMatch();
+}
+
+static void testR4B3()
+{
+    net::MatchCar cars[8];
+    for (int i = 0; i < 8; ++i)
+    {
+        net::Owner o = net::Owner::None;
+        if (i == 0) o = net::Owner::Mine;
+        else if (i == 1) o = net::Owner::Other;
+        else if (i == 2) o = net::Owner::MyBot;
+        cars[i] = net::MatchCar{true, 0x20u + 0x20u * static_cast<uint32_t>(i), o};
+    }
+    beginRoles(cars, 0);
+    R5900Context upd = baseCtx();
+    uint8_t in[18];
+    for (int i = 0; i < 18; ++i) in[i] = static_cast<uint8_t>(0x20 + i);
+    // A player's car (entry 1, slot 1, Other): remove, add, hit it, drive it, shoot with it.
+    check(net::removeCar(1), "B3: remove player car");
+    check(!net::carValid(1) && W(veh(1) + 0x580u) == 0u && W(GAME + 0x1b3decu) == 0u, "B3: removed player car is out");
+    check(net::addCar(1, 0x40u, net::Owner::Other), "B3: add player car");
+    check(net::carValid(1) && W(veh(1) + 0x580u) == 1u && W(GAME + 0x1b3decu) == 0x1001u &&
+          W(veh(1) + 0x2000u) == GAME + 0x140a00u + 0x7e4u, "B3: player car back as remote with its interactive id");
+    {
+        R5900Context h = takeHitCtx(1, 0, 10);
+        callHook(0x1ad208u, h);
+        check(near(F(veh(1) + 0x3f4u), 90.0f), "B3: player car takes a hit after add");
+    }
+    check(net::setCarInputs(1, in), "B3: player car inputs set");
+    for (int i = 0; i < 18; ++i) SB(veh(1) + 0x584u + i, 0);
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 4, veh(1));
+        callHook(0x156810u, c);
+        bool same = true;
+        for (int i = 0; i < 18; ++i) same = same && B(veh(1) + 0x584u + i) == in[i];
+        check(same, "B3: player car takes its set inputs after add");
+    }
+    {
+        check(net::fireWeapon(1, 0x11, 3, 0, 0, 0, 0, -1, 30.0f, 0), "B3: player car fireWeapon queued");
+        const int before = priorCreateSlot;
+        net::onGameUpdate(ram.data(), &upd, nullptr);
+        const uint32_t w = GAME + 0x190c20u + 0xa0u + static_cast<uint32_t>(before) * 0x1c0u;
+        check(priorCreateSlot == before + 1 && W(w) == 1u && W(w + 0x14u) == 0x11u && W(w + 0x110u) == veh(1),
+              "B3: player car shoots after add");
+    }
+    // A bot (entry 2, slot 2, MyBot): remove, add, hit it, drive it, shoot with it.
+    check(net::removeCar(2), "B3: remove bot car");
+    check(!net::carValid(2) && W(veh(2) + 0x580u) == 0u && W(GAME + 0x1b3dc4u) == 0u, "B3: removed bot car is out");
+    check(net::addCar(2, 0x60u, net::Owner::MyBot), "B3: add bot car");
+    check(net::carValid(2) && W(veh(2) + 0x580u) == 2u && W(GAME + 0x1b3df0u) == 0x1002u &&
+          W(veh(2) + 0x2004u) == GAME + 0x142990u + 0x620u && W(veh(2) + 0x2000u) == GAME + 0x1466d0u + 0x2c0u &&
+          W(GAME + 0x1b3dc4u) == 1u && W(GAME + 0x1b28c0u) == veh(2),
+          "B3: bot car back with AI record, list place and interactive id");
+    {
+        R5900Context h = takeHitCtx(2, 0, 10);
+        callHook(0x1ad208u, h);
+        check(near(F(veh(2) + 0x3f4u), 90.0f), "B3: bot car takes a hit after add");
+    }
+    {
+        const int before = priorAiInputs;
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 4, veh(2));
+        callHook(0x1014a0u, c);
+        check(priorAiInputs == before + 1 && W(veh(2) + 0x2004u) == GAME + 0x142990u + 0x620u,
+              "B3: bot drives with its AI record after add");
+    }
+    {
+        check(net::fireWeapon(2, 0x11, 3, 0, 0, 0, 0, -1, 30.0f, 0), "B3: bot fireWeapon queued");
+        const int before = priorCreateSlot;
+        net::onGameUpdate(ram.data(), &upd, nullptr);
+        const uint32_t w = GAME + 0x190c20u + 0xa0u + static_cast<uint32_t>(before) * 0x1c0u;
+        check(priorCreateSlot == before + 1 && W(w) == 1u && W(w + 0x14u) == 0x11u && W(w + 0x110u) == veh(2),
+              "B3: bot shoots after add");
+    }
+    net::endMatch();
+}
+
+static void testR4C()
+{
+    // C: TMB_TEST_MATCH=1 path (no startMatch): SelectAICars and Shell::InitPlayers only.
+    net::endMatch();
+    std::fill(ram.begin(), ram.end(), 0);
+    SW(0x4fad28u, SHELL);
+    {
+        R5900Context ia = baseCtx();
+        SET_GPR_U32(&ia, 4, GAME);
+        callHook(0x12f258u, ia);
+    }
+    static constexpr uint32_t kTestKinds[8] = {0x20u, 0x40u, 0x60u, 0x80u, 0xa0u, 0xc0u, 0xe0u, 0x100u};
+    for (int i = 0; i < 8; ++i)
+    {
+        SW(veh(i) + 0x20b0u, 0x1000u + static_cast<uint32_t>(i));
+        SW(veh(i) + 0x20a8u, kTestKinds[i]);
+        SW(veh(i) + 0x580u, i == 0 ? 1u : 2u);
+        SF(veh(i) + 0x3f4u, 100.0f);
+        SW(veh(i) + 0x2018u, csOf(i));
+    }
+    SW(veh(0) + 0x2000u, GAME + 0x140a00u);
+    SW(veh(0) + 0x20b4u, 0u);
+    SW(veh(0) + 0x20bcu, 1u);
+    SW(veh(0) + 0x20c0u, 0u);
+    for (int i = 1; i < 8; ++i)
+    {
+        SW(veh(i) + 0x2000u, GAME + 0x1466d0u + static_cast<uint32_t>(i - 1) * 0x2c0u);
+        SW(veh(i) + 0x2004u, GAME + 0x142990u + static_cast<uint32_t>(i - 1) * 0x620u);
+        SW(veh(i) + 0x20b4u, 3u);
+        SW(veh(i) + 0x20bcu, 0u);
+        SW(veh(i) + 0x20c0u, 3u);
+    }
+    for (uint32_t off = 0; off < 7u * 0x620u; off += 4u)
+        SW(GAME + 0x142990u + off, 0x5a000000u + off);
+    SW(GAME + 0x1b28b0u, veh(0));
+    for (uint32_t i = 0; i < 7u; ++i)
+        SW(GAME + 0x1b28c0u + 4u * i, veh(static_cast<int>(i + 1u)));
+    SW(GAME + 0x1b3dc4u, 7u);
+    SW(GAME + 0x1b3dc0u, 7u);
+    {
+        R5900Context sa = baseCtx();
+        callHook(0x15ea48u, sa); // SelectAICars: the test match shell settings
+    }
+    check(net::testMatch() && W(SHELL + 0x1a360u) == 1u && W(SHELL + 0x1a368u) == 7u &&
+          W(SHELL + 0x19da4u) == 0x20u && W(SHELL + 0x19db4u) == 0x40u && W(SHELL + 0x19db4u + 24u) == 0x100u &&
+          W(SHELL + 0x19db4u + 28u) == 0u, "C: SelectAICars sets the test match shell (one player car, seven computer cars)");
+    {
+        R5900Context ip = baseCtx();
+        SET_GPR_U32(&ip, 4, SHELL);
+        callHook(0x15eeb0u, ip); // InitPlayers: cars 1..7 become remote player slots
+    }
+    const uint32_t shared = GAME + 0x140a00u + 0x7e4u;
+    check(net::testMatch() && net::getCarOwner(0) == net::Owner::Mine && net::getCarOwner(1) == net::Owner::Other &&
+          net::getCarOwner(7) == net::Owner::Other, "C: test match keeps the player car and remote cars 1..7");
+    bool ok = true;
+    for (int i = 1; i < 8; ++i)
+        ok = ok && W(veh(i) + 0x580u) == 1u && W(veh(i) + 0x2000u) == shared && W(veh(i) + 0x2004u) == 0u &&
+             W(veh(i) + 0x20b4u) == 3u && W(veh(i) + 0x20bcu) == 0u && W(veh(i) + 0x20c0u) == 3u &&
+             W(GAME + 0x1b3de8u + 4u * static_cast<uint32_t>(i)) == 0x1000u + static_cast<uint32_t>(i);
+    check(ok, "C: remote cars 1..7 share the idle controller record and keep their interactive ids");
+    check(W(shared + 0x7b4u) == 0xffffffffu, "C: shared controller pad port is -1");
+    check(W(GAME + 0x1b3dc4u) == 0u && W(GAME + 0x1b3dc0u) == 0u && W(GAME + 0x1b28c0u) == 0u,
+          "C: test match empties the AI list");
+    check(aiRecordsPattern(), "C: test match leaves the seven AI records whole");
+    uint8_t in[18];
+    for (int i = 0; i < 18; ++i) in[i] = static_cast<uint8_t>(0x10 + i);
+    check(net::setCarInputs(1, in), "C: setCarInputs on a test match remote car");
+    for (int i = 0; i < 18; ++i) SB(veh(1) + 0x584u + i, 0);
+    {
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 4, veh(1));
+        callHook(0x156810u, c);
+        bool same = true;
+        for (int i = 0; i < 18; ++i) same = same && B(veh(1) + 0x584u + i) == in[i];
+        check(same, "C: test match remote car uses setCarInputs");
+    }
+    net::endMatch();
+}
+
 int main()
 {
+#ifdef _WIN32
+    _putenv("TMB_TEST_MATCH=1");
+#else
+    setenv("TMB_TEST_MATCH", "1", 1);
+#endif
     // Register the stand-ins before install so rememberPrior keeps them.
+    reg.registerFunction(0x1014a0u, &priorAiInputsFn);
+    reg.registerFunction(0x15ba28u, &priorPauseRTFn);
+    reg.registerFunction(0x15bb58u, &priorReturnToShellFn);
+    reg.registerFunction(0x133360u, &priorCheckHealthFn);
+    reg.registerFunction(0x168148u, &priorShellPausedFn);
+    reg.registerFunction(0x19a710u, &priorFilmClutterFn);
+    reg.registerFunction(0x156810u, &priorPlayerUpdateInputs);
+    reg.registerFunction(0x1a83a8u, &priorVehicleUpdateFn);
+    reg.registerFunction(0x1b1120u, &priorUpdateWeaponsFn);
+    reg.registerFunction(0x1335c8u, &priorResolveCollisionsFn);
     reg.registerFunction(0x12f258u, [](uint8_t *, R5900Context *, Runtime *) {});
     reg.registerFunction(0x1ad208u, &priorTakeHit);
     reg.registerFunction(0x1b72f0u, &priorCreate);
@@ -793,6 +1545,14 @@ int main()
     testSparse();
     testD();
     testShowRelicAndObject();
+    testR4A1();
+    testR4A4();
+    testR4A5();
+    testR4A6();
+    testR4A7();
+    testR4B1();
+    testR4B3();
+    testR4C();
     if (generatedDetonate != 1) check(false, "D: generated detonate was called");
     if (failures)
     {

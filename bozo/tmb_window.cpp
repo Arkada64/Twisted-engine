@@ -42,6 +42,7 @@
 #include "bozo/app/device_pad.h"
 #include "bozo/app/input_bindings.h"
 #include "bozo/app/panel.h"
+#include "bozo/app/frame_pacer.h"
 #include "bozo/app/video_settings.h"
 #include "bozo/app/window.h"
 #include "bozo/ee/dispatcher.h"
@@ -323,6 +324,37 @@ int main(int argc, char **argv)
         return bozo::app::video::hudShapeAspect(bozo::app::video::hudShape(applied));
     };
     menuHooks.setPictureAspect = [](float aspect) { bozo::app::setPictureAspect(aspect); };
+    menuHooks.keepFramesGoing = [](bool online)
+    {
+        static int restore = -1; // -1 no change, 0 leave as is, 1 put pauseInBackground back on
+        if (online)
+        {
+            if (restore < 0)
+            {
+                const bozo::app::video::Shared shared = bozo::app::video::shared();
+                if (shared.open && shared.applied.pauseInBackground)
+                {
+                    restore = 1;
+                    bozo::app::video::Settings changed = shared.applied;
+                    changed.pauseInBackground = false;
+                    bozo::app::video::post(changed, false);
+                }
+                else
+                {
+                    restore = 0;
+                }
+            }
+            bozo::app::FramePacer::backgroundHold().store(false, std::memory_order_release);
+            return;
+        }
+        if (restore > 0)
+        {
+            bozo::app::video::Settings changed = bozo::app::video::shared().applied;
+            changed.pauseInBackground = true;
+            bozo::app::video::post(changed, false);
+        }
+        restore = -1;
+    };
     bozo::app::video::offerWidescreen(true); // runtime/tmb_widescreen.cpp
     bozo::app::video::offerWidescreenUltrawide(true);
     bozo::app::video::offerHudShapes(true);

@@ -3,6 +3,7 @@
 // the emulation (BozoEngine's phase4-inventory.md section 3).
 
 #include "bozo/state.h"
+#include "tmb_menu.h"
 #include "tmb_native_blocks.h"
 #include "tmb_original.h"
 #include "tmb_port.h"
@@ -586,6 +587,16 @@ namespace
 
     double hitchClock() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - g_hitchClockStart).count(); }
 
+    // REVIEW_4 A7: an online match must not stop when the window loses focus. The window's program (bozo/
+    // tmb_window.cpp, through tmb::menu::Hooks) drops "pause in background" and the pacer's background hold while
+    // the online rules run; it does nothing in the headless host, which has no window hold.
+    void keepOnlineFramesGoing()
+    {
+        const tmb::menu::Hooks h = tmb::menu::currentHooks();
+        if (h.keepFramesGoing)
+            h.keepFramesGoing(tmb::rules::online());
+    }
+
     // Holds the frame to the field rate, charges the EE the real time it did not account, ends the game's frame (the
     // host takes it: bozo::port::frameEnd); returns the frame's duration. Deterministic mode: exactly one field.
     double nativeFrameEnd(uint8_t *rdram, uint32_t gp, R5900Context *ctx, PS2Runtime *runtime)
@@ -594,6 +605,7 @@ namespace
         g_pacer.setPaced(bozo::port::realTime(runtime)); // a headless or checked run is not held to real time
         tmb::widescreen::update(rdram, ctx, runtime, false); // the window's picture shape as the views are now
         tmb::native::onMenuFrameEnd(); // TMB_NATIVE: publishes a menu frame's native draws (not in a match)
+        keepOnlineFramesGoing();
         const double step = g_pacer.frameEnd();
         tmb::cheats::logProgress(rdram, gp); // TMB_LOG_PROGRESS
         // TMB_TRACE_HITCH=<ms>: each game frame longer than that (from one frame end to the next), with when it ended.

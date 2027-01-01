@@ -4,8 +4,9 @@
 // callback set with setEventCallback(). The match rules advance in fixed 1/60 s steps.
 #pragma once
 
-// TMB_NET_HOOKS 2 is left out: addCar cannot load a model for a previously empty slot (showRelic now
-// draws its particle visual). See docs/NET_HOOKS.md (review 3 D, known limits).
+// TMB_NET_HOOKS 2: all hooks of review 3 D are present (REVIEW_4: review 3 D known limits closed; see
+// docs/NET_HOOKS.md). A match loads all eight cars; addCar only brings a loaded car back (owner None placeholders
+// are loaded like the others and removed at the first step).
 
 #include <cstddef>
 #include <cstdint>
@@ -83,9 +84,12 @@ namespace tmb::net
 
     void install(tmb::Registry &runtime);
 
-    // Match lifetime for net integration (MATCH.md). startMatch must be called before the level loads:
+    // Match lifetime for net integration (MATCH.md). startMatch is called on the MULTIPLAYER page: it stores the
+    // settings and goes on to the level load by itself (no car/level choice, no second controller, no movie).
     // cars[0..7] give kind (0 unused), owner and slot-used flag; mySlot is the local car (-1 watching);
     // map is an online map name (empty for the disc map); mode is the game mode (0 for the normal match).
+    // It holds the match from the start: setHold(false) lets the cars go. endMatch in the middle of a match leaves
+    // the race and comes back to the MULTIPLAYER page; endMatch forgets all callbacks and switches the hold off.
     struct MatchCar
     {
         bool used = false;
@@ -94,6 +98,11 @@ namespace tmb::net
     };
     bool startMatch(const MatchCar cars[8], int mine, const char *map, const char *mode);
     void endMatch();
+
+    // Hold: no car moves or can be steered, no weapons, machine guns, specials or jumps, bots do nothing and
+    // health stays; steps, step callbacks, camera, sound, picture and placeCar go on. On by itself from startMatch
+    // until setHold(false); endMatch switches it off. False when no match is active.
+    bool setHold(bool on);
 
     // Slots joining/leaving during a match (no explosion for removeCar).
     bool removeCar(int car);
@@ -168,6 +177,10 @@ namespace tmb::net
     void setEventCallback(std::function<void(const Event &)> callback);
     bool pollEvent(Event &event);
     void clearEvents();
+
+    // Called on the game thread when START is pressed during a match from startMatch (the game does not pause
+    // or leave: the host ends the match), and once when the local controller is lost. endMatch clears it.
+    void setMenuCallback(std::function<void()> callback);
 
     // Hooks that can refuse or change the game's action. All run on the game thread.
     // Damage: returns false or sets damage to 0 to refuse health loss; the game's effects still play with 0 damage.
