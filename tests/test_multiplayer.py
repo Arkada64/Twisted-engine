@@ -257,13 +257,13 @@ static void testPart2()
     check(!tmb::multiplayer::onlinePageOpen(), "part 2: no page before MULTIPLAYER is drawn");
 
     callMP(); // ONLINE selected, top page
-    check(tmb::multiplayer::onlinePageOpen(), "part 2: ONLINE on the top page keeps frames going");
+    check(!tmb::multiplayer::onlinePageOpen(), "part 2: the MULTIPLAYER top page keeps the pause setting");
     check(hasDraw("MULTIPLAYER") && hasDraw("ONLINE") && hasDraw("NOT READY YET"),
           "part 2: top page draws title, ONLINE and NOT READY YET when no pages are set");
 
     fakeInput = F_Down;
     callMP(); // LAN selected
-    check(tmb::multiplayer::onlinePageOpen(), "part 2: LAN on the top page keeps frames going");
+    check(!tmb::multiplayer::onlinePageOpen(), "part 2: the LAN selection on the top page keeps the pause setting");
     check(hasDraw("NOT READY YET"), "part 2: LAN without pages still shows NOT READY YET");
 
     fakeInput = F_Down;
@@ -286,7 +286,7 @@ static void testPart2()
 
     // Triangle leaves MULTIPLAYER for the title: offline, so keep the player's setting.
     callMP();
-    check(tmb::multiplayer::onlinePageOpen(), "part 2: top page ONLINE true before leaving");
+    check(!tmb::multiplayer::onlinePageOpen(), "part 2: top page false before leaving");
     fakeInput = F_Triangle;
     callMP();
     check(W(kNextScreen) == 0u && W(kTransitioning) == 1u, "part 2: Triangle asks for the title screen");
@@ -367,7 +367,7 @@ static void testPart3OpenAndBack()
     check(closedCalls == 0, "part 3: page false does not call closed");
     check(hasDraw("MULTIPLAYER") && hasDraw("ONLINE") && !hasDraw("NOT READY YET"),
           "part 3: page false draws the ONLINE top page, not NOT READY YET");
-    check(tmb::multiplayer::onlinePageOpen(), "part 3: back on the ONLINE top page is still online");
+    check(!tmb::multiplayer::onlinePageOpen(), "part 3: back on the top page keeps the pause setting");
     tmb::multiplayer::pageButton(Button::Ok);
     tmb::multiplayer::pageText('y');
     draws.clear();
@@ -869,6 +869,8 @@ class MultiplayerTests(unittest.TestCase):
         self.assertIn("tmb::multiplayer::pageButton", window)
         self.assertIn("tmb::multiplayer::pageText", window)
         self.assertIn("pageButtonForBinding", window)
+        self.assertIn("kLeftTriggerButton", window)
+        self.assertIn("kRightTriggerButton", window)
         self.assertNotIn("case SDLK_RETURN", window)
         self.assertNotIn("case SDLK_KP_ENTER", window)
 

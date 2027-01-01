@@ -559,7 +559,7 @@ namespace tmb::multiplayer
 
     bool onlinePageOpen()
     {
-        return g_pageOpen || (g_atTop && !g_onSplit && (g_line == 0 || g_line == 1));
+        return g_pageOpen;
     }
 
     bool pageInputOpen()

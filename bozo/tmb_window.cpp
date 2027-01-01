@@ -324,7 +324,20 @@ namespace
             const bozo::app::input::Binding binding{bozo::app::input::Source::GamepadAxis, axis, direction};
             PageButton button;
             if (pageButtonForBinding(cfg, binding, button))
+            {
                 tmb::multiplayer::pageButton(button);
+            }
+            else if (direction > 0 &&
+                     (axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER))
+            {
+                // input.ini's pad:LEFT_TRIGGER_2 / RIGHT_TRIGGER_2 are GamepadButton bindings with SDL's virtual
+                // trigger codes, but SDL sends only axis motion for a trigger.
+                using namespace bozo::app::input;
+                const int code = axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? kLeftTriggerButton : kRightTriggerButton;
+                const Binding triggerBinding{Source::GamepadButton, code, 1};
+                if (pageButtonForBinding(cfg, triggerBinding, button))
+                    tmb::multiplayer::pageButton(button);
+            }
             return true;
         }
         default:
