@@ -107,6 +107,7 @@ namespace tmb::net
         bool g_skillMessageAdjust = false;
         bool g_tankcarReach = false;
         bool g_tankcarFlameMiss = false;
+        bool g_tankcarFlameHit = false;
         bool g_rockSlopeAdjust = false;
         bool g_deathApproved[kCarLimit] = {};
         uint8_t g_pickupFullHealth[kPickupFullHealthCount] = {};
@@ -544,14 +545,70 @@ namespace tmb::net
 
         bool adjustShotOnlineLocked(uint8_t *rdram, uint32_t w, Event &e);
 
+        // Run the before-shot callback and emit the Shot event for one new weapon record (the online writeback
+        // rules of the Shot event). Returns false when the callback cancels the shot.
+        bool dispatchShotLocked(uint8_t *rdram, uint32_t w, Event &e)
+        {
+            const uint32_t model = word(rdram, w + kWeaponModel);
+            const bool ownAngles = word(rdram, w + kWeaponOwnAngles) != 0u;
+            if (g_shotCallback)
+            {
+                const int32_t beforeLevel = e.level, beforeMode = e.mode, beforeDamage = e.damage;
+                const float beforeX = e.x, beforeY = e.y, beforeZ = e.z, beforeAngle = e.angle, beforeSpeed = e.speed;
+                const bool keep = g_shotCallback(e);
+                if (tmb::rules::online() && !keep)
+                {
+                    if (model != 0u)
+                        setByte(rdram, model + 0xcu, 0u); // hide its model
+                    setWord(rdram, w, 0u); // free the pool slot
+                    return false;
+                }
+                if (!tmb::rules::online())
+                {
+                    emitLocked(e);
+                    return true;
+                }
+                if (e.level != beforeLevel)
+                    setWord(rdram, w + kWeaponLevel, static_cast<uint32_t>(std::max(0, e.level)));
+                if (e.mode != beforeMode)
+                    setWord(rdram, w + kWeaponMode, static_cast<uint32_t>(std::max(0, e.mode)));
+                if (e.damage != beforeDamage)
+                    setWord(rdram, w + kWeaponDamage, static_cast<uint32_t>(std::max(0, e.damage)));
+                if (e.speed != beforeSpeed)
+                    setFlt(rdram, w + kWeaponMph, e.speed);
+                if (e.angle != beforeAngle)
+                {
+                    if (ownAngles)
+                        setFlt(rdram, w + kWeaponHeading, e.angle);
+                    else if (model != 0u)
+                        setFlt(rdram, model + kCsYaw, e.angle);
+                }
+                if (e.x != beforeX || e.y != beforeY || e.z != beforeZ)
+                {
+                    if (model != 0u)
+                    {
+                        setFlt(rdram, model + kCsPosition, e.x);
+                        setFlt(rdram, model + kCsPosition + 4u, e.y);
+                        setFlt(rdram, model + kCsPosition + 8u, e.z);
+                    }
+                    setFlt(rdram, w + kWeaponHitStart, e.x);
+                    setFlt(rdram, w + kWeaponHitStart + 4u, e.y);
+                    setFlt(rdram, w + kWeaponHitStart + 8u, e.z);
+                }
+            }
+            emitLocked(e);
+            return true;
+        }
+
         // Create a weapon through the game's Weapons::CreateWeapon. Level and mode are put in the car fields
         // CreateWeapon/InitWeapon read (+0x2238[kind] and +0x2144 backward), heading in the car model's angles, and
         // the muzzle point in +0x2760; the four are put back afterwards. The game then sets the weapon's model,
         // position, +0x80, matrices and level itself. Only speed is set afterwards. The 5th argument (targetPoint)
-        // is always 0: target is the 4th argument.
+        // is always 0: target is the 4th argument. `notify` runs the Shot callback/event for local spawns that bypass
+        // weaponsCreateWeaponOverride (Warthog's fireballs); remote replays must not notify.
         bool createWeaponLocked(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int car, int kind, int level,
                                 int targetCar, int mode, float x, float y, float z, float angle, float speed,
-                                bool setSpeed)
+                                bool setSpeed, bool notify = false)
         {
             const uint32_t vehicle = carAddress(car);
             if (vehicle == 0u || kind < 0 || kind >= 0x24)
@@ -619,6 +676,8 @@ namespace tmb::net
                 e.speed = flt(rdram, w + kWeaponMph);
                 if (!adjustShotOnlineLocked(rdram, w, e))
                     return false;
+                if (notify && !dispatchShotLocked(rdram, w, e))
+                    return false;
             }
             if (setSpeed)
                 setFlt(rdram, w + kWeaponMph, speed);
@@ -634,7 +693,7 @@ namespace tmb::net
                 return false;
             const uint32_t cs = carCs(vehicle);
             const float angle = cs != 0u ? flt(rdram, cs + kCsYaw) : 0.0f;
-            return createWeaponLocked(rdram, ctx, runtime, car, kind, 0, targetCar, 0, x, y, z, angle, 0.0f, false);
+            return createWeaponLocked(rdram, ctx, runtime, car, kind, 0, targetCar, 0, x, y, z, angle, 0.0f, false, true);
         }
 
         int maxMachineGunAmmo(int car);
@@ -782,7 +841,7 @@ namespace tmb::net
                         s.shockCount = 0u;
                     }
                     s.elapsed = 0u;
-                    s.fireballTimer = 0u;
+                    s.fireballTimer = kind == 0x180u ? 30u : 0u; // TMBO Warthog: first fireball after 30 steps
                     s.started = false;
                     if (kind == 0x1e0u) // Minion: first fireball in 20..65 steps, as TMBO
                     {
@@ -990,6 +1049,7 @@ namespace tmb::net
                     }
                     else if (g_tankcarReach && kind == 0x180u && damage <= 1) // the aimed tankcar flame hit only
                     {
+                        g_tankcarFlameHit = true; // a car is in the flame: the fireball timer pauses this step
                         static uint32_t seed = 0x1234567u;
                         if ((mixRand(seed) & 1u) != 0u) // one in two checks
                         {
@@ -1179,6 +1239,28 @@ namespace tmb::net
                 const float relPitch = boundAngle(std::atan2(dz, dist) - pitch);
                 if (std::fabs(heading) >= coneRad || std::fabs(relPitch) >= coneRad)
                     continue;
+                // Line of sight from Warthog to the car: a wall or another car in between blocks the sweep hit.
+                {
+                    const uint32_t losSp = (getRegU32(base, 29) - 0x200u) & ~0x0Fu;
+                    const uint32_t from = losSp + 0x20u, to = losSp + 0x30u, result = losSp + 0x40u;
+                    setFlt(rdram, from, sx);
+                    setFlt(rdram, from + 4u, sy);
+                    setFlt(rdram, from + 8u, sz);
+                    setFlt(rdram, from + 12u, 0.0f);
+                    setFlt(rdram, to, tx);
+                    setFlt(rdram, to + 4u, ty);
+                    setFlt(rdram, to + 8u, tz);
+                    setFlt(rdram, to + 12u, 0.0f);
+                    invokeAt(rdram, runtime, base, losSp, hdLosCsTest__FP8_fvectorT0P9_hdResultii_0x1d0288, from,
+                             to, result, ownerId, 0u);
+                    if (byte(rdram, result + 0x30u) != 0u)
+                    {
+                        const uint32_t hitHandle = word(rdram, result + 0x2cu) & 0xffffu;
+                        const uint32_t hitCs = word(rdram, result + 0x20u);
+                        if (hitHandle != word(rdram, target + kOwnerId) && hitCs != tcs)
+                            continue;
+                    }
+                }
                 if ((mixRand(seed) & 3u) != 0u) // one in four checks
                     continue;
                 hitVehicleAtLocked(rdram, base, runtime, target, tx, ty, tz, 1u, ownerId);
@@ -1201,8 +1283,10 @@ namespace tmb::net
                 SET_GPR_U32(ctx, 2, 0u);
         }
 
-        // Warthog: a fireball (weapon 0x1F) every 40 steps while the flame runs. Online the flame reaches 350
-        // instead of 250: the flame endpoint and the lock range check are scaled while UpdateSpecial runs.
+        // Warthog: a fireball (weapon 0x1F) after 30 steps without a flame hit, then every 40 steps; the 16 degree
+        // lock is checked again every step the timer runs. Any car in the flame cone pauses the timer. Online the
+        // flame reaches 350 instead of 250: the flame endpoint and the lock range check are scaled while
+        // UpdateSpecial runs.
         // Minion: with no target, a fake aim CS 200 ahead gives the flame a forward direction.
         void updateSpecialOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
@@ -1229,15 +1313,19 @@ namespace tmb::net
                     }
                 }
             }
+            bool tankFlameHit = false;
             if (tankcar)
             {
                 g_tankcarFlameMiss = false;
+                g_tankcarFlameHit = false;
                 g_tankcarReach = true;
             }
             tmb::original(UpdateSpecial__8LauncherP7Vehicle_0x14dae0, rdram, ctx, runtime);
             if (tankcar)
             {
                 g_tankcarFlameMiss = false;
+                tankFlameHit = g_tankcarFlameHit;
+                g_tankcarFlameHit = false;
                 if (online && g_game != 0u && vehicleArg != 0u)
                 {
                     std::lock_guard<std::recursive_mutex> lock(g_mutex);
@@ -1258,9 +1346,8 @@ namespace tmb::net
             if ((!s.active && !s.started) || word(rdram, vehicle + kKind) != 0x180u ||
                 word(rdram, vehicle + kSpecialActive) == 0u)
                 return;
-            if (++s.fireballTimer >= 40u)
+            if (!tankFlameHit)
             {
-                s.fireballTimer = 0u;
                 int targetCar = -1;
                 {
                     const uint32_t lockSp = (getRegU32(ctx, 29) - 0x140u) & ~0x0Fu;
@@ -1278,10 +1365,16 @@ namespace tmb::net
                     getLockOnOverride(rdram, &lc, runtime);
                     targetCar = carIndex(rdram, g_game, word(rdram, targetOut));
                 }
-                const float x = flt(rdram, vehicle + kPosition);
-                const float y = flt(rdram, vehicle + kPosition + 4u) + 20.0f;
-                const float z = flt(rdram, vehicle + kPosition + 8u);
-                spawnWeaponLocked(rdram, ctx, runtime, car, 0x1f, targetCar, x, y, z);
+                if (s.fireballTimer > 0u)
+                    --s.fireballTimer;
+                if (s.fireballTimer == 0u)
+                {
+                    s.fireballTimer = 40u;
+                    const float x = flt(rdram, vehicle + kPosition);
+                    const float y = flt(rdram, vehicle + kPosition + 4u) + 20.0f;
+                    const float z = flt(rdram, vehicle + kPosition + 8u);
+                    spawnWeaponLocked(rdram, ctx, runtime, car, 0x1f, targetCar, x, y, z);
+                }
             }
         }
 
