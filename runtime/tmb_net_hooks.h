@@ -1,6 +1,6 @@
 // Network hooks for the game (see docs/NET_HOOKS.md). Car 0..7 are the game's eight vehicle slots; in the test
-// match (TMB_TEST_MATCH=1) they are all player car slots, slot 0 driven by the local pad and slots 1..7 by the
-// inputs written with setCarInputs(). Events are queued in order and polled with pollEvent() or delivered to the
+// match (TMB_TEST_MATCH=1) the cars the level has (up to eight slots) become player car slots, slot 0 driven by the
+// local pad and the others by the inputs written with setCarInputs(). Events are queued in order and polled with pollEvent() or delivered to the
 // callback set with setEventCallback(). The match rules advance in fixed 1/60 s steps.
 #pragma once
 
@@ -17,7 +17,7 @@ namespace tmb::net
         Shot,   // a weapon was created: car = shooter, other = target (-1 none), kind = weapon type, position = spawn point
         Damage, // a car lost health: car = victim, other = attacker (-1 none), value = damage taken
         Death,  // a car blew up: car = victim
-        Pickup  // a car touched a pickup: car = car, kind = pickup kind (0..16), position = pickup position
+        Pickup  // a car took a pickup: car = car, kind = pickup kind (0..16), position = pickup position
     };
 
     struct Event
@@ -45,10 +45,10 @@ namespace tmb::net
 
     void install(tmb::Registry &runtime);
 
-    // Test match (TMB_TEST_MATCH=1): 8 player car slots in the current game, slot 0 driven locally.
+    // Test match (TMB_TEST_MATCH=1): the level's existing cars (up to 8 slots) become player car slots; slot 0 is driven locally.
     bool testMatch();
     bool attached();
-    int carCount(); // 8 in the test match; the game's vehicle count otherwise (at most 8)
+    int carCount(); // the game's vehicle count, 0..8
     bool carValid(int car);
 
     // Per-car access. Car numbers are 0..7. Setters return false for an invalid/unattached car.
