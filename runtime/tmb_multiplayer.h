@@ -8,4 +8,8 @@
 namespace tmb::multiplayer
 {
     void install(tmb::Registry &runtime);
+
+    // REVIEW_5 part 2: true while an ONLINE or LAN page is open (or the MULTIPLAYER page has ONLINE or LAN
+    // selected). SPLIT SCREEN and all offline modes are false, so they keep the player's "pause in background".
+    bool onlinePageOpen();
 }

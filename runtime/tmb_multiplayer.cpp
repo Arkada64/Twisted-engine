@@ -40,6 +40,8 @@ namespace tmb::multiplayer
         constexpr uint32_t kItemY[kItemCount] = {0x6a0u, 0x8b0u, 0xac0u};
 
         bool g_onSplit = false; // SPLIT SCREEN was picked: the game's own uiGameModes_MP runs
+        bool g_atTop = false;   // our MULTIPLAYER top page (ONLINE / LAN / SPLIT SCREEN) is the page on screen
+        bool g_pageOpen = false; // an ONLINE or LAN page from outside is open
         int g_line = 0;
 
         uint32_t word(const uint8_t *rdram, uint32_t address)
@@ -131,6 +133,8 @@ namespace tmb::multiplayer
         void resetPage()
         {
             g_onSplit = false;
+            g_atTop = false;
+            g_pageOpen = false;
             g_line = 0;
         }
 
@@ -176,6 +180,7 @@ namespace tmb::multiplayer
                 return;
             }
 
+            g_atTop = true;
             showScreen2Items(rdram, shell, false);
             Guest g(rdram, ctx, runtime);
             setWord(rdram, kUiCheckPads, 0u);
@@ -197,6 +202,7 @@ namespace tmb::multiplayer
                     g.sound(shell, kSoundAccept);
                     showScreen2Items(rdram, shell, true);
                     g_onSplit = true;
+                    g_atTop = false;
                     ctx->pc = getRegU32(ctx, 31);
                     return;
                 }
@@ -210,11 +216,17 @@ namespace tmb::multiplayer
                 setWord(rdram, kNextMovie, 2u);
                 setWord(rdram, kButtonToFlash, 2u);
                 setWord(rdram, kNextScreen, 0u);
+                g_atTop = false; // leaving MULTIPLAYER (next screen is the title): offline again
             }
 
             drawPage(g);
             ctx->pc = getRegU32(ctx, 31);
         }
+    }
+
+    bool onlinePageOpen()
+    {
+        return g_pageOpen || (g_atTop && !g_onSplit && (g_line == 0 || g_line == 1));
     }
 
     void install(tmb::Registry &runtime)

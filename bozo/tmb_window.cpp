@@ -324,10 +324,13 @@ int main(int argc, char **argv)
         return bozo::app::video::hudShapeAspect(bozo::app::video::hudShape(applied));
     };
     menuHooks.setPictureAspect = [](float aspect) { bozo::app::setPictureAspect(aspect); };
-    menuHooks.keepFramesGoing = [](bool online)
+    // True while an online match runs or an ONLINE / LAN page is open (runtime/tmb_overrides.cpp): drop "pause in
+    // background" and the pacer's background hold, and put the setting back after. SPLIT SCREEN and offline modes
+    // keep the player's setting.
+    menuHooks.keepFramesGoing = [](bool keepGoing)
     {
         static int restore = -1; // -1 no change, 0 leave as is, 1 put pauseInBackground back on
-        if (online)
+        if (keepGoing)
         {
             if (restore < 0)
             {

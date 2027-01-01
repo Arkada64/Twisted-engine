@@ -4,6 +4,7 @@
 
 #include "bozo/state.h"
 #include "tmb_menu.h"
+#include "tmb_multiplayer.h"
 #include "tmb_native_blocks.h"
 #include "tmb_original.h"
 #include "tmb_port.h"
@@ -62,11 +63,6 @@ namespace tmb::cheats
 }
 
 namespace tmb::menu
-{
-    void install(tmb::Registry &runtime);
-}
-
-namespace tmb::multiplayer
 {
     void install(tmb::Registry &runtime);
 }
@@ -587,14 +583,16 @@ namespace
 
     double hitchClock() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - g_hitchClockStart).count(); }
 
-    // REVIEW_4 A7: an online match must not stop when the window loses focus. The window's program (bozo/
-    // tmb_window.cpp, through tmb::menu::Hooks) drops "pause in background" and the pacer's background hold while
-    // the online rules run; it does nothing in the headless host, which has no window hold.
+    // REVIEW_4 A7 and REVIEW_5 part 2: an online match or an ONLINE / LAN page must not stop when the window loses
+    // focus (a lobby player in another window must see the host start). The window's program (bozo/tmb_window.cpp,
+    // through tmb::menu::Hooks) drops "pause in background" and the pacer's background hold while the online rules
+    // run or an ONLINE / LAN page is open; SPLIT SCREEN and all offline modes keep the player's setting. It does
+    // nothing in the headless host, which has no window hold.
     void keepOnlineFramesGoing()
     {
         const tmb::menu::Hooks h = tmb::menu::currentHooks();
         if (h.keepFramesGoing)
-            h.keepFramesGoing(tmb::rules::online());
+            h.keepFramesGoing(tmb::rules::online() || tmb::multiplayer::onlinePageOpen());
     }
 
     // Holds the frame to the field rate, charges the EE the real time it did not account, ends the game's frame (the
