@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <tuple>
 
 namespace tw::net
 {
@@ -17,9 +18,22 @@ namespace tw::net
         static const std::vector<Choice> all{{"kills", "KILLS ONLY"}, {"dogeatdog", "DOG EAT DOG"}, {"netkills", "NET KILLS"}, {"damage", "DAMAGE ONLY"}, {"netdamage", "NET DAMAGE"}, {"carnage", "CARNAGE"}};
         return all;
     }
+    const std::vector<Choice> &balances()
+    {
+        static const std::vector<Choice> all{{"tmbo", "TMB ONLINE"}, {"tamed", "TAMED"}};
+        return all;
+    }
     namespace
     {
         bool byDamage(const std::string &scoring) { return scoring == "dogeatdog" || scoring == "damage" || scoring == "netdamage" || scoring == "carnage"; }
+        // DM, LMS, ...: the list has little room, as in the original.
+        std::string shortly(const std::string &mode)
+        {
+            if (mode == "DEATHMATCH") return "DM";
+            std::string r;
+            for (size_t i = 0; i < mode.size(); ++i) if (mode[i] != ' ' && (!i || mode[i - 1] == ' ')) r += mode[i];
+            return r;
+        }
         const char *explain(const std::string &s)
         {
             return s == "dogeatdog" ? "POINTS FOR KILLS AND ASSISTS, BY YOUR SHARE OF THE DAMAGE" : s == "netkills" ? "KILLS MINUS DEATHS" : s == "damage" ? "THE DAMAGE YOU DO" : s == "netdamage" ? "DAMAGE DONE MINUS DAMAGE TAKEN" :
@@ -32,7 +46,7 @@ namespace tw::net
         if (!choices_.modes.empty()) setup_.mode = choices_.modes[0].id;
         if (!choices_.maps.empty()) setup_.map = choices_.maps[0].id;
         if (!choices_.cars.empty()) car_ = choices_.cars[0].id;
-        setup_.options = {{"scoring", "kills"}, {"kills", "10"}, {"minutes", "10"}};
+        setup_.options = {{"scoring", "kills"}, {"kills", "10"}, {"minutes", "10"}, {"balance", "tmbo"}};
     }
 
     std::string Pages::name(const std::vector<Choice> &c, const std::string &id) const
@@ -85,16 +99,15 @@ namespace tw::net
         case At::Connecting: if (now_.where == Lobby::Where::Offline && !now_.busy) r.push_back({Item::Again}); break;
         case At::List: r = {{Item::NewMatch}, {Item::Refresh}}; for (const Listed &m : now_.list) r.push_back({Item::Match, m.id}); break;
         case At::Create:
+            if (!changing_) { r = {{Item::Title}, {Item::Password}, {Item::Make}}; break; } // the rest is set in the lobby, as in the original
             r = {{Item::Mode}, {Item::Map}};
             if (setup_.mode == "deathmatch") r.push_back({Item::Scoring});
             if (setup_.mode != "deathmatch" || option("scoring") != "dogeatdog") r.push_back({Item::Kills}); // points only, as in the original
             if (setup_.mode == "deathmatch" && byDamage(option("scoring"))) r.push_back({Item::Points});
-            r.insert(r.end(), {{Item::Minutes}, {Item::Players}, {Item::Late}});
-            if (!changing_) r.push_back({Item::Password});
-            r.push_back({Item::Make});
+            r.insert(r.end(), {{Item::Minutes}, {Item::Players}, {Item::Late}, {Item::Balance}, {Item::Make}});
             break;
         case At::Password: r = {{Item::Enter}}; break;
-        case At::Lobby: if (now_.match.isHost()) r = {{Item::Start}, {Item::Setup}, {Item::Leave}}; else r = {{Item::Ready}, {Item::Leave}};
+        case At::Lobby: if (now_.match.isHost()) r = {{Item::Start}, {Item::Map}, {Item::Setup}, {Item::Leave}}; else r = {{Item::Ready}, {Item::Leave}};
             if (!choices_.cars.empty()) r.insert(r.begin() + 1, {Item::Car});
             break;
         default: break;
@@ -112,7 +125,9 @@ namespace tw::net
             id = c[i == n ? 0 : (i + by + n) % n].id;
         };
         if (what == Item::Mode) turn(choices_.modes, setup_.mode);
+        else if (what == Item::Map && at_ == At::Lobby) { std::string m = now_.match.setup.map; turn(choices_.maps, m), lobbyMap(m); }
         else if (what == Item::Map) turn(choices_.maps, setup_.map);
+        else if (what == Item::Balance) { std::string b = option("balance"); turn(balances(), b), setup_.options["balance"] = b; }
         else if (what == Item::Car) turn(choices_.cars, car_);
         else if (what == Item::Scoring) { std::string s = option("scoring"); turn(scorings(), s), setup_.options["scoring"] = s;
             if (s == "dogeatdog") setup_.options["kills"] = "0", setup_.options["points"] = "1000";
@@ -143,7 +158,7 @@ namespace tw::net
         {
         case Item::Again: if (!now_.busy) desk_.clearNotice(), desk_.connect(); break;
         case Item::Refresh: if (!now_.busy) desk_.refresh(); break;
-        case Item::NewMatch: password_.clear(), changing_ = false, go(At::Create); break;
+        case Item::NewMatch: password_.clear(), changing_ = false, title_ = now_.name + "'s match", go(At::Create); break;
         case Item::Match:
             for (const Listed &m : now_.list)
                 if (m.id == i.id && !now_.busy && m.sameBuild && m.players < m.setup.players && !(m.playing && !m.setup.lateJoin))
@@ -154,12 +169,14 @@ namespace tw::net
                 }
             break;
         case Item::Enter: if (!now_.busy && !password_.empty()) desk_.join(wanted_, password_); break;
-        case Item::Car: case Item::Mode: case Item::Map: case Item::Scoring: case Item::Kills: case Item::Points: case Item::Minutes: case Item::Players: case Item::Late: change(i.what, 1); break;
-        case Item::Password: break;
+        case Item::Car: if (desk_.chooseCar) desk_.chooseCar(); break;
+        case Item::Map: if (desk_.chooseMap) { desk_.chooseMap(at_ == At::Lobby ? now_.match.setup.map : setup_.map); break; } [[fallthrough]];
+        case Item::Balance: case Item::Mode: case Item::Scoring: case Item::Kills: case Item::Points: case Item::Minutes: case Item::Players: case Item::Late: for (const Item &m : items()) if (m.what == Item::Make) { ok(m); break; } break; // left and right change them; X goes on
+        case Item::Title: case Item::Password: for (const Item &m : items()) if (m.what == Item::Make) { ok(m); break; } break;
         case Item::Make:
             if (now_.busy) break;
             if (changing_) { desk_.setup(setup_), changing_ = false, go(At::Lobby); break; }
-            setup_.title = now_.name + "'s match", desk_.create(setup_, password_);
+            setup_.title = title_.empty() ? now_.name + "'s match" : title_, desk_.create(setup_, password_);
             break;
         case Item::Ready:
             for (const Member &m : now_.match.members) if (m.slot == now_.match.slot && !now_.busy) desk_.ready(!m.ready);
@@ -170,6 +187,13 @@ namespace tw::net
         }
     }
 
+    void Pages::lobbyMap(const std::string &id)
+    {
+        if (!now_.match.isHost() || now_.match.playing || now_.match.setup.map == id) return;
+        Setup s = now_.match.setup;
+        s.map = id, desk_.setup(s);
+    }
+
     void Pages::press(Press p)
     {
         follow();
@@ -177,12 +201,14 @@ namespace tw::net
         const int n = static_cast<int>(all.size());
         const bool asked = sure_;
         if (p != Press::Ok && p != Press::Back) sure_ = false;
+        // Left and right change a setting. In the lobby the car and the level have the game's own screens, when there are any.
+        const auto turns = [&](Item::What w) { return at_ == At::Create || (w == Item::Car && !desk_.chooseCar) || (w == Item::Map && !desk_.chooseMap); };
         switch (p)
         {
         case Press::Up: if (n) focus_ = (focus_ + n - 1) % n; break;
         case Press::Down: if (n) focus_ = (focus_ + 1) % n; break;
-        case Press::Left: if (n && (at_ == At::Create || all[focus_].what == Item::Car)) change(all[focus_].what, -1); break;
-        case Press::Right: if (n && (at_ == At::Create || all[focus_].what == Item::Car)) change(all[focus_].what, 1); break;
+        case Press::Left: if (n && turns(all[focus_].what)) change(all[focus_].what, -1); break;
+        case Press::Right: if (n && turns(all[focus_].what)) change(all[focus_].what, 1); break;
         case Press::Ok: if (n) { if (all[focus_].what != Item::Leave) sure_ = false; ok(all[focus_]); } break;
         case Press::Refresh: if (at_ == At::List && !now_.busy) desk_.refresh(); break;
         case Press::Kick: break; // the game asks which player; Desk::kick
@@ -201,6 +227,11 @@ namespace tw::net
     {
         const std::vector<Item> all = items();
         const bool here = at_ == At::Password || (at_ == At::Create && focus_ < static_cast<int>(all.size()) && all[focus_].what == Item::Password);
+        if (at_ == At::Create && focus_ < static_cast<int>(all.size()) && all[focus_].what == Item::Title)
+        {
+            if (c == 8) { if (!title_.empty()) title_.pop_back(); }
+            else if (c >= 32 && c < 127 && title_.size() < 24 && !(c == 32 && title_.empty())) title_ += static_cast<char>(c);
+        }
         if (!here) return;
         if (c == 8) { if (!password_.empty()) password_.pop_back(); }
         else if (c > 32 && c < 127 && password_.size() < 32) password_ += static_cast<char>(c);
@@ -215,13 +246,14 @@ namespace tw::net
         switch (at_)
         {
         case At::Connecting: g.title = "ONLINE"; if (now_.where != Lobby::Where::Offline || now_.busy) g.help = "CONNECTING"; break;
-        case At::List: g.title = "MATCHES"; if (now_.list.empty()) g.help = now_.busy ? "LOOKING FOR MATCHES" : "NO MATCHES RIGHT NOW"; break;
-        case At::Create: g.title = changing_ ? "MATCH SETTINGS" : "CREATE MATCH"; break;
+        case At::List: g.title = "LOBBY"; g.look = Look::List, g.head = {"GAME", "TYPE", "LEVEL", "#", "STATE"}; if (now_.list.empty()) g.help = now_.busy ? "LOOKING FOR MATCHES" : "NO MATCHES RIGHT NOW"; break;
+        case At::Create: g.title = changing_ ? "GAME SETUP" : "CREATE GAME"; g.look = Look::Setup; if (changing_) g.map = setup_.map, g.count = name(choices_.maps, setup_.map), g.name = now_.match.setup.title; break;
         case At::Password: g.title = "PASSWORD"; g.help = "TYPE THE PASSWORD ON THE KEYBOARD"; break;
-        case At::Lobby: g.title = now_.match.setup.title; break;
+        case At::Lobby: g.title = "WAITING ROOM"; g.look = Look::Lobby, g.name = now_.match.setup.title; break;
         default: break;
         }
         const std::vector<Item> all = items();
+        if (at_ == At::Create) g.help = !changing_ ? "LEVEL AND RULES ARE SET IN THE LOBBY" : "LEFT AND RIGHT: CHANGE A SETTING";
         for (size_t k = 0; k < all.size(); ++k)
         {
             Row r;
@@ -231,18 +263,20 @@ namespace tw::net
             case Item::Match:
                 for (const Listed &m : now_.list) if (m.id == all[k].id)
                 {
-                    r.left = m.setup.title + (m.locked ? " (PASSWORD)" : "");
-                    r.right = name(choices_.modes, m.setup.mode) + "  " + name(choices_.maps, m.setup.map) + "  " + playersOf(m.setup, m.players);
+                    r.left = m.setup.title;
+                    r.cols = {shortly(name(choices_.modes, m.setup.mode)), name(choices_.maps, m.setup.map), playersOf(m.setup, m.players)};
+                    r.right = !m.sameBuild ? "VERSION" : m.players >= m.setup.players ? "FULL" : m.playing ? "PLAYING" : m.locked ? "LOCKED" : "OPEN";
                     const bool full = m.players >= m.setup.players, late = m.playing && !m.setup.lateJoin;
                     r.usable = m.sameBuild && !full && !late;
                     if (r.chosen && g.help.empty()) g.help = !m.sameBuild ? "ANOTHER VERSION OF THE GAME" : full ? "FULL" : late ? "ALREADY PLAYING" : m.playing ? "JOIN THE RUNNING MATCH" : "HOST: " + m.host;
                 }
                 break;
-            case Item::NewMatch: r.left = "CREATE MATCH"; break;
-            case Item::Refresh: r.left = "REFRESH", r.usable = !now_.busy; break;
+            case Item::NewMatch: r.left = "HOST NEW GAME"; break;
+            case Item::Refresh: r.left = "REFRESH LIST", r.usable = !now_.busy; break;
             case Item::Again: r.left = "TRY AGAIN"; break;
             case Item::Mode: r.left = "MODE", r.right = name(choices_.modes, setup_.mode), r.setting = true; break;
-            case Item::Map: r.left = "MAP", r.right = name(choices_.maps, setup_.map), r.setting = true; break;
+            case Item::Map: r.left = at_ == At::Lobby ? "SELECT LEVEL" : "LEVEL", r.right = name(choices_.maps, at_ == At::Lobby ? now_.match.setup.map : setup_.map), r.setting = true; break;
+            case Item::Balance: r.left = "BALANCE", r.right = name(balances(), option("balance").empty() ? "tmbo" : option("balance")), r.setting = true; if (r.chosen) g.help = option("balance") == "tamed" ? "AXEL, CRAZY 8 AND WARTHOG TONED DOWN" : "AS IN TWISTED METAL: BLACK ONLINE"; break;
             case Item::Scoring: r.left = "SCORING", r.right = name(scorings(), option("scoring")), r.setting = true; if (r.chosen) g.help = explain(option("scoring")); break;
             case Item::Kills: case Item::Points: case Item::Minutes:
             {
@@ -252,28 +286,44 @@ namespace tw::net
                 break;
             }
             case Item::Players: r.left = "PLAYERS", r.right = std::to_string(setup_.players), r.setting = true; break;
-            case Item::Late: r.left = "JOIN WHILE PLAYING", r.right = setup_.lateJoin ? "YES" : "NO", r.setting = true; break;
+            case Item::Late: r.left = "JOIN MID MATCH", r.right = setup_.lateJoin ? "YES" : "NO", r.setting = true; break;
+            case Item::Title: r.left = "NAME", r.right = title_ + (r.chosen ? "_" : ""); if (r.chosen) g.help = "TYPE ON THE KEYBOARD"; break;
             case Item::Password: r.left = "PASSWORD", r.right = password_.empty() ? "NONE" : std::string(password_.size(), '*'); if (r.chosen) g.help = "TYPE ON THE KEYBOARD"; break;
-            case Item::Make: r.left = changing_ ? "APPLY" : "CREATE", r.usable = !now_.busy; break;
+            case Item::Make: r.left = changing_ ? "DONE" : "CREATE GAME", r.usable = !now_.busy; break;
             case Item::Enter: r.left = "JOIN", r.right = std::string(password_.size(), '*'), r.usable = !password_.empty() && !now_.busy; break;
             case Item::Ready: r.left = "READY"; for (const Member &m : now_.match.members) if (m.slot == now_.match.slot) r.right = m.ready ? "YES" : "NO"; break;
             case Item::Start:
-                r.left = "START", r.usable = enough() && everybodyReady();
+                r.left = "START GAME", r.usable = enough() && everybodyReady();
                 if (r.chosen && !r.usable) g.help = now_.match.members.size() < 2 ? "WAITING FOR PLAYERS" : "NOT EVERYBODY IS READY";
                 break;
-            case Item::Car: r.left = "CAR", r.right = name(choices_.cars, car_), r.setting = true; break;
-            case Item::Setup: r.left = "MATCH SETTINGS"; break;
-            case Item::Leave: r.left = sure_ ? "REALLY LEAVE?" : "LEAVE"; break;
+            case Item::Car: r.left = "SELECT CAR", r.right = name(choices_.cars, car_), r.setting = true; break;
+            case Item::Setup: r.left = "GAME SETUP"; break;
+            case Item::Leave: r.left = sure_ ? "REALLY LEAVE?" : "LEAVE GAME"; break;
             }
             g.rows.push_back(std::move(r));
         }
         if (at_ == At::Lobby)
         {
             const Setup &s = now_.match.setup;
-            if (g.help.empty()) g.help = name(choices_.modes, s.mode) + "  " + name(choices_.maps, s.map) + "  " + playersOf(s, static_cast<int>(now_.match.members.size()));
+            g.map = s.map, g.count = std::to_string(now_.match.members.size()) + " OF " + std::to_string(s.players) + " PLAYERS";
+            const auto value = [&](const char *o) { const auto i = s.options.find(o); return i == s.options.end() || i->second == "0" ? std::string() : i->second; };
+            g.info = {{"LEVEL", name(choices_.maps, s.map)}, {"MODE", name(choices_.modes, s.mode)}};
+            for (const auto &[o, what, unit] : {std::tuple{"minutes", "TIME LIMIT", " MIN."}, {"points", "SCORE LIMIT", ""}, {"kills", "KILL LIMIT", ""}})
+                if (const std::string v = value(o); !v.empty()) g.info.push_back({what, v + unit});
+            if (!value("scoring").empty()) g.info.push_back({"SCORING", name(scorings(), value("scoring"))});
+            g.info.push_back({"BALANCE", value("balance").empty() ? "TMB ONLINE" : name(balances(), value("balance"))});
+            g.info.push_back({"JOIN MID MATCH", s.lateJoin ? "YES" : "NO"});
             std::vector<Member> all8 = now_.match.members;
             std::sort(all8.begin(), all8.end(), [](const Member &a, const Member &b) { return a.slot < b.slot; });
-            for (const Member &m : all8) g.people.push_back({m.name, m.slot == now_.match.host ? "HOST" : m.ready ? "READY" : "", m.slot == now_.match.slot, true, false});
+            for (const Member &m : all8) g.people.push_back({m.name, m.slot == now_.match.host ? "HOST" : m.ready ? "READY" : "WAITING", m.slot == now_.match.slot, true, false});
+        }
+        switch (at_)
+        {
+        case At::List: g.hints = {{"X", "select"}, {"S", "refresh"}, {"T", "back"}}; break;
+        case At::Create: g.hints = {{"X", "create"}, {"T", "back"}}; if (changing_) g.hints[0].second = "apply"; if (focus_ < static_cast<int>(all.size()) && all[focus_].what == Item::Map && desk_.chooseMap) g.hints[0].second = "choose level"; break;
+        case At::Lobby: g.hints = {{"X", "select"}, {"T", "leave"}}; if (focus_ < static_cast<int>(all.size()) && all[focus_].what == Item::Car && desk_.chooseCar) g.hints[0].second = "choose car"; if (focus_ < static_cast<int>(all.size()) && all[focus_].what == Item::Map && desk_.chooseMap) g.hints[0].second = "choose level"; break;
+        case At::Password: g.hints = {{"X", "join"}, {"T", "back"}}; break;
+        default: g.hints = {{"X", "select"}, {"T", "back"}}; break;
         }
         return g;
     }

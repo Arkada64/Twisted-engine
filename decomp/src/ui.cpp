@@ -4193,6 +4193,7 @@ restore:
     return;
 }
 TMB_RESUMES(0x19a710, 0x19a760u, 0x19a770u, 0x19a788u);
+TMB_PORT_ORIGINAL(0x19a710);
 
 // void printHighScore(int score): the score in five digits (the digit strings at 0x4ec660: "0".."9", index 10 " ").
 // Ten-thousands (s3), thousands (s5), hundreds (s6), tens (s7) and units (sp + 0x30) split by division (the divide

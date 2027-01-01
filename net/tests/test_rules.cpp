@@ -152,28 +152,32 @@ static void pages()
     const auto add = [&](uint32_t id, const char *t, int in, bool playing, bool locked, bool build, bool late) { Setup x = s; x.title = t, x.lateJoin = late; f.s.list.push_back({id, x, "Ann", in, playing, locked, build}); };
     add(1, "open", 2, false, false, true, true), add(2, "full", 4, false, false, true, true), add(3, "old", 1, false, false, false, true), add(4, "runs", 2, true, false, true, false), add(5, "runs2", 2, true, false, true, true), add(6, "secret", 2, false, true, true, true);
     for (const char *t : {"full", "old", "runs"}) { to(p, t); CHECK(!chosen(p.page())->usable); p.press(Press::Ok); CHECK(f.joins == 0); }
-    to(p, "open"); CHECK(chosen(p.page())->right == "DEATHMATCH  SUBURBS  2/4"); p.press(Press::Ok); CHECK(f.joins == 1); to(p, "runs2"); p.press(Press::Ok); CHECK(f.joins == 2);
-    to(p, "secret (PASSWORD)"); p.press(Press::Ok); CHECK(p.at() == At::Password && f.joins == 2); p.press(Press::Ok); CHECK(f.joins == 2);
+    to(p, "open"); CHECK((chosen(p.page())->cols == std::vector<std::string>{"DM", "SUBURBS", "2/4"}) && chosen(p.page())->right == "OPEN"); p.press(Press::Ok); CHECK(f.joins == 1); to(p, "secret"); CHECK(chosen(p.page())->right == "LOCKED"); to(p, "runs2"); p.press(Press::Ok); CHECK(f.joins == 2);
+    to(p, "secret"); p.press(Press::Ok); CHECK(p.at() == At::Password && f.joins == 2); p.press(Press::Ok); CHECK(f.joins == 2);
     for (char c : std::string("ab c")) p.type(static_cast<unsigned char>(c)); p.type(8); p.type(0x1F600); CHECK(p.page().rows[0].right == "**"); p.press(Press::Ok); CHECK(f.joins == 3 && f.password == "ab"); p.press(Press::Back); CHECK(p.at() == At::List);
     // The list gets shorter while the last row is chosen.
     f.s.list.clear(); CHECK(chosen(p.page()));
     // A match of our own.
-    to(p, "CREATE MATCH"); p.press(Press::Ok); CHECK(p.at() == At::Create); p.type('x'); CHECK(p.page().rows[6].right == "NONE");
-    to(p, "MODE"); p.press(Press::Left); to(p, "MAP"); p.press(Press::Right); to(p, "PLAYERS"); p.press(Press::Right); CHECK(p.setup().players == 2); {
+    to(p, "HOST NEW GAME"); p.press(Press::Ok); CHECK(p.at() == At::Create); CHECK(p.page().rows.size() == 3 && p.page().rows[2].left == "CREATE GAME" && p.page().rows[0].chosen && p.page().rows[0].right == "Me's match_" && p.page().rows[1].right == "NONE"); for (char c : std::string("! x\n%s")) p.type(static_cast<unsigned char>(c)); CHECK(p.page().rows[0].right == "Me's match! x%s_");
+    to(p, "PASSWORD"); p.type('q'); CHECK(chosen(p.page())->right == "*"); p.press(Press::Ok); // X goes on from anywhere
+    CHECK(f.creates == 1 && f.made.title == "Me's match! x%s" && f.password == "q" && p.page().people.size() == 1 && p.at() == At::Lobby);
+    // The level and everything else: in the lobby.
+    to(p, "SELECT LEVEL"); p.press(Press::Right); CHECK(f.s.match.setup.map == "FREEWAY" && chosen(p.page())->right == "FREEWAY"); p.map("SUBURB"); CHECK(f.s.match.setup.map == "SUBURB"); p.map("NOWHERE"); CHECK(f.s.match.setup.map == "SUBURB");
+    to(p, "GAME SETUP"); p.press(Press::Ok); to(p, "MODE"); p.press(Press::Left); to(p, "LEVEL"); p.press(Press::Right); to(p, "PLAYERS"); p.press(Press::Right); CHECK(p.setup().players == 2); {
         // Scoring and limits: only in a deathmatch, and a score limit only where damage counts.
-        Fake f2; f2.s.name = "Me", f2.s.where = W::Online; Pages q(f2.desk(), {{{"deathmatch", "DEATHMATCH"}, {"lms", "LMS"}}, {{"SUBURB", "S"}}}); q.open(); to(q, "CREATE MATCH"); q.press(Press::Ok);
+        Fake f2; f2.s.name = "Me", f2.s.where = W::Online; Pages q(f2.desk(), {{{"deathmatch", "DEATHMATCH"}, {"lms", "LMS"}}, {{"SUBURB", "S"}}}); q.open(); to(q, "HOST NEW GAME"); q.press(Press::Ok); for (int i = 0; i < 40; ++i) q.type(8); q.press(Press::Ok); CHECK(f2.made.title == "Me's match"); to(q, "GAME SETUP"); q.press(Press::Ok);
         const auto has = [&](const std::string &n) { const Page g = q.page(); return std::any_of(g.rows.begin(), g.rows.end(), [&](const Row &r) { return r.left == n; }); };
         to(q, "SCORING"); q.press(Press::Right); CHECK(chosen(q.page())->right == "DOG EAT DOG" && q.setup().options.at("scoring") == "dogeatdog" && has("SCORE LIMIT") && !has("KILL LIMIT") && q.setup().options.at("points") == "1000"); q.press(Press::Right); CHECK(!has("SCORE LIMIT") && has("KILL LIMIT") && q.setup().options.at("kills") == "10"); q.press(Press::Right); CHECK(has("SCORE LIMIT"));
         to(q, "KILL LIMIT"); q.press(Press::Left); q.press(Press::Left); CHECK(chosen(q.page())->right == "NONE"); to(q, "TIME LIMIT"); q.press(Press::Right); CHECK(chosen(q.page())->right == "15 MINUTES"); to(q, "MODE"); q.press(Press::Right); CHECK(!has("SCORING") && has("KILL LIMIT")); } p.press(Press::Left); CHECK(p.setup().players == 8);
-    to(p, "PASSWORD"); p.type('q'); CHECK(chosen(p.page())->right == "*"); to(p, "CREATE"); p.press(Press::Ok);
-    CHECK(f.creates == 1 && f.made.mode == "lms" && f.made.map == "FREEWAY" && f.made.title == "Me's match" && f.password == "q"); CHECK(p.page().people.size() == 1 && p.at() == At::Lobby);
-    to(p, "START"); CHECK(p.page().help == "WAITING FOR PLAYERS"); p.press(Press::Ok); CHECK(!f.starts); f.s.match.members.push_back({"B", 1, false, {}}); p.press(Press::Ok); CHECK(!f.starts); f.s.match.members[1].ready = true; p.press(Press::Ok); CHECK(f.starts == 1);
-    f.s.match.members.push_back({"C", 2, true, {}}); to(p, "MATCH SETTINGS"); p.press(Press::Ok); to(p, "PLAYERS"); p.press(Press::Right); CHECK(p.setup().players == 3); to(p, "APPLY"); p.press(Press::Ok); CHECK(f.s.match.setup.players == 3 && p.at() == At::Lobby);
+    to(p, "BALANCE"); CHECK(chosen(p.page())->right == "TMB ONLINE"); p.press(Press::Right); CHECK(chosen(p.page())->right == "TAMED" && p.setup().options.at("balance") == "tamed");
+    to(p, "DONE"); p.press(Press::Ok); { const Setup &m = f.s.match.setup; CHECK(m.mode == "lms" && m.map == "FREEWAY" && m.players == 8 && m.title == "Me's match! x%s" && m.options.at("balance") == "tamed" && p.at() == At::Lobby); }
+    to(p, "START GAME"); CHECK(p.page().help == "WAITING FOR PLAYERS"); p.press(Press::Ok); CHECK(!f.starts); f.s.match.members.push_back({"B", 1, false, {}}); p.press(Press::Ok); CHECK(!f.starts); f.s.match.members[1].ready = true; p.press(Press::Ok); CHECK(f.starts == 1);
+    f.s.match.members.push_back({"C", 2, true, {}}); to(p, "GAME SETUP"); p.press(Press::Ok); to(p, "PLAYERS"); p.press(Press::Right); CHECK(p.setup().players == 3); to(p, "DONE"); p.press(Press::Ok); CHECK(f.s.match.setup.players == 3 && p.at() == At::Lobby);
     // Changing the settings while the host is taken away, the match starts, or it ends.
-    to(p, "MATCH SETTINGS"); p.press(Press::Ok); f.s.match.host = 1; CHECK((p.page(), p.at() == At::Lobby)); CHECK(p.page().rows[0].left == "READY"); p.press(Press::Ok); CHECK(p.page().rows[0].right == "YES");
+    to(p, "GAME SETUP"); p.press(Press::Ok); f.s.match.host = 1; CHECK((p.page(), p.at() == At::Lobby)); CHECK(p.page().rows[0].left == "READY"); p.press(Press::Ok); CHECK(p.page().rows[0].right == "YES");
     f.s.match.playing = true; CHECK((p.page(), p.at() == At::Playing)); f.s.match.playing = false; CHECK((p.page(), p.at() == At::Lobby));
     // Leaving asks once.
-    p.press(Press::Back); CHECK(chosen(p.page())->left == "REALLY LEAVE?" && f.s.where == W::InMatch); p.press(Press::Up); p.press(Press::Down); CHECK(chosen(p.page())->left != "REALLY LEAVE?"); to(p, "LEAVE"); p.press(Press::Ok); p.press(Press::Ok); CHECK(f.s.where == W::Online && (p.page(), p.at() == At::List));
+    p.press(Press::Back); CHECK(chosen(p.page())->left == "REALLY LEAVE?" && f.s.where == W::InMatch); p.press(Press::Up); p.press(Press::Down); CHECK(chosen(p.page())->left != "REALLY LEAVE?"); to(p, "LEAVE GAME"); p.press(Press::Ok); p.press(Press::Ok); CHECK(f.s.where == W::Online && (p.page(), p.at() == At::List));
     f.s.where = W::Offline, f.s.notice = "The connection to the server is lost."; CHECK((p.page(), p.at() == At::Connecting) && !p.page().notice.empty()); p.press(Press::Back); CHECK(p.at() == At::Closed);
 
     // Any buttons in any order with any news from the server: no crash, always a page that can be left.

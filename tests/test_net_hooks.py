@@ -69,11 +69,15 @@ namespace tmb::rules
     inline bool &onlineFlag() { static bool online = false; return online; }
     inline bool online() { return onlineFlag(); }
     inline void setOnline(bool value) { onlineFlag() = value; }
+    inline bool &tamedFlag() { static bool tamed = false; return tamed; }
+    inline bool tamed() { return tamedFlag(); }
+    inline void setTamed(bool value) { tamedFlag() = value; }
 }
 '''
 
 HARNESS = r'''
 #include "tmb_net_hooks.h"
+#include "tmb_rules.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -161,6 +165,7 @@ static std::function<void(uint8_t *, R5900Context *, Runtime *)> f_takeHit, f_cr
     f_updateSpecial, f_collisAxle, f_detonate, f_setFire;
 static int priorTakeDamage[8];
 static int priorCreateSlot = 0;
+static uint32_t lastCreateTarget = 0u, lastCreatePoint = 0u;
 static int priorLockCone = 0;
 static int priorDispatchDamage = -1;
 static int priorDetonateCount = 0;
@@ -186,6 +191,8 @@ static void priorTakeHit(uint8_t *r, R5900Context *c, Runtime *rt)
 }
 static void priorCreate(uint8_t *, R5900Context *c, Runtime *)
 {
+    lastCreateTarget = getRegU32(c, 7);
+    lastCreatePoint = getRegU32(c, 8);
     if (f_createWeapon) { return; }
     uint32_t weapons = getRegU32(c, 4), kind = getRegU32(c, 5), vehicle = getRegU32(c, 6), target = getRegU32(c, 7);
     uint32_t w = weapons + 0xa0u + static_cast<uint32_t>(priorCreateSlot) * 0x1c0u;
@@ -196,6 +203,7 @@ static void priorCreate(uint8_t *, R5900Context *c, Runtime *)
     SW(w + 0x8u, W(vehicle + 0x2238u + 4u * kind));
     SW(w + 0x110u, vehicle);
     SW(w + 0x114u, target);
+    SW(w + 0x20u, W(vehicle + 0x2504u)); // InitWeapon copies the owner's salvo stamp
 }
 static void priorLock(uint8_t *, R5900Context *c, Runtime *)
 {
@@ -345,6 +353,38 @@ static void begin(int count, const uint32_t *kinds = nullptr)
     priorDispatchDamage = -1;
     priorDetonateCount = 0;
     priorSetFireCount = 0;
+}
+
+static std::function<void(uint8_t *, R5900Context *, Runtime *)> f_skillHd, f_initWeapon, f_gasCan;
+static bool gasCanMessageDropped = false;
+static void priorSkillHd(uint8_t *r, R5900Context *c, Runtime *rt)
+{
+    if (f_skillHd) f_skillHd(r, c, rt);
+}
+static void priorInitWeapon(uint8_t *r, R5900Context *c, Runtime *rt)
+{
+    if (f_initWeapon) { f_initWeapon(r, c, rt); return; }
+    const uint32_t weapon = getRegU32(c, 4);
+    if (weapon != 0u && W(weapon + 0x14u) == 0x15u)
+    {
+        const uint32_t target = W(weapon + 0x114u);
+        if (target != 0u) { SW(target + 0x24b8u, 1u); SW(target + 0x24bcu, 1u); }
+    }
+}
+static void priorGasCan(uint8_t *r, R5900Context *c, Runtime *rt)
+{
+    if (f_gasCan) { f_gasCan(r, c, rt); return; }
+    const uint32_t weapon = getRegU32(c, 4);
+    if (weapon != 0u) SW(weapon + 0x8u, 30u); // GAS_CAN_CHARGEUP_DAMAGE
+    R5900Context a = baseCtx();
+    SET_GPR_U32(&a, 4, GAME);
+    SET_GPR_U32(&a, 5, 0x36u);
+    SET_GPR_U32(&a, 6, 1u);
+    SET_GPR_U32(&a, 7, 0u);
+    SET_GPR_U32(&a, 31, 0x00123500u);
+    gasCanMessageDropped = false;
+    reg.funcs.at(0x112358u)(r, &a, rt);
+    if (a.pc == 0x00123500u) gasCanMessageDropped = true; // AddMessage hook returned to its caller
 }
 
 static void callHook(uint32_t address, R5900Context &c);
@@ -1729,6 +1769,323 @@ static void testR6()
     net::setMatchInput({}, {});
 }
 
+static void testR7()
+{
+    const uint32_t kinds2[2] = {0x20u, 0x40u};
+
+    // Frozen car: full damage online, still counts +0x450, sets +0x44c = 240 past 10, stays frozen.
+    {
+        begin(2, kinds2);
+        setupCar(1, 0x40u, net::Owner::Other, 0, 0, 0, 0x1001u);
+        SB(veh(1) + 0x483u, 1u);
+        SW(veh(1) + 0x450u, 0u);
+        SW(veh(1) + 0x44cu, 0u);
+        R5900Context c = takeHitCtx(1, 0, 7);
+        callHook(0x1ad208u, c);
+        check(near(F(veh(1) + 0x3f4u), 93.0f), "R7: frozen car takes full 7 damage online");
+        check(B(veh(1) + 0x483u) == 1u, "R7: frozen stays on");
+        check(W(veh(1) + 0x450u) == 7u && W(veh(1) + 0x44cu) == 0u, "R7: frozen count 7, no freeze end yet");
+        c = takeHitCtx(1, 0, 5);
+        callHook(0x1ad208u, c);
+        check(near(F(veh(1) + 0x3f4u), 88.0f), "R7: frozen car takes full 5 more online");
+        check(W(veh(1) + 0x450u) == 12u && W(veh(1) + 0x44cu) == 240u, "R7: frozen past 10 sets 240 and counts");
+        c = takeHitCtx(1, 0, 4);
+        callHook(0x1ad208u, c);
+        check(near(F(veh(1) + 0x3f4u), 84.0f) && W(veh(1) + 0x450u) == 16u &&
+              W(veh(1) + 0x44cu) == 240u, "R7: frozen car still takes full damage past 10");
+        net::endMatch();
+    }
+
+    // TAMED: Axel takes full damage during his special.
+    {
+        uint32_t kinds[2] = {0x20u, 0x160u};
+        begin(2, kinds);
+        setupCar(0, 0x20u, net::Owner::Other, 0, 0, 0, 0x1000u);
+        setupCar(1, 0x160u, net::Owner::Other, 0, 0, 0, 0x1001u);
+        SW(veh(1) + 0x23bcu, 1u);
+        R5900Context c = takeHitCtx(1, 0, 10);
+        callHook(0x1ad208u, c);
+        check(near(F(veh(1) + 0x3f4u), 98.0f), "R7: Axel special takes a quarter without TAMED");
+        tmb::rules::setTamed(true);
+        SF(veh(1) + 0x3f4u, 100.0f);
+        c = takeHitCtx(1, 0, 10);
+        callHook(0x1ad208u, c);
+        check(near(F(veh(1) + 0x3f4u), 90.0f), "R7: TAMED Axel takes full damage during special");
+        net::endMatch();
+        check(!tmb::rules::tamed(), "R7: endMatch clears TAMED");
+    }
+
+    // TAMED: Crazy 8's first shock is 0 instead of 16.
+    {
+        uint32_t kinds[2] = {0xa0u, 0x40u};
+        begin(2, kinds);
+        setupCar(0, 0xa0u, net::Owner::Other, 0, 0, 0, 0x1000u);
+        setupCar(1, 0x40u, net::Owner::Other, 10, 0, 0, 0x1001u);
+        SW(veh(0) + 0x23bcu, 1u);
+        SW(veh(0) + 0x23c0u, 60u);
+        tmb::rules::setTamed(true);
+        f_updateSpecial = [](uint8_t *r, R5900Context *, Runtime *) {
+            R5900Context d = baseCtx();
+            SET_GPR_U32(&d, 4, 0x426720u);
+            SET_GPR_U32(&d, 5, 0x001e0000u);
+            SET_GPR_U32(&d, 6, 2u);
+            SET_GPR_U32(&d, 7, W(veh(0) + 0x20b0u));
+            reg.funcs.at(0x142d98u)(r, &d, nullptr);
+        };
+        R5900Context u = baseCtx();
+        SET_GPR_U32(&u, 5, veh(0));
+        callHook(0x14dae0u, u);
+        check(priorDispatchDamage == 0, "R7: TAMED Crazy 8 first shock is 0");
+        f_updateSpecial = {};
+        net::endMatch();
+    }
+
+    // TAMED: Warthog's special fires no fireballs.
+    {
+        uint32_t kinds[2] = {0x180u, 0x40u};
+        begin(2, kinds);
+        setupCar(0, 0x180u, net::Owner::Other, 0, 0, 0, 0x1000u);
+        setupCar(1, 0x40u, net::Owner::Other, 100000, 0, 0, 0x1001u);
+        SW(veh(0) + 0x23bcu, 1u);
+        SW(veh(0) + 0x23c0u, 60u);
+        runRule();
+        tmb::rules::setTamed(true);
+        R5900Context u = baseCtx();
+        SET_GPR_U32(&u, 5, veh(0));
+        for (int i = 0; i < 32; ++i)
+        {
+            R5900Context t = u;
+            callHook(0x14dae0u, t);
+        }
+        bool any = false;
+        for (int i = 0; i < 100; ++i)
+            if (W(GAME + 0x190c20u + 0xa0u + static_cast<uint32_t>(i) * 0x1c0u) != 0u) any = true;
+        check(!any, "R7: TAMED Warthog special fires no fireballs");
+        tmb::rules::setTamed(false);
+        for (int i = 0; i < 45; ++i)
+        {
+            R5900Context t = u;
+            callHook(0x14dae0u, t);
+        }
+        bool fireball = false;
+        for (int i = 0; i < 100; ++i)
+        {
+            const uint32_t w = GAME + 0x190c20u + 0xa0u + static_cast<uint32_t>(i) * 0x1c0u;
+            if (W(w) != 0u && W(w + 0x14u) == 0x1fu) fireball = true;
+        }
+        check(fireball, "R7: Warthog special fires again without TAMED");
+        net::endMatch();
+    }
+
+    // Spectre: InitWeapon does not set lockedOn; UpdateWeapons clears a dying missile's mark.
+    {
+        begin(2, kinds2);
+        setupCar(1, 0x40u, net::Owner::Other, 0, 0, 0, 0x1001u);
+        const uint32_t w = GAME + 0x190c20u + 0xa0u;
+        SW(w, 1u);
+        SW(w + 0x14u, 0x15u);
+        SW(w + 0x114u, veh(1));
+        SW(veh(1) + 0x24b8u, 0u);
+        SW(veh(1) + 0x24bcu, 0u);
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 4, w);
+        callHook(0x1b77d0u, c);
+        check(W(veh(1) + 0x24b8u) == 0u, "R7: InitWeapon does not set Spectre lockedOn online");
+        check(W(veh(1) + 0x24bcu) == 1u, "R7: InitWeapon targeted mark stays");
+        SW(veh(1) + 0x24b8u, 1u);
+        SW(veh(1) + 0x24bcu, 1u);
+        R5900Context u = baseCtx();
+        SET_GPR_U32(&u, 4, GAME + 0x190c20u);
+        callHook(0x1b1120u, u);
+        check(W(veh(1) + 0x24b8u) == 0u, "R7: UpdateWeapons clears dying Spectre lockedOn online");
+        net::endMatch();
+    }
+
+    // Gas can: bull's-eye off online (damage stays 11, message 0x36 dropped); offline retail stays.
+    {
+        begin(1);
+        const uint32_t w = GAME + 0x190c20u + 0xa0u;
+        SW(w, 1u);
+        SW(w + 0x14u, 4u);
+        SW(w + 8u, 11u);
+        SW(0x4fb59cu, 11u);
+        gasCanMessageDropped = false;
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 4, w);
+        callHook(0x1b2c40u, c);
+        check(W(w + 8u) == 11u, "R7: gas can stays at 11 damage online");
+        check(gasCanMessageDropped, "R7: gas can bull's-eye message 0x36 dropped online");
+        net::endMatch();
+        gasCanMessageDropped = false;
+        SW(w + 8u, 11u);
+        R5900Context o = baseCtx();
+        SET_GPR_U32(&o, 4, w);
+        callHook(0x1b2c40u, o);
+        check(W(w + 8u) == 30u, "R7: gas can charged damage stays offline");
+        check(!gasCanMessageDropped, "R7: gas can message stays offline");
+    }
+
+    // Minion fireballs from a player-driven Minion start without a target or target point.
+    {
+        uint32_t kinds[2] = {0x1e0u, 0x40u};
+        begin(2, kinds);
+        setupCar(0, 0x1e0u, net::Owner::Mine, 0, 0, 0, 0x1000u);
+        setupCar(1, 0x40u, net::Owner::Other, 10, 0, 0, 0x1001u);
+        SW(veh(0) + 0x580u, 1u);
+        lastCreateTarget = 0xdeadu;
+        lastCreatePoint = 0xbeefu;
+        f_createWeapon = [](uint8_t *, R5900Context *, Runtime *) {};
+        R5900Context mc = baseCtx();
+        SET_GPR_U32(&mc, 4, GAME + 0x190c20u);
+        SET_GPR_U32(&mc, 5, 0x1fu);
+        SET_GPR_U32(&mc, 6, veh(0));
+        SET_GPR_U32(&mc, 7, veh(1));
+        SET_GPR_U32(&mc, 8, 0x00123456u);
+        callHook(0x1b72f0u, mc);
+        check(lastCreateTarget == 0u && lastCreatePoint == 0u, "R7: Minion fireballs start straight without a target");
+        f_createWeapon = {};
+        net::endMatch();
+    }
+
+    // SkillHD: one counter per car life across hits and mixed weapons, bonus on the 11th, once; no +0x2504/+0x2508.
+    {
+        f_skillHd = [](uint8_t *r, R5900Context *, Runtime *) {
+            R5900Context d = baseCtx();
+            SET_GPR_U32(&d, 4, 0x426720u);
+            SET_GPR_U32(&d, 5, 0x001e0000u);
+            SET_GPR_U32(&d, 6, 4u);
+            SET_GPR_U32(&d, 7, W(veh(0) + 0x20b0u));
+            SET_GPR_U32(&d, 8, 0x1001u);
+            reg.funcs.at(0x142d98u)(r, &d, nullptr);
+        };
+        auto skillHit = [](uint32_t w) {
+            R5900Context c = baseCtx();
+            SET_GPR_U32(&c, 4, w);
+            callHook(0x1b5678u, c);
+        };
+        auto setSkillWeapon = [](uint32_t w, uint32_t kind) {
+            SW(w, 1u);
+            SW(w + 0x14u, kind);
+            SW(w + 0x20u, W(veh(0) + 0x2504u));
+            SW(w + 0x8u, 4u);
+            SW(w + 0x110u, veh(0));
+            SW(w + 0x114u, veh(1));
+        };
+
+        begin(2, kinds2);
+        setupCar(0, 0x20u, net::Owner::Other, 0, 0, 0, 0x1000u);
+        setupCar(1, 0x40u, net::Owner::Other, 10, 0, 0, 0x1001u);
+        uint32_t w = GAME + 0x190c20u + 0xa0u;
+        SW(veh(0) + 0x2504u, 7u);
+        SW(veh(0) + 0x2508u, 0u);
+        setSkillWeapon(w, 0x0du);
+        for (int i = 0; i < 10; ++i)
+        {
+            skillHit(w);
+            check(priorDispatchDamage == 4, "R7: SkillHD hit before 10 stays 4");
+        }
+        check(W(veh(0) + 0x2508u) == 0u && W(veh(0) + 0x2504u) == 7u,
+              "R7: SkillHD never uses +0x2504/+0x2508");
+        check(W(w + 0x20u) == 7u && W(w) == 1u, "R7: SkillHD restores the weapon stamp and keeps it");
+        priorDispatchDamage = -1;
+        skillHit(w);
+        check(priorDispatchDamage == 15, "R7: 11th SkillHD hit kind 0x0D does 15");
+        check(B(veh(1) + 0x47fu) == 1u, "R7: SkillHD bonus jumps the target");
+        priorDispatchDamage = -1;
+        skillHit(w);
+        check(priorDispatchDamage == 4, "R7: SkillHD bonus comes once");
+        net::endMatch();
+
+        // Mixed kinds, and a later launch moves the car's stamp: the hit still counts in the one number.
+        begin(2, kinds2);
+        setupCar(0, 0x20u, net::Owner::Other, 0, 0, 0, 0x1000u);
+        setupCar(1, 0x40u, net::Owner::Other, 10, 0, 0, 0x1001u);
+        SW(veh(0) + 0x2504u, 7u);
+        setSkillWeapon(w, 0x0du);
+        for (int i = 0; i < 10; ++i)
+        {
+            SW(w + 0x14u, (i & 1) ? 0x0bu : 0x0du);
+            if (i == 5) SW(veh(0) + 0x2504u, 8u); // a later launch; the weapon keeps stamp 7
+            skillHit(w);
+            check(priorDispatchDamage == 4, "R7: mixed SkillHD hits before 10 stay 4");
+        }
+        SW(w + 0x14u, 0x0bu);
+        priorDispatchDamage = -1;
+        skillHit(w);
+        check(priorDispatchDamage == 5, "R7: 11th mixed SkillHD hit kind 0x0B does 5");
+        check(B(veh(1) + 0x47fu) == 1u, "R7: mixed SkillHD bonus jumps the target");
+        net::endMatch();
+
+        // Frozen target at 10: no bonus, count goes past 10 anyway.
+        begin(2, kinds2);
+        setupCar(0, 0x20u, net::Owner::Other, 0, 0, 0, 0x1000u);
+        setupCar(1, 0x40u, net::Owner::Other, 10, 0, 0, 0x1001u);
+        SW(veh(0) + 0x2504u, 7u);
+        setSkillWeapon(w, 0x0du);
+        for (int i = 0; i < 10; ++i) skillHit(w);
+        SB(veh(1) + 0x483u, 1u);
+        priorDispatchDamage = -1;
+        skillHit(w);
+        check(priorDispatchDamage == 4, "R7: frozen target at 10 gets no SkillHD bonus");
+        check(B(veh(1) + 0x47fu) == 0u, "R7: frozen target is not jumped");
+        SB(veh(1) + 0x483u, 0u);
+        priorDispatchDamage = -1;
+        skillHit(w);
+        check(priorDispatchDamage == 4, "R7: SkillHD bonus does not come after the count passed 10");
+        net::endMatch();
+
+        // A rock (kind 0x1C) and a spike (kind 0x12) start their own salvo and set the counter to 0.
+        begin(2, kinds2);
+        setupCar(0, 0x20u, net::Owner::Mine, 0, 0, 0, 0x1000u);
+        setupCar(1, 0x40u, net::Owner::Other, 10, 0, 0, 0x1001u);
+        SW(veh(0) + 0x2504u, 7u);
+        setSkillWeapon(w, 0x0du);
+        for (int i = 0; i < 3; ++i) skillHit(w);
+        SW(veh(0) + 0x2504u, 9u);
+        priorCreateSlot = 1;
+        R5900Context rc = baseCtx();
+        SET_GPR_U32(&rc, 4, GAME + 0x190c20u);
+        SET_GPR_U32(&rc, 5, 0x1cu);
+        SET_GPR_U32(&rc, 6, veh(0));
+        SET_GPR_U32(&rc, 7, 0u);
+        SET_GPR_U32(&rc, 8, 0u);
+        callHook(0x1b72f0u, rc);
+        const uint32_t wr = GAME + 0x190c20u + 0xa0u + 0x1c0u;
+        check(W(wr) != 0u && W(wr + 0x14u) == 0x1cu, "R7: rock weapon created");
+        setSkillWeapon(wr, 0x0du);
+        for (int i = 0; i < 10; ++i)
+        {
+            skillHit(wr);
+            check(priorDispatchDamage == 4, "R7: SkillHD hits after rock stay 4 until 10");
+        }
+        priorDispatchDamage = -1;
+        skillHit(wr);
+        check(priorDispatchDamage == 15, "R7: rock resets the SkillHD counter to 0");
+        SW(veh(0) + 0x2504u, 10u);
+        priorCreateSlot = 2;
+        R5900Context sc = baseCtx();
+        SET_GPR_U32(&sc, 4, GAME + 0x190c20u);
+        SET_GPR_U32(&sc, 5, 0x12u);
+        SET_GPR_U32(&sc, 6, veh(0));
+        SET_GPR_U32(&sc, 7, 0u);
+        SET_GPR_U32(&sc, 8, 0u);
+        callHook(0x1b72f0u, sc);
+        const uint32_t ws = GAME + 0x190c20u + 0xa0u + 2u * 0x1c0u;
+        check(W(ws) != 0u && W(ws + 0x14u) == 0x12u, "R7: spike weapon created");
+        setSkillWeapon(ws, 0x0du);
+        for (int i = 0; i < 10; ++i)
+        {
+            skillHit(ws);
+            check(priorDispatchDamage == 4, "R7: SkillHD hits after spike stay 4 until 10");
+        }
+        priorDispatchDamage = -1;
+        skillHit(ws);
+        check(priorDispatchDamage == 15, "R7: spike resets the SkillHD counter to 0");
+        f_skillHd = {};
+        net::endMatch();
+    }
+}
+
 int main()
 {
 #ifdef _WIN32
@@ -1759,6 +2116,9 @@ int main()
     reg.registerFunction(0x1b9b68u, &priorDetonate);
     reg.registerFunction(0x1e67d0u, &priorParticleCreateFx);
     reg.registerFunction(0x1e70b0u, &priorParticleKillFx);
+    reg.registerFunction(0x1b5678u, &priorSkillHd);
+    reg.registerFunction(0x1b77d0u, &priorInitWeapon);
+    reg.registerFunction(0x1b2c40u, &priorGasCan);
     net::install(reg);
     testA1();
     testA2();
@@ -1778,6 +2138,7 @@ int main()
     testR4B3();
     testR4C();
     testR6();
+    testR7();
     if (generatedDetonate != 1) check(false, "D: generated detonate was called");
     if (failures)
     {
@@ -1802,6 +2163,34 @@ def compiler():
 
 
 class NetHookTests(unittest.TestCase):
+    def test_review7_sources(self):
+        rules = (ROOT / "runtime" / "tmb_rules.cpp").read_text(encoding="utf-8")
+        hooks = (ROOT / "runtime" / "tmb_net_hooks.cpp").read_text(encoding="utf-8")
+        header = (ROOT / "runtime" / "tmb_net_hooks.h").read_text(encoding="utf-8")
+        state = (ROOT / "runtime" / "tmb_state.cpp").read_text(encoding="utf-8")
+        cheats = (ROOT / "runtime" / "tmb_cheats.cpp").read_text(encoding="utf-8")
+        menu = (ROOT / "runtime" / "tmb_menu.cpp").read_text(encoding="utf-8")
+        window = (ROOT / "bozo" / "tmb_window.cpp").read_text(encoding="utf-8")
+        headless = (ROOT / "bozo" / "tmb_headless.cpp").read_text(encoding="utf-8")
+        self.assertIn("#define TMB_NET_HOOKS 4", header)
+        self.assertIn("{0x4fb4c4u, 350u}", rules)  # FREEZE_ENERGY
+        self.assertIn("{0x4fa974u, 38u}", rules)  # SEMI_RAM_DAMAGE
+        self.assertIn("void setTamed(bool on)", rules)
+        self.assertIn("tmb::rules::setTamed(false)", hooks)  # endMatch
+        self.assertIn("bozo::net::setLive(on)", rules)
+        self.assertIn("constexpr bool kGasCanBullsEye = false", hooks)
+        self.assertIn("constexpr uint32_t kLockedOn = 0x24b8u", hooks)
+        self.assertIn("void initWeaponOverride", hooks)
+        self.assertIn("void updateGasCanTransOverride", hooks)
+        self.assertIn("bool allowLoad(const std::string &path) override", state)
+        self.assertIn("installLoadGuard(host)", window)
+        self.assertIn("installLoadGuard(host)", headless)
+        self.assertIn("void syncOnline(", cheats)
+        self.assertIn("online match: cheats off for the match", cheats)
+        self.assertIn("online match over: cheats restored", cheats)
+        self.assertIn("tmb::rules::online() || bozo::net::live()", cheats)
+        self.assertIn("tmb::rules::online() || bozo::net::live()", menu)
+
     def test_hooks_native(self):
         cxx = compiler()
         if not cxx:

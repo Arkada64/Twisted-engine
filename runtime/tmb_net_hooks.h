@@ -4,11 +4,12 @@
 // callback set with setEventCallback(). The match rules advance in fixed 1/60 s steps.
 #pragma once
 
-// TMB_NET_HOOKS 3: all hooks of review 3 D are present (REVIEW_4: review 3 D known limits closed; see
-// docs/NET_HOOKS.md), and the match overlay text, match input and input capture of REVIEW_6 part 3. A match loads all
-// eight cars; addCar only brings a loaded car back (owner None placeholders are loaded like the others and removed at
-// the first step).
-#define TMB_NET_HOOKS 3
+// TMB_NET_HOOKS 4: all hooks of review 3 D are present (REVIEW_4: review 3 D known limits closed; see
+// docs/NET_HOOKS.md), the match overlay text, match input and input capture of REVIEW_6 part 3, and REVIEW_7's
+// online balance (TAMED switch, full damage to frozen cars, whole-life skill missile counter, Spectre warning off,
+// gas can bull's-eye switch, straight Minion fireballs) and online guards. A match loads all eight cars; addCar only
+// brings a loaded car back (owner None placeholders are loaded like the others and removed at the first step).
+#define TMB_NET_HOOKS 4
 
 #include <cstddef>
 #include <cstdint>

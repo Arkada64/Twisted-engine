@@ -140,6 +140,7 @@ int main(int argc, char **argv)
 
     opt.gameTag = "SCUS-97101";
     bozo::host::FreeHost host(opt);
+    tmb::installLoadGuard(host); // online: --load-state does nothing (REVIEW_7 part 3)
     host.onStateMessage = [](bool, const std::string &message) { std::printf("[state] %s\n", message.c_str()); };
     bozo::ee::Dispatcher d(host);
     tmb::scene::Binding scene(&d.runtime());

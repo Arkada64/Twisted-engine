@@ -41,9 +41,11 @@ namespace tw::net
         void before(uint64_t now);                   // every 1/60 s step; the first one means: the level is loaded
         void after(uint64_t now);
 
+        uint16_t wants(int slot) const { return slot == state_.match.slot ? car_ : slot >= 0 && slot < kCars ? kinds_[slot] : 0; } // in the lobby; 0: not said yet
         Stage stage() const { return stage_; }
         Match *match() { return match_.get(); }
         Chat &chat() { return chat_; }
+        void stopMatch() { if (state_.match.isHost() && options_.stop) options_.stop(); } // the lobby's host, before its time
         const std::string &error() const { return error_; } // why no match began
         const Lobby::State &lobby() const { return state_; }
 

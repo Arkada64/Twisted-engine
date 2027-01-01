@@ -42,6 +42,7 @@ namespace tmb::net
                            kShellSetPlayerThatPaused = 0x00168148u, kGameCheckPlayerHealth = 0x00133360u,
                            kAiUpdateInputs = 0x001014a0u, kUiFilmClutter = 0x0019a710u,
                            kGameResolveCollisions = 0x001335c8u, kUpdateWeapons = 0x001b1120u;
+        constexpr uint32_t kInitBeforeDbLoad = 0x0012eaa8u, kReestablishViews = 0x00135580u;
         constexpr uint32_t kCreateWeapon = 0x001515b8u, kVehicleTakeHit = 0x001ad208u,
                            kVehicleBlowUp = 0x001ae2f0u, kPickupsTakeHit = 0x00155c10u;
         constexpr uint32_t kSelectAICars = 0x0015ea48u, kInitPlayers = 0x0015eeb0u;
@@ -67,7 +68,8 @@ namespace tmb::net
                            kAnimationGetHandle = 0x001bdc20u, kAnimationStart = 0x001bde30u,
                            kDetonateWeapon = 0x001b9b68u, kHalHD = 0x001b65e0u, kRockHD = 0x001b6bf0u,
                            kUpdateRockTrans = 0x001b3e28u, kSpikeHD = 0x001b6388u, kSkillHD = 0x001b5678u,
-                           kKillWeapon = 0x001b9550u,
+                           kKillWeapon = 0x001b9550u, kInitWeapon = 0x001b77d0u,
+                           kUpdateGasCanTrans = 0x001b2c40u,
                            kCollisAxleSmash = 0x0011a488u, kShadowUpdate = 0x0015df38u,
                            kWeaponHD = 0x001b45f0u, kRicoHD = 0x001b50f0u, kDropMineHD = 0x001b5fb8u,
                            kChargerHD = 0x001b61a8u, kCopHD = 0x001b6840u, kSpectreHD = 0x001b69d8u,
@@ -85,6 +87,11 @@ namespace tmb::net
         constexpr uint32_t kSdataPlayLegalMovies = 0x004fafbcu, kSdataExitUi = 0x004fb3e0u,
                            kSdataScreen = 0x004fb144u, kSdataNextScreen = 0x004fb148u, kSdataOldScreen = 0x004fb14cu,
                            kPauseSelectBase = 0x00255b00u, kGameViewCount = 0x001504b0u;
+        constexpr uint32_t kLockedOn = 0x24b8u;
+        constexpr uint32_t kSdataGasCanDamage = 0x004fb59cu; // GAS_CAN_DAMAGE
+        // REVIEW_7 part 1: Gas can bull's-eye bonus (GAS_CAN_CHARGEUP_DAMAGE 30 + message) is off until our net code
+        // has proved itself; false keeps damage at GAS_CAN_DAMAGE (11) and drops the message online.
+        constexpr bool kGasCanBullsEye = false;
         constexpr uint32_t kVehicleStride = 0x2d00u, kVehicleCount = 0x001b3db4u;
         constexpr uint32_t kPlayerVehicles = 0x001b28b0u, kAiVehicles = 0x001b28c0u, kAiCarListCount = 0x001b3dc4u,
                            kPickupsBase = 0x0019be40u, kWeaponsBase = 0x00190c20u, kOwnerId = 0x20b0u;
@@ -208,7 +215,16 @@ namespace tmb::net
         int g_objectCount = 0;
         uint8_t g_brokenObject[1500] = {};
         std::atomic<bool> g_matchStarted{false};
-        bool g_skillMessageAdjust = false;
+        // Online SkillHD missile counter per car slot (REVIEW_7 part 1); never stored in +0x2504/+0x2508.
+        uint32_t g_skillHits[kCarLimit] = {};
+        uint32_t g_skillStamp[kCarLimit] = {};
+        bool g_skillStampValid[kCarLimit] = {};
+        bool g_skillHdActive = false;
+        uint32_t g_skillHdWeapon = 0u;
+        int g_skillHdOwnerCar = -1;
+        uint32_t g_skillHdPreCount = 0u;
+        int g_skillHdBonusTarget = -1;
+        bool g_gasCanUpdate = false;
         bool g_tankcarReach = false;
         bool g_tankcarFlameMiss = false;
         bool g_tankcarFlameHit = false;
@@ -462,14 +478,36 @@ namespace tmb::net
 
         int carByOwnerId(const uint8_t *rdram, uint32_t game, uint32_t ownerId);
 
+        // Where our cars stand in the game's vehicle list (TheGame + i * 0x2d00, up to 0x72). Not always 0..7: a level's
+        // own traffic (kinds from 2000 on) is loaded before the cars. Car i here is the i-th vehicle of a car's kind.
+        constexpr uint32_t kVehicleSlots = 0x72u, kVehicleKindAt = 0x20a8u, kFirstOtherKind = 0x400u;
+        int g_carPlace[kCarLimit] = {0, 1, 2, 3, 4, 5, 6, 7};
+        int g_carPlaces = kCarLimit;
+        uint32_t carOf(uint32_t game, int car)
+        {
+            return game != 0u && car >= 0 && car < kCarLimit && g_carPlace[car] >= 0 ? game + static_cast<uint32_t>(g_carPlace[car]) * kVehicleStride : 0u;
+        }
+        void refreshCarPlacesLocked(const uint8_t *rdram, uint32_t game)
+        {
+            int found = 0, places[kCarLimit];
+            const uint32_t count = game != 0u ? std::min(word(rdram, game + kVehicleCount), kVehicleSlots) : 0u;
+            for (uint32_t i = 0; i < count && found < kCarLimit; ++i)
+                if (const uint32_t kind = word(rdram, game + i * kVehicleStride + kVehicleKindAt); kind != 0u && kind < kFirstOtherKind)
+                    places[found++] = static_cast<int>(i);
+            g_carPlaces = found > 0 ? found : kCarLimit;
+            for (int i = 0; i < kCarLimit; ++i)
+                g_carPlace[i] = found == 0 ? i : i < found ? places[i] : -1;
+        }
+
         int carByInteractiveId(const uint8_t *rdram, uint32_t interactiveId)
         {
             if (g_game == 0u || interactiveId == 0u)
                 return -1;
-            const int count = std::clamp(static_cast<int>(word(rdram, g_game + kVehicleCount)), 0, kCarLimit);
-            for (int i = 0; i < count; ++i)
+            const int count = std::clamp(static_cast<int>(word(rdram, g_game + kVehicleCount)), 0, static_cast<int>(kVehicleSlots));
+            for (int i = 0; i < kCarLimit; ++i)
             {
-                if (word(rdram, g_game + kVehicleInteractiveIds + 4u * static_cast<uint32_t>(i)) == interactiveId)
+                if (g_carPlace[i] >= 0 && g_carPlace[i] < count &&
+                    word(rdram, g_game + kVehicleInteractiveIds + 4u * static_cast<uint32_t>(g_carPlace[i])) == interactiveId)
                     return i;
             }
             return carByOwnerId(rdram, g_game, interactiveId);
@@ -512,17 +550,49 @@ namespace tmb::net
 
         int carIndex(const uint8_t *rdram, uint32_t game, uint32_t vehicle)
         {
-            if (game == 0u || vehicle < game || vehicle >= game + kCarLimit * kVehicleStride)
+            if (game == 0u || vehicle < game || vehicle >= game + kVehicleSlots * kVehicleStride)
                 return -1;
             const uint32_t offset = vehicle - game;
             if (offset % kVehicleStride != 0u)
                 return -1;
-            const uint32_t slot = offset / kVehicleStride;
-            return slot < kCarLimit ? static_cast<int>(slot) : -1;
+            const int place = static_cast<int>(offset / kVehicleStride);
+            for (int i = 0; i < kCarLimit; ++i)
+                if (g_carPlace[i] == place)
+                    return i;
+            return -1;
         }
         uint32_t carAddress(uint32_t car)
         {
-            return g_game != 0u && car >= 0 && car < kCarLimit ? g_game + static_cast<uint32_t>(car) * kVehicleStride : 0u;
+            return carOf(g_game, static_cast<int>(car));
+        }
+        void resetSkillHitsLocked(int car)
+        {
+            if (car >= 0 && car < kCarLimit)
+            {
+                g_skillHits[car] = 0u;
+                g_skillStamp[car] = 0u;
+                g_skillStampValid[car] = false;
+            }
+        }
+        // REVIEW_7 part 1: rocks (kind 0x1C) and spikes (kind 0x12) start a salvo of their own and set the car's
+        // skill hit counter to 0; a new salvo stamp is what marks that start.
+        void noteSkillSalvoResetLocked(const uint8_t *rdram, uint32_t weapon)
+        {
+            if (!tmb::rules::online() || g_game == 0u || weapon == 0u)
+                return;
+            const uint32_t kind = word(rdram, weapon + kWeaponKindOffset);
+            if (kind != 0x12u && kind != 0x1cu)
+                return;
+            const int car = carIndex(rdram, g_game, word(rdram, weapon + kWeaponOwner));
+            if (car < 0)
+                return;
+            const uint32_t stamp = word(rdram, weapon + kWeaponStateKind);
+            if (!g_skillStampValid[car] || g_skillStamp[car] != stamp)
+            {
+                g_skillStampValid[car] = true;
+                g_skillStamp[car] = stamp;
+                g_skillHits[car] = 0u;
+            }
         }
         uint32_t carCs(uint32_t vehicle)
         {
@@ -552,8 +622,8 @@ namespace tmb::net
                 return;
             for (int i = 0; i < kCarLimit; ++i)
             {
-                const uint32_t vehicle = game + static_cast<uint32_t>(i) * kVehicleStride;
-                if (word(rdram, vehicle + kState) == 0u)
+                const uint32_t vehicle = carOf(game, i);
+                if (vehicle == 0u || word(rdram, vehicle + kState) == 0u)
                     continue;
                 g_savedController[i] = word(rdram, vehicle + kController);
                 g_savedAi[i] = word(rdram, vehicle + kAiPointer);
@@ -623,7 +693,9 @@ namespace tmb::net
         {
             if (rdram == nullptr || game == 0u || slot < 0 || slot >= kCarLimit)
                 return;
-            const uint32_t vehicle = game + static_cast<uint32_t>(slot) * kVehicleStride;
+            const uint32_t vehicle = carOf(game, slot);
+            if (vehicle == 0u)
+                return;
             if (owner == Owner::MyBot || owner == Owner::HostBot)
             {
                 g_remote[slot] = false;
@@ -734,8 +806,8 @@ namespace tmb::net
                 return -1;
             for (int i = 0; i < kCarLimit; ++i)
             {
-                const uint32_t vehicle = game + static_cast<uint32_t>(i) * kVehicleStride;
-                if (word(rdram, vehicle + kOwnerId) == ownerId)
+                const uint32_t vehicle = carOf(game, i);
+                if (vehicle != 0u && word(rdram, vehicle + kOwnerId) == ownerId)
                     return i;
             }
             return carIndex(rdram, game, ownerId); // some callers pass the vehicle pointer
@@ -907,6 +979,7 @@ namespace tmb::net
             g_rdram = rdram;
             if (g_game == 0u)
                 return;
+            refreshCarPlacesLocked(rdram, g_game);
             resetRelicVisualsForLevelLoadLocked();
             const uint32_t game = g_game;
             for (int i = 0; i < kCarLimit; ++i)
@@ -1053,8 +1126,34 @@ namespace tmb::net
             g_testMatch = true;
             g_matchActive.store(true, std::memory_order_release);
             refreshMatchInputOpenLocked();
-            std::fprintf(stderr, "[tmb:net] match loaded: %d remote car slots, %d bot slots, local slot %d\n",
-                         remoteCount, botCount, playerSlot);
+            std::fprintf(stderr, "[tmb:net] match loaded: %d remote car slots, %d bot slots, local slot %d, first car at place %d of %u vehicles\n",
+                         remoteCount, botCount, playerSlot, g_carPlace[0], word(rdram, game + kVehicleCount));
+        }
+
+        // The views and the camera of a match of ours: one, over the whole screen. The game's deathmatch (mode 6) is a
+        // split-screen mode and always sets up two or four, so these two see a mode with one view (5).
+        void withOneView(uint32_t address, RecompiledFunction fallback, uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            const uint32_t game = getRegU32(ctx, 4);
+            bool ours;
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                ours = g_matchConfigured && game != 0u;
+            }
+            const uint32_t mode = ours ? word(rdram, game + kGameMode) : 0u;
+            if (ours)
+                setWord(rdram, game + kGameMode, 5u);
+            callPrior(address, fallback, rdram, ctx, runtime);
+            if (ours)
+                setWord(rdram, game + kGameMode, mode);
+        }
+        void initBeforeDbLoadOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            withOneView(kInitBeforeDbLoad, InitBeforeDbLoad__7TheGame_0x12eaa8, rdram, ctx, runtime);
+        }
+        void reestablishViewsOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            withOneView(kReestablishViews, gameReestablishViews__7TheGame_0x135580, rdram, ctx, runtime);
         }
 
         void initAfterDbLoadOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -1065,6 +1164,7 @@ namespace tmb::net
                 std::lock_guard<std::recursive_mutex> lock(g_mutex);
                 g_rdram = rdram;
                 g_game = game;
+                refreshCarPlacesLocked(rdram, game);
                 resetRelicVisualsForLevelLoadLocked();
                 if (g_matchConfigured)
                 {
@@ -1354,6 +1454,7 @@ namespace tmb::net
         // A8: while the match holds, weapons do not move or hit and the collisions/physics pass does not run.
         void updateWeaponsOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
+            const bool online = tmb::rules::online();
             {
                 std::lock_guard<std::recursive_mutex> lock(g_mutex);
                 g_rdram = rdram;
@@ -1365,6 +1466,19 @@ namespace tmb::net
                 }
             }
             callPrior(kUpdateWeapons, UpdateWeapons__7Weapons_0x1b1120, rdram, ctx, runtime);
+            // REVIEW_7 part 1: no Spectre warning mark online. A dying Spectre missile (kind 0x15) sets its
+            // target's +0x24b8 (+ lockedOn) to 1; InitWeapon also sets it and initWeaponOverride clears it there.
+            if (online && g_game != 0u)
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                for (int i = 0; i < kCarLimit; ++i)
+                {
+                    const uint32_t vehicle = carAddress(static_cast<uint32_t>(i));
+                    if (vehicle != 0u)
+                        setWord(rdram, vehicle + kLockedOn, 0u);
+                }
+            }
         }
 
         void gameResolveCollisionsOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -1500,10 +1614,13 @@ namespace tmb::net
             const uint32_t sp = (getRegU32(ctx, 29) - 0x60u) & ~0x0Fu;
             R5900Context call = *ctx;
             SET_GPR_U32(&call, 29, sp);
+            // Minion's fireballs fly straight when a player drives him: start them without a target.
+            const bool straightMinion = tmb::rules::online() && kind == 0x1f && word(rdram, vehicle + kKind) == 0x1e0u &&
+                                        word(rdram, vehicle + kState) == 1u;
             SET_GPR_U32(&call, 4, weapons);
             SET_GPR_U32(&call, 5, static_cast<uint32_t>(kind));
             SET_GPR_U32(&call, 6, vehicle);
-            SET_GPR_U32(&call, 7, targetCar >= 0 ? carAddress(targetCar) : 0u);
+            SET_GPR_U32(&call, 7, straightMinion ? 0u : (targetCar >= 0 ? carAddress(targetCar) : 0u));
             SET_GPR_U32(&call, 8, 0u); // targetPoint: 0 (target is arg a3)
             const bool oldInFire = g_inFireWeaponCreate;
             g_inFireWeaponCreate = fromFireWeapon;
@@ -1520,6 +1637,7 @@ namespace tmb::net
             if (slot < 0)
                 return false;
             const uint32_t w = weaponSlotAddress(weapons, slot);
+            noteSkillSalvoResetLocked(rdram, w);
             g_weaponTags.erase(w);
             if (tmb::rules::online())
             {
@@ -1927,6 +2045,25 @@ namespace tmb::net
             {
                 std::lock_guard<std::recursive_mutex> lock(g_mutex);
                 g_rdram = rdram;
+                // REVIEW_7 part 1: the online SkillHD missile bonus uses our own counter per shooter: the hit that
+                // finds it at exactly 10 on a non-frozen car gets 15 (kind 0x0D) or 5, then the count goes past 10.
+                if (g_skillHdActive && g_skillHdWeapon != 0u && g_skillHdOwnerCar >= 0 &&
+                    g_weaponHitWeapon == g_skillHdWeapon)
+                {
+                    const int targetCar = carByInteractiveId(rdram, getRegU32(ctx, 8));
+                    if (targetCar >= 0 && targetCar < kCarLimit)
+                    {
+                        const uint32_t targetVehicle = carAddress(static_cast<uint32_t>(targetCar));
+                        const bool frozen = targetVehicle != 0u && byte(rdram, targetVehicle + kFrozen) != 0u;
+                        if (g_skillHdPreCount == 10u && !frozen)
+                        {
+                            const uint32_t kind = word(rdram, g_skillHdWeapon + kWeaponKindOffset);
+                            SET_GPR_U32(ctx, 6, kind == 0x0du ? 15u : 5u);
+                            g_skillHdBonusTarget = targetCar;
+                        }
+                        g_skillHits[g_skillHdOwnerCar] = g_skillHdPreCount + 1u;
+                    }
+                }
                 const int attacker = carByOwnerId(rdram, g_game, getRegU32(ctx, 7));
                 const int damage = static_cast<int>(static_cast<int32_t>(getRegU32(ctx, 6)));
                 if (attacker >= 0 && attacker < kCarLimit && damage > 0)
@@ -1978,7 +2115,7 @@ namespace tmb::net
                         if (g_ruleStep == s.lastShockStep)
                         {
                             if (s.shockCount == 1u) // the first shock (all hits in that step)
-                                SET_GPR_U32(ctx, 6, 16u);
+                                SET_GPR_U32(ctx, 6, tmb::rules::tamed() ? 0u : 16u);
                         }
                         else if (g_ruleStep - s.lastShockStep < 12u)
                         {
@@ -2354,11 +2491,14 @@ namespace tmb::net
                 if (s.fireballTimer == 0u)
                 {
                     s.fireballTimer = 40u;
-                    const uint32_t muzzle = vehicle + kMuzzle;
-                    const float x = flt(rdram, muzzle);
-                    const float y = flt(rdram, muzzle + 4u);
-                    const float z = flt(rdram, muzzle + 8u);
-                    spawnWeaponLocked(rdram, ctx, runtime, car, 0x1f, targetCar, x, y, z);
+                    if (!tmb::rules::tamed()) // TAMED: Warthog's special fires no fireballs
+                    {
+                        const uint32_t muzzle = vehicle + kMuzzle;
+                        const float x = flt(rdram, muzzle);
+                        const float y = flt(rdram, muzzle + 4u);
+                        const float z = flt(rdram, muzzle + 8u);
+                        spawnWeaponLocked(rdram, ctx, runtime, car, 0x1f, targetCar, x, y, z);
+                    }
                 }
             }
         }
@@ -2621,6 +2761,14 @@ namespace tmb::net
                     SET_GPR_U32(ctx, 8, lockPoint);
                 }
             }
+            // Minion's fireballs fly straight when a player drives him (kind 0x1E0, state 1): start them without a
+            // target (a3) or target point (t0).
+            if (tmb::rules::online() && g_game != 0u && createKind == 0x1fu && createOwner != 0u &&
+                word(rdram, createOwner + kKind) == 0x1e0u && word(rdram, createOwner + kState) == 1u)
+            {
+                SET_GPR_U32(ctx, 7, 0u);
+                SET_GPR_U32(ctx, 8, 0u);
+            }
             bool before[kWeaponCount] = {};
             if (weapons != 0u)
                 for (int i = 0; i < static_cast<int>(kWeaponCount); ++i)
@@ -2635,6 +2783,7 @@ namespace tmb::net
             if (slot < static_cast<int>(kWeaponCount))
                 g_halLanded[slot] = 0;
             const uint32_t w = weaponSlotAddress(weapons, slot);
+            noteSkillSalvoResetLocked(rdram, w);
             g_weaponTags.erase(w);
             const uint32_t model = word(rdram, w + kWeaponModel);
             Event e;
@@ -2726,6 +2875,8 @@ namespace tmb::net
             float before = 0.0f;
             float x = 0.0f, y = 0.0f, z = 0.0f;
             float exactDamage = 0.0f;
+            bool frozenHit = false;
+            uint32_t frozenOldHits = 0u, frozenApplied = 0u;
             float incoming = g_nextDamageOverride;
             g_nextDamageOverride = -1.0f;
             bool reflectedBacklash = false;
@@ -2774,8 +2925,8 @@ namespace tmb::net
                         const uint32_t kind = word(rdram, victim + kKind);
                         if (word(rdram, victim + kSpecialActive) != 0u)
                         {
-                            if (kind == 0x160u)
-                                damage *= 0.25f; // Axel's special
+                            if (kind == 0x160u && !tmb::rules::tamed())
+                                damage *= 0.25f; // Axel's special (TAMED: full damage)
                             else if (kind == 0x1a0u)
                                 damage *= 0.5f; // Darkside's special
                         }
@@ -2862,7 +3013,28 @@ namespace tmb::net
                     }
                 }
             }
+            // REVIEW_7 part 1: a frozen car takes full damage online. Retail's vehicleTakeHit only counts the damage
+            // in +0x450 and limits/forbids the damage; TMBO counts +0x450 and sets +0x44c = 240 past 10, but leaves
+            // the damage alone. Clear the frozen byte for the original call, then put it and the counter back.
+            if (tmb::rules::online() && victimIndex >= 0 && victim != 0u && byte(rdram, victim + kFrozen) != 0u &&
+                word(rdram, victim + kState) != 0u)
+            {
+                frozenHit = true;
+                frozenOldHits = word(rdram, victim + kFrozenHits);
+                frozenApplied = byte(rdram, victim + kShieldUp) != 0u
+                                    ? 0u
+                                    : static_cast<uint32_t>(std::max(0, static_cast<int32_t>(getRegU32(ctx, 6))));
+                setByte(rdram, victim + kFrozen, 0u);
+            }
             callPrior(kVehicleTakeHit, vehicleTakeHit__7VehicleP8_fvectorii_0x1ad208, rdram, ctx, runtime);
+            if (frozenHit)
+            {
+                setByte(rdram, victim + kFrozen, 1u);
+                const uint32_t newHits = frozenOldHits + frozenApplied;
+                setWord(rdram, victim + kFrozenHits, newHits);
+                if (newHits >= 11u)
+                    setWord(rdram, victim + kFreezeFrame, 240u);
+            }
             if (victimIndex >= 0)
             {
                 const float after = flt(rdram, victim + kHealth);
@@ -2988,6 +3160,7 @@ namespace tmb::net
             {
                 if (g_relic[car] >= 0)
                     applyRelicLocked(car, -1);
+                resetSkillHitsLocked(car);
                 Event e;
                 e.type = EventType::Death;
                 e.car = car;
@@ -3753,6 +3926,7 @@ namespace tmb::net
             g_matchEntryForSlot[i] = i;
             g_entryToSlot[i] = i;
             g_damageRest[i] = 0.0f;
+            resetSkillHitsLocked(i);
         }
         tmb::rules::setOnline(true);
         // A6: on the MULTIPLAYER page, go on to the level load by itself as uiGameModes_MP does after its last
@@ -3776,6 +3950,7 @@ namespace tmb::net
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
         tmb::rules::setOnline(false);
+        tmb::rules::setTamed(false); // REVIEW_7 part 2: endMatch clears TAMED
         g_forceMultiplayerPage = false;
         // A6: in the middle of a match, leave the race and come back to the MULTIPLAYER page. The return uses
         // the game's own reason 3 path (EvaluateMultiPlayerBattleStatus clears stayInGame and gameRunning
@@ -3872,6 +4047,7 @@ namespace tmb::net
             g_matchEntryForSlot[i] = i;
             g_entryToSlot[i] = i;
             g_damageRest[i] = 0.0f;
+            resetSkillHitsLocked(i);
             std::memset(g_testInputs[i], 0, kInputCount);
         }
         g_callback = nullptr;
@@ -3930,6 +4106,7 @@ namespace tmb::net
         g_deathApproved[car] = false;
         g_special[car] = OnlineSpecial{};
         g_damageRest[car] = 0.0f;
+        resetSkillHitsLocked(car);
         if (entry >= 0 && entry < kCarLimit && g_matchCars[entry].used)
         {
             g_matchCars[entry].used = false;
@@ -3973,6 +4150,7 @@ namespace tmb::net
         g_relic[car] = -1;
         g_special[car] = OnlineSpecial{};
         g_damageRest[car] = 0.0f;
+        resetSkillHitsLocked(car);
         g_owner[car] = owner;
         g_matchCars[entry] = MatchCar{true, kind, owner};
         g_entryToSlot[entry] = car;
@@ -4150,7 +4328,7 @@ namespace tmb::net
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
         if (g_rdram == nullptr || g_game == 0u)
             return 0;
-        return std::clamp(static_cast<int>(word(g_rdram, g_game + kVehicleCount)), 0, kCarLimit);
+        return std::min(std::clamp(static_cast<int>(word(g_rdram, g_game + kVehicleCount)), 0, static_cast<int>(kVehicleSlots)), g_carPlaces);
     }
 
     bool carValid(int car)
@@ -5205,38 +5383,66 @@ namespace tmb::net
             }
         }
 
-        // Sweet Tooth's zoomie bonus: online the hit counter is tested for 10 before the hit is added (retail adds
-        // then tests), so his 10-missile special does not give the bonus.
+        // REVIEW_7 part 1: online SkillHD hits on cars add up in one number per shooter for its whole life (reticle
+        // missiles, zoomies, Sweet Tooth's special), not in the game's +0x2504/+0x2508 salvo fields: the bonus is
+        // on the hit that finds our count at exactly 10 on a non-frozen car (15 for kind 0x0D, else 5, and a jump),
+        // then the count goes past 10. No count message, count sound or "good" sound. Retail's count/message/bonus
+        // code is kept from running by making the weapon's stamp mismatch and clearing the retail count for the call;
+        // both fields are put back unchanged afterwards.
         void skillHdOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             std::lock_guard<std::recursive_mutex> lock(g_mutex);
             g_rdram = rdram;
             const uint32_t weapon = getRegU32(ctx, 4);
-            uint32_t owner = 0u, saved = 0u;
-            bool tweak = false;
-            if (tmb::rules::online() && g_game != 0u && weapon != 0u &&
-                word(rdram, weapon + kWeaponKindOffset) == 0x0du)
+            const bool online = tmb::rules::online();
+            uint32_t owner = 0u, savedHits = 0u, savedKindState = 0u;
+            bool restoreKind = false, restoreHits = false, active = false;
+            if (online && g_game != 0u && weapon != 0u && word(rdram, weapon) != 0u)
             {
                 owner = word(rdram, weapon + kWeaponOwner);
-                if (carIndex(rdram, g_game, owner) >= 0)
+                const int car = carIndex(rdram, g_game, owner);
+                if (car >= 0)
                 {
-                    saved = word(rdram, owner + kSalvoHits);
-                    if (saved >= 1u)
+                    active = true;
+                    const uint32_t stamp = word(rdram, owner + kSalvoStamp);
+                    const uint32_t kindState = word(rdram, weapon + kWeaponStateKind);
+                    g_skillHdActive = true;
+                    g_skillHdWeapon = weapon;
+                    g_skillHdOwnerCar = car;
+                    g_skillHdPreCount = g_skillHits[car];
+                    g_skillHdBonusTarget = -1;
+                    if (kindState == stamp)
                     {
-                        tweak = true;
-                        setWord(rdram, owner + kSalvoHits, saved - 1u);
+                        savedKindState = kindState;
+                        setWord(rdram, weapon + kWeaponStateKind, kindState ^ 1u);
+                        restoreKind = true;
+                    }
+                    savedHits = word(rdram, owner + kSalvoHits);
+                    if (savedHits != 0u)
+                    {
+                        setWord(rdram, owner + kSalvoHits, 0u);
+                        restoreHits = true;
                     }
                 }
             }
-            g_skillMessageAdjust = tweak;
             weaponHitBegin(rdram, weapon);
             callPrior(kSkillHD, SkillHD__6Weapon_0x1b5678, rdram, ctx, runtime);
             weaponHitEnd(rdram, ctx, runtime, weapon);
-            g_skillMessageAdjust = false;
-            if (tweak)
+            if (active)
             {
-                const uint32_t post = word(rdram, owner + kSalvoHits);
-                setWord(rdram, owner + kSalvoHits, post == saved ? saved + 1u : saved);
+                if (restoreKind)
+                    setWord(rdram, weapon + kWeaponStateKind, savedKindState);
+                if (restoreHits)
+                    setWord(rdram, owner + kSalvoHits, savedHits);
+                g_skillHdActive = false;
+                const int bonusTarget = g_skillHdBonusTarget;
+                g_skillHdBonusTarget = -1;
+                if (bonusTarget >= 0 && bonusTarget < kCarLimit)
+                {
+                    const uint32_t target = carAddress(static_cast<uint32_t>(bonusTarget));
+                    if (target != 0u)
+                        jumpVehicleLocked(rdram, ctx, runtime, target, 4u);
+                }
             }
         }
 
@@ -5299,6 +5505,7 @@ namespace tmb::net
             weaponHitEnd(rdram, ctx, runtime, weapon);
         }
 
+        // Ricochet's bank shot (30) stays as in retail, on Ark's word: TMBO took it out; we keep it.
         void ricoHdOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             std::lock_guard<std::recursive_mutex> lock(g_mutex);
@@ -5370,7 +5577,10 @@ namespace tmb::net
             g_rdram = rdram;
             const int car = carIndex(rdram, g_game, vehicle);
             if (car >= 0)
+            {
                 g_damageRest[car] = 0.0f;
+                resetSkillHitsLocked(car);
+            }
         }
 
         void collisAxleSmashOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -5495,16 +5705,41 @@ namespace tmb::net
                     }
                 }
             }
-            if (tmb::rules::online() && g_skillMessageAdjust)
+            if (tmb::rules::online() && g_gasCanUpdate && !kGasCanBullsEye && getRegU32(ctx, 5) == 0x36u)
             {
-                // SkillHD's message id is the pre-hit salvo count; the online pre-decrement shifted it by one.
-                const uint32_t savedA1 = getRegU32(ctx, 5);
-                SET_GPR_U32(ctx, 5, savedA1 + 1u);
-                callPrior(kAddMessage, AddMessage__7TheGameiiii_0x112358, rdram, ctx, runtime);
-                SET_GPR_U32(ctx, 5, savedA1);
+                // REVIEW_7 part 1: no gas can bull's-eye message while kGasCanBullsEye is off.
+                ctx->pc = getRegU32(ctx, 31);
                 return;
             }
             callPrior(kAddMessage, AddMessage__7TheGameiiii_0x112358, rdram, ctx, runtime);
+        }
+
+        // REVIEW_7 part 1: Spectre's missile gives no warning mark (+0x24b8 lockedOn) online: InitWeapon sets it
+        // on the target; clear it right after the original returns.
+        void initWeaponOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            const uint32_t weapon = getRegU32(ctx, 4);
+            callPrior(kInitWeapon, InitWeapon__6Weapon_0x1b77d0, rdram, ctx, runtime);
+            if (tmb::rules::online() && weapon != 0u && word(rdram, weapon + kWeaponKindOffset) == 0x15u)
+            {
+                const uint32_t target = word(rdram, weapon + kWeaponTarget);
+                if (target != 0u)
+                    setWord(rdram, target + kLockedOn, 0u);
+            }
+        }
+
+        // REVIEW_7 part 1: gas can bull's-eye bonus is off behind kGasCanBullsEye: UpdateGasCanTrans sets damage 30
+        // (GAS_CAN_CHARGEUP_DAMAGE) and adds message 0x36; online without the switch the damage stays GAS_CAN_DAMAGE
+        // (11) and the message is dropped in addMessageOverride.
+        void updateGasCanTransOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            const uint32_t weapon = getRegU32(ctx, 4);
+            const bool suppress = tmb::rules::online() && !kGasCanBullsEye;
+            g_gasCanUpdate = suppress;
+            callPrior(kUpdateGasCanTrans, UpdateGasCanTrans__6Weapon_0x1b2c40, rdram, ctx, runtime);
+            g_gasCanUpdate = false;
+            if (suppress && weapon != 0u)
+                setWord(rdram, weapon + kWeaponDamage, word(rdram, kSdataGasCanDamage));
         }
 
         void playUniversalYouDidGoodSoundOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -5546,6 +5781,10 @@ namespace tmb::net
         rememberPrior(runtime, kParticleKillFx);
         rememberPrior(runtime, kSelectAICars);
         runtime.registerFunction(kSelectAICars, &selectAICarsOverride);
+        rememberPrior(runtime, kInitBeforeDbLoad);
+        runtime.registerFunction(kInitBeforeDbLoad, &initBeforeDbLoadOverride);
+        rememberPrior(runtime, kReestablishViews);
+        runtime.registerFunction(kReestablishViews, &reestablishViewsOverride);
         rememberPrior(runtime, kInitAfterDbLoad);
         runtime.registerFunction(kInitAfterDbLoad, &initAfterDbLoadOverride);
         rememberPrior(runtime, kInitPlayers);
@@ -5560,6 +5799,10 @@ namespace tmb::net
         runtime.registerFunction(kAddMessage, &addMessageOverride);
         rememberPrior(runtime, kPlayUniversalYouDidGoodSound);
         runtime.registerFunction(kPlayUniversalYouDidGoodSound, &playUniversalYouDidGoodSoundOverride);
+        rememberPrior(runtime, kInitWeapon);
+        runtime.registerFunction(kInitWeapon, &initWeaponOverride);
+        rememberPrior(runtime, kUpdateGasCanTrans);
+        runtime.registerFunction(kUpdateGasCanTrans, &updateGasCanTransOverride);
         rememberPrior(runtime, kPlayerUpdateInputs);
         runtime.registerFunction(kPlayerUpdateInputs, &playerUpdateInputsOverride);
         rememberPrior(runtime, kAiUpdateInputs);

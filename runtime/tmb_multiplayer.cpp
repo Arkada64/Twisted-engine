@@ -14,7 +14,11 @@
 #include "bozo/port.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <initializer_list>
@@ -23,11 +27,17 @@
 #include <utility>
 #include <vector>
 
+namespace tmb::twod
+{
+    void menuTriangles(const float *xy, const uint32_t *rgba, uint32_t corners); // tmb_2d.cpp
+}
+
 namespace tmb::multiplayer
 {
     namespace
     {
-        constexpr uint32_t kUiGameModesMP = 0x00195408u, kUiSetScreen = 0x00199b30u;
+        constexpr uint32_t kUiGameModesMP = 0x00195408u, kUiSetScreen = 0x00199b30u, kUiCarSel = 0x001963b0u,
+                           kUiLvlSel = 0x001976b0u, kUiFilmClutter = 0x0019a710u;
         constexpr uint32_t kUiGetInput = 0x00199880u, kFontSetColor = 0x001c4258u, kFontSetSizes = 0x001c4700u,
                            kFontSetCursor = 0x001c47b8u, kFontPrint = 0x001c47d8u, kFontPrintCentered = 0x001c4568u,
                            kPlaySound = 0x00179720u;
@@ -46,12 +56,13 @@ namespace tmb::multiplayer
         constexpr int kSoundDown = 0, kSoundUp = 1, kSoundAccept = 2, kSoundBack = 3;
         constexpr int kItemCount = 3;
         constexpr const char *kItems[kItemCount] = {"ONLINE", "LAN", "SPLIT SCREEN"};
-        constexpr uint32_t kItemY[kItemCount] = {0x6a0u, 0x8b0u, 0xac0u};
+        constexpr int32_t kItemX = 270 * 16;
+        constexpr uint32_t kItemY[kItemCount] = {0xB00u, 0xD30u, 0xF60u}; // under the picture's own "today's flavors"
 
-        // External page layout, in 640x480 pixels (font coordinates are 16 subpixels to a pixel).
+        // External page layout, in the menus' 640x448 pixels (font coordinates are 16 subpixels to a pixel).
         constexpr int32_t kMarginLeft = 32, kMarginRight = 608, kListTop = 76, kRowGap = 28;
         constexpr int32_t kSplitLeftRight = 300, kSplitPeopleLeft = 320;
-        constexpr int32_t kNoticeY = 0x14A0, kHelpY = 440 * 16;
+        constexpr int32_t kNoticeY = 0x14A0, kHelpY = 372 * 16;
         constexpr int kMaxVisibleRows = 8;
         constexpr int kMaxQueuedButtons = 64, kMaxQueuedChars = 256;
 
@@ -133,6 +144,81 @@ namespace tmb::multiplayer
             return "< " + value.substr(0, keep) + " >";
         }
 
+        // The pages' plain shapes until the painted ones are there. Colours 0xRRGGBB, as on a screen.
+        constexpr uint32_t kGold = 0xA87C50u, kBright = 0xFFC66Cu, kLabel = 0xC8A468u, kDim = 0x5E4A36u, kBar = 0x5A3A1Eu, kWarn = 0xE8583Cu,
+                           kStrap = 0x8A5E3Cu, kHole = 0x0A0706u, kNews = 0x8F9A80u;
+        uint32_t gs(uint32_t rgb, uint32_t alpha = 0x80u) { return (rgb >> 17 & 0x7fu) | (rgb >> 9 & 0x7fu) << 8 | (rgb >> 1 & 0x7fu) << 16 | alpha << 24; }
+        void rect(float x0, float y0, float x1, float y1, uint32_t top, uint32_t bottom, uint32_t alpha = 0x80u)
+        {
+            const float xy[12] = {x0, y0, x1, y0, x0, y1, x1, y0, x1, y1, x0, y1};
+            const uint32_t t = gs(top, alpha), b = gs(bottom, alpha), c[6] = {t, t, b, t, b, b};
+            tmb::twod::menuTriangles(xy, c, 6u);
+        }
+        void rect(float x0, float y0, float x1, float y1, uint32_t rgb) { rect(x0, y0, x1, y1, rgb, rgb); }
+        void frame(float x0, float y0, float x1, float y1, float w, uint32_t rgb)
+        {
+            rect(x0, y0, x1, y0 + w, rgb), rect(x0, y1 - w, x1, y1, rgb), rect(x0, y0 + w, x0 + w, y1 - w, rgb), rect(x1 - w, y0 + w, x1, y1 - w, rgb);
+        }
+        void disc(float x, float y, float radius, uint32_t rgb)
+        {
+            constexpr int kSides = 12;
+            float xy[kSides * 6];
+            uint32_t c[kSides * 3];
+            for (int i = 0; i < kSides; ++i)
+            {
+                const float a = 6.2831853f * static_cast<float>(i) / kSides, b = 6.2831853f * static_cast<float>(i + 1) / kSides;
+                const float p[6] = {x, y, x + radius * std::cos(a), y + radius * std::sin(a), x + radius * std::cos(b), y + radius * std::sin(b)};
+                std::copy(p, p + 6, xy + i * 6);
+            }
+            std::fill(c, c + kSides * 3, gs(rgb));
+            tmb::twod::menuTriangles(xy, c, kSides * 3u);
+        }
+        // The backdrop: TMB Online's riveted brown plate with a torn edge, over the whole picture (and, in a wide one, black
+        // beside it: the retail menu's own picture lies there).
+        void plate()
+        {
+            rect(-400, 0, 1040, 448, kHole);
+            rect(0, 6, 640, 436, 0x3A2C27u, 0x2C2326u);
+            static constexpr float kTorn[] = {5, 9, 6, 12, 7, 10, 4, 8, 11, 6, 9, 5, 10, 7, 12, 8, 5};
+            for (int i = 0; i < 16; ++i)
+                for (const bool low : {false, true})
+                {
+                    const float x0 = 40.0f * static_cast<float>(i), x1 = x0 + 40.0f, d0 = kTorn[low ? 16 - i : i], d1 = kTorn[low ? 15 - i : i + 1];
+                    const float edge = low ? 437.0f : 5.0f, in = low ? -1.0f : 1.0f;
+                    const float xy[12] = {x0, edge, x1, edge, x0, edge + in * d0, x1, edge, x1, edge + in * d1, x0, edge + in * d0};
+                    uint32_t c[6];
+                    std::fill(c, c + 6, gs(kHole));
+                    tmb::twod::menuTriangles(xy, c, 6u);
+                }
+            for (const float x : {33.0f, 618.0f})
+                disc(x, 29, 8.0f, 0x17100Eu), disc(x - 1, 28, 6.0f, 0x6E5C50u), disc(x - 1, 28, 3.0f, 0x3A2C27u);
+        }
+        // A controller's button: "X", "O", "S" (square), "T" (triangle).
+        void padButton(const std::string &which, float x, float y)
+        {
+            disc(x, y, 8.0f, 0x0C0A09u), disc(x, y, 7.0f, 0x2B2826u);
+            if (which == "O")
+                disc(x, y, 4.5f, 0xD8604Au), disc(x, y, 3.0f, 0x2B2826u);
+            else if (which == "S")
+                frame(x - 4, y - 4, x + 4, y + 4, 1.5f, 0xC987B8u);
+            else if (which == "T" || which == "X")
+            {
+                const float t[6] = {x, y - 5, x + 5, y + 3.5f, x - 5, y + 3.5f}, in[6] = {x, y - 2, x + 2.4f, y + 2, x - 2.4f, y + 2};
+                const float k[12] = {x - 4, y - 3, x - 3, y - 4, x + 4, y + 3, x - 4, y - 3, x + 4, y + 3, x + 3, y + 4};
+                const float l[12] = {x + 4, y - 3, x + 3, y - 4, x - 4, y + 3, x + 4, y - 3, x - 4, y + 3, x - 3, y + 4};
+                uint32_t c[6];
+                std::fill(c, c + 6, gs(which == "T" ? 0x5FB89Au : 0x8FA8DCu));
+                if (which == "T")
+                {
+                    tmb::twod::menuTriangles(t, c, 3u);
+                    std::fill(c, c + 6, gs(0x2B2826u));
+                    tmb::twod::menuTriangles(in, c, 3u);
+                }
+                else
+                    tmb::twod::menuTriangles(k, c, 6u), tmb::twod::menuTriangles(l, c, 6u);
+            }
+        }
+
         // The game's functions on a copy of the context, so the game thread's registers stay its own.
         struct Guest
         {
@@ -169,6 +255,7 @@ namespace tmb::multiplayer
             {
                 call(&playShellSFXSound__10ShellSoundi_0x179720, kPlaySound, {shell + kShellSound, static_cast<uint32_t>(which)});
             }
+            void color(uint32_t rgb) { color(rgb >> 17 & 0x7fu, rgb >> 9 & 0x7fu, rgb >> 1 & 0x7fu); } // 0xRRGGBB as on a screen
             void color(uint32_t r, uint32_t g, uint32_t b) { call(&fontSetColor__Fiiii_0x1c4258, kFontSetColor, {0u, r, g, b}); }
             void sizes(float k)
             {
@@ -260,30 +347,157 @@ namespace tmb::multiplayer
             setWord(rdram, kCross, 0u);
         }
 
+        // The game's own car select and level select, borrowed by an open page. uiCarSel is entered as the first of two
+        // players of a deathmatch, uiLvlSel as mode 7's, whose levels are the TwoP_Levels table; every car and level is
+        // open meanwhile and the locks and the table are put back at the end. Both ask for their next screen when
+        // something is picked (the other player's car select, the computer cars) or triangle goes back (screen 2): both
+        // then come back to screen 2, our page. The page is asked every frame from uiFilmClutter, which uiMain calls on
+        // every frame, also while the screens change.
+        enum class Trip { None, Car, Level };
+        constexpr uint32_t kProgress = 0x18000u, kCarLocked = kProgress + 0x218cu, kLevelLocked = kProgress + 0x21ccu, kCarLocks = 16u, kLevels = 21u,
+                           kPlayerCar = kProgress + 0x1da4u, kLevelPicked = kProgress + 0x2354u, kGameMode = kProgress + 0x235cu, kNumPlayers = kProgress + 0x2360u,
+                           kCarSelectId = 0x1a2c8u, kCarCount = 15u, kTwoPLevels = 0x486a58u, kChosenCars = 0x486918u;
+        constexpr uint32_t kCurrentCar = 0x004fb298u, kCurrentLevel = 0x004fb29cu, kFirstLevelMovie = 0x004fb268u, kCarInfo = 0x004fb1f4u,
+                           kWhoPicks = 0x004fb3dcu, kScreenCar = 3u, kScreenLevel = 5u, kMovieCars = 5u, kMovieLevels = 0x45u, kMovieMenu = 0x77u;
+        constexpr const char *kLevelNames[kLevels] = {"SUBURB", "JUNKYARD", "FREEWAY", "PRISON", "ROOFTOP", "CITY", "LOOP", "DEATH1", "DEATH2", "DEATH3", "DEATH4",
+                                                      "DEATH5", "DEATH6", "ROOFTOP2", "STADIUM", "SHIP", "ASYLUM", "MINICITY", "MINIBURB", "JUNK2", "ROOFBOSS"};
+        Trip g_trip = Trip::None;
+        std::array<uint32_t, kCarLocks> g_carLocks{};
+        std::array<uint32_t, kLevels> g_levelLocks{}, g_levelTable{};
+        std::function<void(uint32_t)> g_carPicked;
+        std::function<void(const std::string &)> g_levelPicked;
+        uint8_t *g_ram = nullptr; // our pages' frame: for chooseCar and chooseLevel, called from `press`
+
+        int levelIndex(const std::string &name)
+        {
+            for (uint32_t i = 0; i < kLevels; ++i)
+                if (std::string(kLevelNames[i]).size() == name.size() &&
+                    std::equal(name.begin(), name.end(), kLevelNames[i], [](char a, char b) { return std::toupper(static_cast<unsigned char>(a)) == b; }))
+                    return static_cast<int>(i);
+            return -1;
+        }
+
+        void beginTrip(uint8_t *rdram, Trip trip)
+        {
+            const uint32_t shell = word(rdram, kShellPointer);
+            for (uint32_t i = 0; i < kCarLocks; ++i)
+                g_carLocks[i] = word(rdram, shell + kCarLocked + i * 4u), setWord(rdram, shell + kCarLocked + i * 4u, 0u);
+            for (uint32_t i = 0; i < kLevels; ++i)
+            {
+                g_levelLocks[i] = word(rdram, shell + kLevelLocked + i * 4u), setWord(rdram, shell + kLevelLocked + i * 4u, 0u);
+                g_levelTable[i] = word(rdram, kTwoPLevels + i * 4u);
+            }
+            g_trip = trip;
+            std::fprintf(stderr, "[tmb:menu] to the %s select\n", trip == Trip::Car ? "car" : "level");
+            clearInputQueue();
+            g_inputOpen.store(false, std::memory_order_release); // the game's own screen reads the pad again
+            clearButtonFlags(rdram);
+            setWord(rdram, shell + kNumPlayers, 2u);
+            setWord(rdram, kWhoPicks, 0u);
+            setWord(rdram, kCarInfo, 0u);
+            setWord(rdram, kFirstLevelMovie, 0u);
+            setWord(rdram, kFlashEnable, 0u);
+            setWord(rdram, kTransitioning, 1u);
+        }
+        void endTrip(uint8_t *rdram)
+        {
+            if (g_trip == Trip::None)
+                return;
+            const uint32_t shell = word(rdram, kShellPointer);
+            for (uint32_t i = 0; i < kCarLocks; ++i)
+                setWord(rdram, shell + kCarLocked + i * 4u, g_carLocks[i]), setWord(rdram, kChosenCars + i * 4u, 0u);
+            for (uint32_t i = 0; i < kLevels; ++i)
+                setWord(rdram, shell + kLevelLocked + i * 4u, g_levelLocks[i]), setWord(rdram, kTwoPLevels + i * 4u, g_levelTable[i]);
+            g_trip = Trip::None, g_carPicked = nullptr, g_levelPicked = nullptr;
+        }
+
+        // After a frame of the borrowed screen: something was picked, or the player goes back. Both lead to screen 2.
+        void afterBorrowed(uint8_t *rdram, bool leavingBefore)
+        {
+            if (leavingBefore || word(rdram, kTransitioning) != 1u)
+                return;
+            const uint32_t shell = word(rdram, kShellPointer);
+            const bool picked = word(rdram, kNextScreen) != kScreen2;
+            setWord(rdram, kNextScreen, kScreen2);
+            setWord(rdram, kNextMovie, kMovieMenu);
+            setWord(rdram, kWhoPicks, 0u);
+            setWord(rdram, kCurrentCar, 0u);
+            setWord(rdram, kFirstLevelMovie, 0u);
+            const uint32_t level = word(rdram, shell + kLevelPicked);
+            setWord(rdram, kCurrentLevel, 0u);
+            std::fprintf(stderr, "[tmb:menu] %s select: %s\n", g_trip == Trip::Car ? "car" : "level", picked ? "picked" : "back");
+            if (!picked || !g_pageOpen)
+                return;
+            if (g_trip == Trip::Car && g_carPicked)
+                g_carPicked(word(rdram, shell + kPlayerCar));
+            else if (g_trip == Trip::Level && g_levelPicked && level < kLevels)
+            {
+                std::string name = kLevelNames[level];
+                for (char &c : name)
+                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                g_levelPicked(name);
+            }
+        }
+        RecompiledFunction g_carSelBefore = nullptr, g_lvlSelBefore = nullptr; // tmb_cheats.cpp's
+        void uiCarSelOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            const bool leaving = word(rdram, kTransitioning) != 0u;
+            tmb::original(g_carSelBefore ? g_carSelBefore : uiCarSel__Fv_0x1963b0, rdram, ctx, runtime);
+            if (g_trip == Trip::Car)
+                afterBorrowed(rdram, leaving);
+        }
+        void uiLvlSelOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            const bool leaving = word(rdram, kTransitioning) != 0u;
+            tmb::original(g_lvlSelBefore ? g_lvlSelBefore : uiLvlSel__Fv_0x1976b0, rdram, ctx, runtime);
+            if (g_trip == Trip::Level)
+                afterBorrowed(rdram, leaving);
+        }
+        void uiFilmClutterOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (g_trip != Trip::None && g_pageOpen)
+            {
+                const std::function<bool(Page &)> pageCallback = g_pages.page;
+                Page page;
+                if (!pageCallback || !pageCallback(page))
+                    closeExternalPage(false); // thrown out meanwhile: the way back leads to ONLINE / LAN / SPLIT SCREEN
+                if (exitUiRequested(rdram))
+                    endTrip(rdram); // the match begins
+            }
+            tmb::original(uiFilmClutter__FP8_fvectorT0_0x19a710, rdram, ctx, runtime);
+        }
+
         void uiSetScreenOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
-            resetPage();
+            const uint32_t next = word(rdram, kNextScreen);
+            if (g_trip != Trip::None && next == (g_trip == Trip::Car ? kScreenCar : kScreenLevel))
+                ; // on the way there; the page stays open
+            else if (g_trip != Trip::None && next == kScreen2)
+                endTrip(rdram);
+            else
+                endTrip(rdram), resetPage();
             tmb::original(uiSetScreen__Fv_0x199b30, rdram, ctx, runtime);
         }
 
         void drawPage(Guest &g)
         {
-            g.title("MULTIPLAYER");
+            // On the retail menu's board, below its painted "Today's Flavors" and left of the ice cream.
+            g.color(0x28u, 0x16u, 0x0Cu), g.sizes(1.3f), g.printCentered(kItemX, 0x8C0, "MULTIPLAYER");
             for (int i = 0; i < kItemCount; ++i)
             {
                 const bool selected = i == g_line;
                 if (selected)
-                    g.color(0x60u, 0x4Cu, 0x36u);
+                    g.color(0x60u, 0x0Cu, 0x08u); // the sign's red
                 else
-                    g.color(0x30u, 0x26u, 0x1Cu);
+                    g.color(0x1Cu, 0x10u, 0x0Au);
                 g.sizes(selected ? 1.6f : 1.5f);
-                g.printCentered(0x1400, static_cast<int32_t>(kItemY[i]), kItems[i]);
+                g.printCentered(kItemX, static_cast<int32_t>(kItemY[i]), kItems[i]);
             }
             if ((g_line == 0 || g_line == 1) && !g_pages.page)
             {
                 g.color(0x6Cu, 0x1Au, 0x1Cu);
                 g.sizes(1.5f);
-                g.printCentered(0x1400, kNoticeY, "NOT READY YET");
+                g.printCentered(kItemX, kNoticeY, "NOT READY YET");
             }
         }
 
@@ -317,17 +531,12 @@ namespace tmb::multiplayer
                 if (row.usable)
                 {
                     if (selected)
-                        g.color(0x60u, 0x4Cu, 0x36u);
+                        g.color(kBright);
                     else
-                        g.color(0x30u, 0x26u, 0x1Cu);
+                        g.color(kGold);
                 }
                 else
-                {
-                    if (selected)
-                        g.color(0x28u, 0x20u, 0x17u);
-                    else
-                        g.color(0x16u, 0x11u, 0x0Cu);
-                }
+                    g.color(kDim);
                 g.sizes(scale);
                 const int32_t advance = advanceFor(scale);
                 const int32_t maxRightSub = fullSub * 3 / 5;
@@ -339,6 +548,8 @@ namespace tmb::multiplayer
                     leftMax = std::max<int32_t>(0, fullSub - rightWidth - advance);
                 const std::string left = fitText(row.left, leftMax, scale);
                 const int32_t y = px16(kListTop + (i - first) * kRowGap);
+                if (selected && !people)
+                    rect(static_cast<float>(leftPx - 6), y / 16.0f - 3.0f, static_cast<float>(rightPx + 6), y / 16.0f + 23.0f, kBar);
                 if (!left.empty())
                     g.printAt(px16(leftPx), y, left);
                 if (!right.empty())
@@ -346,13 +557,9 @@ namespace tmb::multiplayer
             }
         }
 
-        void drawExternalPage(Guest &g, const Page &page)
+        void drawPlain(Guest &g, const Page &page)
         {
             const int32_t fullSub = px16(kMarginRight - kMarginLeft);
-            const std::string title = fitText(page.title, fullSub, 1.6f);
-            if (!title.empty())
-                g.title(title);
-
             if (!page.rows.empty() && !page.people.empty())
             {
                 drawList(g, page.rows, kMarginLeft, kSplitLeftRight, false);
@@ -372,7 +579,7 @@ namespace tmb::multiplayer
                 const std::string notice = fitText(page.notice, fullSub, 1.5f);
                 if (!notice.empty())
                 {
-                    g.color(0x6Cu, 0x1Au, 0x1Cu);
+                    g.color(kWarn);
                     g.sizes(1.5f);
                     g.printCentered(0x1400, kNoticeY, notice);
                 }
@@ -382,10 +589,231 @@ namespace tmb::multiplayer
                 const std::string help = fitText(page.help, fullSub, 1.5f);
                 if (!help.empty())
                 {
-                    g.color(0x50u, 0x3Eu, 0x2Cu);
+                    g.color(kGold);
                     g.sizes(1.5f);
                     g.printCentered(0x1400, kHelpY, help);
                 }
+            }
+        }
+
+        // Text at a pixel, cut at `right`; returns where it ended.
+        float advancePx(float scale) { return static_cast<float>(advanceFor(scale)) / 16.0f; }
+        float write(Guest &g, float x, float y, float right, const std::string &raw, float scale, uint32_t rgb)
+        {
+            const std::string text = fitText(raw, static_cast<int32_t>((right - x) * 16.0f), scale);
+            if (text.empty())
+                return x;
+            g.color(rgb), g.sizes(scale);
+            g.printAt(static_cast<int32_t>(x * 16.0f), static_cast<int32_t>(y * 16.0f), text);
+            return x + static_cast<float>(text.size()) * advancePx(scale);
+        }
+        // The same ending at `right`.
+        void writeRight(Guest &g, float left, float y, float right, const std::string &raw, float scale, uint32_t rgb)
+        {
+            const std::string text = fitText(raw, static_cast<int32_t>((right - left) * 16.0f), scale);
+            write(g, right - static_cast<float>(text.size()) * advancePx(scale), y, right + 8.0f, text, scale, rgb);
+        }
+        void writeMiddle(Guest &g, float x, float y, float width, const std::string &raw, float scale, uint32_t rgb)
+        {
+            const std::string text = fitText(raw, static_cast<int32_t>(width * 16.0f), scale);
+            if (!text.empty())
+                g.color(rgb), g.sizes(scale), g.printCentered(static_cast<int32_t>(x * 16.0f), static_cast<int32_t>(y * 16.0f), text);
+        }
+        // The first row drawn of a list that shows `most`, so that the chosen one is seen.
+        size_t firstRow(const std::vector<Row> &rows, size_t most)
+        {
+            for (size_t i = 0; i < rows.size(); ++i)
+                if (rows[i].chosen)
+                    return i < most ? 0u : i - most + 1u;
+            return 0u;
+        }
+        uint32_t rowColour(const Row &r) { return !r.usable ? kDim : r.chosen ? kBright : kGold; }
+        // Text in lines of `width` characters: whole words where they fit.
+        std::vector<std::string> broken(std::string rest, size_t width)
+        {
+            std::vector<std::string> out;
+            do
+            {
+                size_t n = std::min(rest.size(), width);
+                if (rest.size() > width)
+                    if (const size_t space = rest.rfind(' ', width); space != std::string::npos && space > width / 2)
+                        n = space;
+                out.push_back(rest.substr(0, n));
+                rest.erase(0, n);
+                rest.erase(0, std::min(rest.find_first_not_of(' '), rest.size()));
+            } while (!rest.empty());
+            return out;
+        }
+        // A rope frame: TMB Online's boxes.
+        void box(float x0, float y0, float x1, float y1) { frame(x0, y0, x1, y1, 4.0f, kStrap), frame(x0 + 1, y0 + 1, x1 - 1, y1 - 1, 1.0f, 0xC99C6Cu); }
+
+        void bottomLine(Guest &g, const Page &page, float x, float y, float width, float scale)
+        {
+            if (!page.notice.empty())
+                writeMiddle(g, x, y, width, page.notice, scale, kWarn);
+            else
+                writeMiddle(g, x, y, width, page.help, scale, kGold);
+        }
+
+        // The pages stand where TMB Online has its own (its shell database SHELL1.NGP and the code at 0x1B7xxx..0x1C6xxx of
+        // SCUS_971.96), in the same 640 x 448 pixels.
+        // LAN LOBBY / ONLINE LOBBY: the box 24..617 x 52..402; GAME 55, TYPE 252, LEVEL 320, # 495, the last one 541.
+        void drawGames(Guest &g, const Page &page)
+        {
+            constexpr float kHead[] = {55.0f, 250.0f, 316.0f, 486.0f, 526.0f};
+            box(22, 51, 619, 404);
+            for (size_t i = 0; i < page.head.size() && i < 5; ++i)
+                write(g, kHead[i], 74, i < 4 ? kHead[i + 1] : 612.0f, page.head[i], 1.0f, kLabel);
+            constexpr size_t kMost = 15;
+            const size_t first = firstRow(page.rows, kMost);
+            for (size_t i = first; i < page.rows.size() && i < first + kMost; ++i)
+            {
+                const Row &r = page.rows[i];
+                const float y = 96.0f + static_cast<float>(i - first) * 18.0f;
+                const uint32_t colour = rowColour(r);
+                write(g, 45, y, r.cols.empty() ? 610.0f : kHead[1] - 6, r.left, 1.05f, colour);
+                for (size_t c = 0; c < r.cols.size() && c < 3; ++c)
+                    write(g, kHead[c + 1], y, kHead[c + 2] - 2, r.cols[c], c == 1 ? 1.0f : 1.05f, colour);
+                write(g, kHead[4], y, 614, r.right, 0.9f, colour);
+            }
+            bottomLine(g, page, 320, 380, 570, 1.0f);
+        }
+
+        // A new game: NAME and PASSWORD in their boxes (260..527 x 110..152 and 160..202), what goes on below. Or the
+        // match's settings: a column of names and a column of values, as its game type page.
+        void drawSetup(Guest &g, const Page &page)
+        {
+            if (page.map.empty())
+            {
+                for (size_t i = 0; i < page.rows.size(); ++i)
+                {
+                    const Row &r = page.rows[i];
+                    if (i + 1 == page.rows.size())
+                    {
+                        writeMiddle(g, 320, 236, 500, r.left, 1.4f, rowColour(r));
+                        break;
+                    }
+                    const float y = 110.0f + static_cast<float>(i) * 50.0f;
+                    writeRight(g, 60, y + 13, 250, r.left, 1.15f, r.chosen ? kBright : kLabel);
+                    box(260, y, 528, y + 42);
+                    if (r.chosen)
+                        frame(262, y + 2, 526, y + 40, 1.0f, kBright);
+                    write(g, 268, y + 13, 526, r.right, 1.1f, rowColour(r));
+                }
+                bottomLine(g, page, 320, 300, 570, 1.05f);
+                return;
+            }
+            for (size_t i = 0; i < page.rows.size(); ++i)
+            {
+                const Row &r = page.rows[i];
+                const float y = 84.0f + static_cast<float>(i) * 26.0f;
+                if (i + 1 == page.rows.size())
+                {
+                    writeMiddle(g, 320, y + 8, 500, r.left, 1.3f, rowColour(r));
+                    break;
+                }
+                writeRight(g, 30, y, 312, r.left + ":", 1.15f, rowColour(r));
+                write(g, 326, y, 612, r.chosen && r.setting ? fitSettingRight(r.right, 286 * 16, 1.15f) : r.right, 1.15f, rowColour(r));
+            }
+            bottomLine(g, page, 320, 378, 590, 1.0f);
+        }
+
+        // The waiting room: the players' box 24..617 x 53..216 (names 58, ping 265, car 330, status 500; rows from y 80, 16
+        // apart), below it what one can do on the left, a picture in the middle (its MODS) and the game's settings in the
+        // box on the right (385, from y 234, 16 apart). While somebody writes, the lower half is the chat.
+        void drawLobby(Guest &g, const Page &page)
+        {
+            box(22, 51, 619, 218);
+            write(g, 55, 60, 250, "PLAYER NAME", 1.0f, kLabel), write(g, 263, 60, 326, "PING", 1.0f, kLabel);
+            write(g, 330, 60, 490, "CAR", 1.0f, kLabel), write(g, 501, 60, 612, "STATUS", 1.0f, kLabel);
+            for (size_t i = 0; i < page.people.size() && i < 8; ++i)
+            {
+                const Row &r = page.people[i];
+                const float y = 80.0f + static_cast<float>(i) * 16.0f;
+                const uint32_t colour = r.chosen ? kBright : kGold;
+                write(g, 34, y, 56, std::to_string(i + 1), 1.05f, colour);
+                write(g, 58, y, 262, r.left, 1.05f, colour);
+                if (r.cols.size() > 1)
+                    write(g, 265, y, 326, r.cols[1], 1.05f, colour);
+                if (!r.cols.empty())
+                    write(g, 330, y, 498, r.cols[0], 1.05f, colour);
+                write(g, 500, y, 614, r.right, 1.05f, colour);
+            }
+            if (page.chatOpen)
+            {
+                writeMiddle(g, 320, 222, 300, "CHAT", 1.0f, kLabel);
+                box(22, 214, 619, 404);
+                struct Line { std::string who, text; uint32_t colour; };
+                std::vector<Line> lines;
+                constexpr size_t kWide = 66, kMost = 8;
+                for (const Spoken &s : page.chat)
+                {
+                    std::string who = s.who.empty() ? std::string() : fontChars(s.who) + ": ";
+                    who.resize(std::min(who.size(), kWide / 2));
+                    for (const std::string &part : broken(fontChars(s.text), kWide - who.size()))
+                        lines.push_back({who, part, s.who.empty() ? kNews : kGold}), who.assign(who.empty() ? 0u : 2u, ' ');
+                }
+                for (size_t i = lines.size() > kMost ? lines.size() - kMost : 0u, n = 0; i < lines.size(); ++i, ++n)
+                {
+                    const float y = 240.0f + static_cast<float>(n) * 16.0f;
+                    write(g, write(g, 36, y, 610, lines[i].who, 0.95f, kBright), y, 614, lines[i].text, 0.95f, lines[i].colour);
+                }
+                std::string say = fontChars(page.say);
+                if (say.size() > 54)
+                    say.erase(0, say.size() - 54); // its end is what one is writing
+                write(g, write(g, 36, 380, 140, "SAY: ", 1.0f, kBright), 380, 614, say + "_", 1.0f, kBright);
+                return;
+            }
+            // What one can do.
+            for (size_t i = 0; i < page.rows.size() && i < 5; ++i)
+                write(g, 26, 232.0f + static_cast<float>(i) * 24.0f, 232, page.rows[i].left, 1.3f, rowColour(page.rows[i]));
+            // The level.
+            writeMiddle(g, 299, 222, 120, "LEVEL", 1.0f, kLabel);
+            rect(235, 236, 363, 332, kStrap), rect(238, 239, 360, 329, 0x46525Au, 0x211A17u);
+            if (!page.info.empty())
+            {
+                const std::vector<std::string> parts = broken(fontChars(page.info[0].second), 13);
+                for (size_t i = 0; i < parts.size() && i < 3; ++i)
+                    writeMiddle(g, 299, 284.0f - 8.0f * static_cast<float>(parts.size()) + 16.0f * static_cast<float>(i), 122, parts[i], 0.95f, kGold);
+            }
+            // The settings.
+            rect(617, 216, 619, 404, kStrap), rect(615, 216, 617, 404, 0xC99C6Cu), rect(384, 400, 619, 404, kStrap);
+            writeMiddle(g, 500, 222, 220, "GAME SETTINGS", 1.0f, kLabel);
+            for (size_t i = 0; i < page.info.size() && i < 10; ++i)
+                write(g, 385, 240.0f + static_cast<float>(i) * 16.0f, 613, page.info[i].first + " : " + page.info[i].second, 0.95f, kGold);
+            // What is missing, and the newest line of the chat.
+            const std::string &note = page.notice.empty() ? page.help : page.notice;
+            if (!note.empty())
+                write(g, 26, 354, 378, note, 0.95f, page.notice.empty() ? kGold : kWarn);
+            if (!page.chat.empty())
+            {
+                const Spoken &s = page.chat.back();
+                const std::vector<std::string> parts = broken((s.who.empty() ? std::string() : fontChars(s.who) + ": ") + fontChars(s.text), 41);
+                for (size_t i = 0; i < parts.size() && i < 2; ++i)
+                    write(g, 26, 372.0f + 14.0f * static_cast<float>(i), 380, parts[i], 0.95f, s.who.empty() ? kNews : kBright);
+            }
+        }
+
+        void drawExternalPage(Guest &g, const Page &page)
+        {
+            plate();
+            const std::string title = fitText(page.title, px16(kMarginRight - kMarginLeft), 1.6f);
+            if (!title.empty())
+                g.color(kLabel), g.sizes(1.6f), g.printCentered(0x1400, page.look == Look::Plain ? 0x100 : 0x130, title);
+            switch (page.look)
+            {
+            case Look::List: drawGames(g, page); break;
+            case Look::Setup: drawSetup(g, page); break;
+            case Look::Lobby: drawLobby(g, page); break;
+            default: drawPlain(g, page); break;
+            }
+            // What the buttons do, along the plate's lower edge as there.
+            float x = 26.0f;
+            for (const auto &[button, what] : page.hints)
+            {
+                if (!button.empty())
+                    padButton(button, x + 10, 413), x += 28.0f;
+                x = write(g, x, 406, 616, what, 1.15f, kLabel) + 24.0f;
             }
         }
 
@@ -394,6 +822,7 @@ namespace tmb::multiplayer
         void runExternalPageFrame(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, Guest &g, bool readInput)
         {
             (void)ctx;
+            g_ram = rdram;
             if (readInput)
             {
                 // Keep the game's pad reading and its latches in step, but the open page gets its input from the
@@ -446,6 +875,8 @@ namespace tmb::multiplayer
             {
                 if (pressCallback)
                     pressCallback(b);
+                if (g_trip != Trip::None)
+                    break; // off to the game's car or level select
                 if (exitUiRequested(rdram))
                 {
                     // startMatch asked uiMain to leave for the level: no draw and no screen writes after this.
@@ -590,8 +1021,52 @@ namespace tmb::multiplayer
         g_pages = std::move(pages);
     }
 
+    void chooseCar(uint32_t now, std::function<void(uint32_t kind)> picked)
+    {
+        if (!g_ram || !g_pageOpen || g_trip != Trip::None || exitUiRequested(g_ram))
+            return;
+        const uint32_t shell = word(g_ram, kShellPointer);
+        uint32_t car = 0u;
+        for (uint32_t i = 0; i < kCarCount; ++i)
+            if (word(g_ram, shell + kCarSelectId + i * 4u) == now)
+                car = i;
+        beginTrip(g_ram, Trip::Car);
+        g_carPicked = std::move(picked);
+        setWord(g_ram, shell + kGameMode, 4u);
+        setWord(g_ram, kCurrentCar, car);
+        setWord(g_ram, kNextMovie, kMovieCars + car);
+        setWord(g_ram, kNextScreen, kScreenCar);
+    }
+
+    void chooseLevel(const std::string &now, const std::vector<std::string> &open, std::function<void(const std::string &map)> picked)
+    {
+        if (!g_ram || !g_pageOpen || g_trip != Trip::None || exitUiRequested(g_ram))
+            return;
+        std::array<uint32_t, kLevels> table{};
+        int first = -1;
+        for (const std::string &name : open)
+            if (const int i = levelIndex(name); i >= 0)
+                table[static_cast<size_t>(i)] = 1u, first = first < 0 ? i : first;
+        if (first < 0)
+            return; // the game's list would be searched for ever
+        const int at = levelIndex(now);
+        const uint32_t level = static_cast<uint32_t>(at >= 0 && table[static_cast<size_t>(at)] ? at : first);
+        beginTrip(g_ram, Trip::Level);
+        g_levelPicked = std::move(picked);
+        for (uint32_t i = 0; i < kLevels; ++i)
+            setWord(g_ram, kTwoPLevels + i * 4u, table[i]);
+        setWord(g_ram, word(g_ram, kShellPointer) + kGameMode, 7u);
+        setWord(g_ram, kCurrentLevel, level);
+        setWord(g_ram, kNextMovie, kMovieLevels);
+        setWord(g_ram, kNextScreen, kScreenLevel);
+    }
+
     void install(tmb::Registry &runtime)
     {
+        g_carSelBefore = runtime.find(kUiCarSel), g_lvlSelBefore = runtime.find(kUiLvlSel);
+        runtime.registerFunction(kUiCarSel, &uiCarSelOverride);
+        runtime.registerFunction(kUiLvlSel, &uiLvlSelOverride);
+        runtime.registerFunction(kUiFilmClutter, &uiFilmClutterOverride); // before tmb_net_hooks.cpp's, which calls it
         runtime.registerFunction(kUiSetScreen, &uiSetScreenOverride);
         runtime.registerFunction(kUiGameModesMP, &uiGameModesMPOverride);
     }

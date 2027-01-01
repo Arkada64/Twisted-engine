@@ -1,5 +1,6 @@
 // The one balance switch. Online and LAN matches use TMBO's values from BALANCE.md; offline modes (story, split
-// screen, endurance, challenge) use retail's. The three community patches are not included.
+// screen, endurance, challenge) use retail's. The three community patches (TAMED) are added only when setTamed(true)
+// is called before an online/LAN match.
 //
 // Weapon and special tunables are the SmallData fields the retail code reads (decomp/src/smalldata.h); the retail
 // values are copied once before the first change and put back when the switch goes off. Car values are applied when
@@ -9,9 +10,12 @@
 #include "tmb_native_blocks.h"
 #include "tmb_net_hooks.h"
 #include "tmb_original.h"
+#include "bozo/app/frame_pacer.h"
+#include "bozo/net/rules.h"
 
 #include <atomic>
 #include <bit>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -28,6 +32,7 @@ namespace tmb::rules
         constexpr float kTurnScale = 0.0244444f, kTurnBoost = 1.05f, kTurboScale = 1.25f;
 
         std::atomic<bool> g_online{false};
+        std::atomic<bool> g_tamed{false};
 
         uint32_t word(const uint8_t *rdram, uint32_t address)
         {
@@ -90,6 +95,8 @@ namespace tmb::rules
             {0x4fac08u, bits(13.0f)},           // HAL_LOCK_ANGLE 5 -> 13
             {0x4fac0cu, bits(24.5f)},           // SWEETTOOTH_ZOOMIE_LOCK_ANGLE 22.5 -> 24.5
             {0x4fa978u, 50u},                   // SEMI_TURBO_RAM_DAMAGE 40 -> 50 (collisCheckTires)
+            {0x4fa974u, 38u},                   // SEMI_RAM_DAMAGE 25 -> 38
+            {0x4fb4c4u, 350u},                  // FREEZE_ENERGY 525 -> 350
         };
 
         // BALANCE.md's car table: only the changed cars and values; 0 means unchanged.
@@ -166,8 +173,26 @@ namespace tmb::rules
         }
     }
 
-    void setOnline(bool on) { g_online.store(on, std::memory_order_relaxed); }
+    void setOnline(bool on)
+    {
+        const bool was = g_online.exchange(on, std::memory_order_relaxed);
+        // Engine-level online guards (BozoEngine frame pacer, window keys, settings tabs): no pause, fast forward,
+        // frame stepping, cheats tab or unlimited frame rate while the online rules run.
+        bozo::net::setLive(on);
+        if (on)
+        {
+            // Leave no pause or fast-forward state from before the match active.
+            bozo::app::FramePacer::userPause().store(false, std::memory_order_release);
+            bozo::app::FramePacer::pauseSteps().store(0u, std::memory_order_release);
+            bozo::app::FramePacer::speedPercent().store(100u, std::memory_order_release);
+            if (!was)
+                std::fprintf(stderr, "[tmb:rules] online: pause, fast forward, frame stepping, save-state load and cheats are off\n");
+        }
+    }
     bool online() { return g_online.load(std::memory_order_relaxed); }
+
+    void setTamed(bool on) { g_tamed.store(on, std::memory_order_relaxed); }
+    bool tamed() { return g_tamed.load(std::memory_order_relaxed); }
 
     void apply(uint8_t *rdram)
     {
@@ -189,7 +214,7 @@ namespace tmb::rules
     {
         const char *env = std::getenv("TMB_ONLINE");
         if (env && *env && std::strcmp(env, "0") != 0)
-            g_online.store(true, std::memory_order_relaxed);
+            setOnline(true);
         runtime.registerFunction(kVehicleInitDynamics, &vehicleInitDynamicsOverride);
     }
 }

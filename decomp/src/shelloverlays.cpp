@@ -49,6 +49,7 @@ TMB_ROUTINE(0x168148, "shellSetPlayerThatPaused__Fi", leaf, none)
 {
     sdata->gPlayerThatPaused = std::bit_cast<uint32_t>(static_cast<int32_t>(static_cast<int32_t>(call.arg(0))));
 }
+TMB_PORT_ORIGINAL(0x168148);
 
 // shellOverlaysGetOddEven()
 TMB_ROUTINE(0x168150, "shellOverlaysGetOddEven__Fv", leaf, v0)

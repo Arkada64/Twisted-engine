@@ -34,6 +34,7 @@
 #include "tmb_native_blocks.h"
 #include "tmb_original.h"
 #include "tmb_menu.h"
+#include "tmb_rules.h"
 #include "bozo/render/renderer.h"
 #include "bozo/net/rules.h"
 
@@ -194,9 +195,10 @@ namespace tmb::menu
 
         void setSizes(Guest &g, bool large, float scale) { g.sizes(large, scale); }
 
-        // Not in an online session (bozo::net::live()): the pages show this PC's own settings and keep their state off the
-        // game's memory, so two machines would differ; the PC SETTINGS line is left out and open pages close.
-        bool active(PS2Runtime *rt) { return bozo::port::nativeGraphics(rt) && !bozo::net::live(); }
+        // Not in an online session (bozo::net::live() covers our online/LAN rules too, setOnline calls setLive):
+        // the pages show this PC's own settings and keep their state off the game's memory, so two machines would
+        // differ; the PC SETTINGS line is left out and open pages close.
+        bool active(PS2Runtime *rt) { return bozo::port::nativeGraphics(rt) && !bozo::net::live() && !tmb::rules::online(); }
 
         bool optionsPageIdle(const uint8_t *rdram)
         {
@@ -456,6 +458,8 @@ namespace tmb::menu
         }
         bool cheatChange(int line, int delta)
         {
+            if (tmb::rules::online() || bozo::net::live())
+                return false; // online: no cheat changes (REVIEW_7 part 3)
             cheats::Values c = cheats::values();
             const auto mask = [&](uint32_t &m) { m = step(kMasks, m, delta); };
             switch (line)
@@ -920,7 +924,7 @@ namespace tmb::menu
     }
 
     Hooks currentHooks() { return hooks(); }
-    bool pausePagesOpen() { return g_menu.inPause && g_menu.page != Page::Closed && !bozo::net::live(); }
+    bool pausePagesOpen() { return g_menu.inPause && g_menu.page != Page::Closed && !bozo::net::live() && !tmb::rules::online(); }
 
     void setHooks(Hooks h)
     {

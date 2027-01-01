@@ -16,10 +16,11 @@ Matches over the internet and in the local network. No PC waits for another one 
 | `room` | From the lobby into the match and back; keeps the connection alive while the game loads |
 | `bridge` | The only file that knows the game: `runtime/tmb_net_hooks.h` on one side, `match` on the other |
 | `chat`, `pages` | Chat and the menu pages, without drawing |
+| `hud` | The words on the picture during a match (waiting, clock, score, chat, result) and the menu on START, without drawing |
 | `online` | ONLINE and LAN from the menu to the match: connection, pages and room together |
 | `plug` | What the game's program calls. Sets the pages of `runtime/tmb_multiplayer.h` and ties `online` to `bridge` |
 
-**State (1 Jan 2027):** not in the build yet, never run with the game. The game has all the hooks (`TMB_NET_HOOKS` 2) and draws the pages.
+**State (1 Jan 2027):** in the build of `tmb.exe`, never run with the game so far. Needs `TMB_NET_HOOKS` 3 for the words on the picture and 4 for the TAMED balance; without them a match runs all the same.
 
 How the game uses it: `tw::net::Plug plug(settings)` (`plug.h`), once, before the window runs; it lives until the window is closed. Everything else comes through the pages and the
 hooks. Nothing is opened or sent before the player chooses ONLINE or LAN. `Room::Options::way` is the switch back to TMB Online's own way of moving the other cars.
@@ -35,7 +36,7 @@ memory with a number from a packet.
 
 ## Tests
 
-`test_online` goes the whole way with the menu's buttons (like `test_room`, plus `online.cpp pages.cpp`). They need neither the game nor a disc. From the repository's folder:
+`test_online` goes the whole way with the menu's buttons (like `test_room`, plus `online.cpp pages.cpp hud.cpp`). They need neither the game nor a disc. From the repository's folder:
 
     g++ -std=c++20 -O2 net/tests/test_session.cpp net/session.cpp net/wire.cpp net/ghost.cpp net/pickups.cpp net/relics.cpp -o test_session
     g++ -std=c++20 -O2 net/tests/test_rules.cpp net/relics.cpp net/pickups.cpp net/pages.cpp net/chat.cpp net/lobby.cpp net/lan.cpp net/link.cpp net/json.cpp net/https_win.cpp net/wire.cpp -lws2_32 -lwinhttp -lbcrypt -lcrypt32 -o test_rules

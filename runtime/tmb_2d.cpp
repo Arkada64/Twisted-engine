@@ -1571,6 +1571,18 @@ namespace tmb::twod
         bozo::render::Renderer::instance().publishOverlay(screen);
     }
 
+    // Plain shapes for the menus' own pages (runtime/tmb_multiplayer.cpp): triangles in the menus' 640 x 448 pixels, drawn
+    // before (so behind) the text printed after them. `rgba`: one colour a corner, 0x80 = full.
+    void menuTriangles(const float *xy, const uint32_t *rgba, uint32_t corners)
+    {
+        if (!on() || corners == 0u || corners % 3u)
+            return;
+        std::vector<bozo::render::Vertex> v(corners);
+        for (uint32_t i = 0; i < corners; ++i)
+            v[i] = vertex(2048.0f - 320.0f + xy[i * 2u], 2048.0f - 224.0f + xy[i * 2u + 1u], rgba[i]);
+        hudTriangles(v.data(), corners, true);
+    }
+
     void install(tmb::Registry &runtime)
     {
         runtime.registerFunction(kFontBuildPrim, &fontBuildPrimOverride);

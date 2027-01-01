@@ -4,10 +4,12 @@
 #include "tmb_state.h"
 
 #include "tmb_scene.h"
+#include "tmb_rules.h"
 
 #include "bozo/host/free_host.h"
 #include "bozo/state.h"
 
+#include <cstdio>
 #include <string>
 #include <type_traits>
 
@@ -20,6 +22,33 @@ namespace tmb
     namespace cheats { void state(bozo::state::Archive &); }
     namespace twod { void stateLoaded(); }
     namespace menu { void stateLoaded(); }
+
+    namespace
+    {
+        // REVIEW_7 part 3: one PC must not jump back in time alone during an online match. Saving a state stays
+        // allowed (the F2 Save states tab and F5); F7, the F2 window and --load-state all come through
+        // FreeHost::requestLoad -> SyncHooks::allowLoad.
+        class OnlineLoadGuard final : public bozo::host::SyncHooks
+        {
+        public:
+            void frameEnded(uint64_t) override {}
+            void safePoint() override {}
+            bool allowLoad(const std::string &path) override
+            {
+                if (!tmb::rules::online())
+                    return true;
+                std::fprintf(stderr, "[tmb:online] save-state load ignored while online: %s\n", path.c_str());
+                return false;
+            }
+            void loaded() override {}
+        };
+    }
+
+    void installLoadGuard(bozo::host::FreeHost &host)
+    {
+        static OnlineLoadGuard guard;
+        host.sync = &guard;
+    }
 
     void addStateSection(bozo::host::FreeHost &host, Runtime *runtime)
     {

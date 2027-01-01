@@ -53,6 +53,8 @@ TMB_ROUTINE(0x15bb58, "rtReturnToShell__F14RtReturnReasoni", leaf, v0)
         call.leave(6, sym::gRtReturn.address); // a2
     }
 }
+TMB_PORT_ORIGINAL(0x15bb58);
+
 // int rtMain(int firstFrame): the race's real-time loop, run until rtTimeToReturnToShell(1) says to leave. Set up:
 // MotionBlurAA::init(viewGetNumViews(), 40.0f, 0.0f) (f12, f13); gRtReturn (+0) and game + 0x1b4028 cleared; sp+0 =
 // (sceGsSyncV(0) == 0) (the field); TheGame::cameraReset(game, i) per player (game + 0x1504b0); the timer primed
@@ -1073,6 +1075,7 @@ finish:
     return finish();
 }
 TMB_RESUMES(0x15ba28, 0x15ba50u, 0x15ba68u, 0x15ba70u, 0x15ba7cu, 0x15baa4u, 0x15baacu, 0x15babcu, 0x15bac0u, 0x15bae0u, 0x15bb1cu, 0x15bb3cu);
+TMB_PORT_ORIGINAL(0x15ba28);
 
 // int rtTimeToReturnToShell(int countDown): 0 unless a return was asked (gRtReturn +0). Its delay (gRtReturn +4) is
 // decremented when countDown; while it is >= 0, returns 0. Then every player's pad is stilled (inputSetActuator(pad, 0,

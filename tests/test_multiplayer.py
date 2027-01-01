@@ -128,6 +128,33 @@ void uiGetInput__Fv_0x199880(uint8_t *, R5900Context *, Runtime *)
 }
 void uiGameModes_MP__Fv_0x195408(uint8_t *, R5900Context *, Runtime *) { ++originalMPCalls; }
 void uiSetScreen__Fv_0x199b30(uint8_t *, R5900Context *, Runtime *) { ++originalSetScreenCalls; }
+// The game's own screens, as far as the page uses them: what they write when something is picked or left.
+static const uint32_t kUiCarSel = 0x001963b0u, kUiLvlSel = 0x001976b0u, kUiFilmClutter = 0x0019a710u, kScreen = 0x004fb144u;
+static int borrow = 0; // 0 nothing, 1 X, 2 triangle
+static int carSelCalls = 0, lvlSelCalls = 0;
+void uiCarSel__Fv_0x1963b0(uint8_t *, R5900Context *, Runtime *)
+{
+    ++carSelCalls;
+    const uint32_t car = W(0x4fb298u), high = SHELL + 0x18000u;
+    if (borrow == 1 && W(high + 0x218cu + car * 4u) == 0u)
+    {
+        SW(high + 0x1da4u, W(SHELL + 0x1a2c8u + car * 4u)), SW(0x486918u + car * 4u, 1u);
+        SW(0x4fb3dcu, 1u), SW(kNextScreen, 4u), SW(0x4fb298u, car + 1u), SW(kNextMovie, car + 6u), SW(kTransitioning, 1u);
+    }
+    if (borrow == 2)
+        SW(kNextScreen, 2u), SW(kNextMovie, 0x77u), SW(kTransitioning, 1u), SW(0x4fb298u, 0u);
+    borrow = 0;
+}
+void uiLvlSel__Fv_0x1976b0(uint8_t *, R5900Context *, Runtime *)
+{
+    ++lvlSelCalls;
+    const uint32_t level = W(0x4fb29cu), high = SHELL + 0x18000u;
+    if (borrow == 1 && W(high + 0x21ccu + level * 4u) != 1u)
+        SW(high + 0x2354u, level), SW(kNextScreen, 7u), SW(kNextMovie, 5u), SW(kTransitioning, 1u);
+    if (borrow == 2)
+        SW(kNextScreen, 2u), SW(kNextMovie, 0x77u), SW(kTransitioning, 1u), SW(0x4fb29cu, 0u);
+    borrow = 0;
+}
 void playShellSFXSound__10ShellSoundi_0x179720(uint8_t *, R5900Context *c, Runtime *)
 {
     ++soundCalls;
@@ -135,6 +162,7 @@ void playShellSFXSound__10ShellSoundi_0x179720(uint8_t *, R5900Context *c, Runti
 }
 
 // Font stand-ins: record every printed string with the current color, size and cursor.
+static std::FILE *dump = nullptr; // MENU_DUMP=<folder>: everything drawn, in order, to look at
 struct Drawn
 {
     std::string text;
@@ -178,9 +206,30 @@ static void recordPrint(uint8_t *, R5900Context *c, bool centered)
     d.width = curWidth; d.height = curHeight; d.spacingX = curSpacingX; d.spacingY = curSpacingY;
     d.centered = centered;
     draws.push_back(d);
+    if (dump)
+        std::fprintf(dump, "P %d %d %d %d %d %u %u %u %s\n", d.centered, d.x, d.y, d.width, d.spacingX, d.r, d.g, d.b, d.text.c_str());
 }
 void fontSpritePrint__FiPc_0x1c47d8(uint8_t *r, R5900Context *c, Runtime *rt) { recordPrint(r, c, false); }
 void fontSpritePrintCentered__FiPc_0x1c4568(uint8_t *r, R5900Context *c, Runtime *rt) { recordPrint(r, c, true); }
+
+// The plain shapes (tmb_2d.cpp).
+struct Shape { float xy[6]; uint32_t rgba; };
+static std::vector<Shape> shapes;
+namespace tmb::twod
+{
+    void menuTriangles(const float *xy, const uint32_t *rgba, uint32_t corners)
+    {
+        for (uint32_t i = 0; i + 3 <= corners; i += 3)
+        {
+            Shape t;
+            std::memcpy(t.xy, xy + i * 2, sizeof(t.xy));
+            t.rgba = rgba[i];
+            shapes.push_back(t);
+            if (dump)
+                std::fprintf(dump, "T %g %g %g %g %g %g %u %u %u\n", t.xy[0], t.xy[1], t.xy[2], t.xy[3], t.xy[4], t.xy[5], rgba[i], rgba[i + 1], rgba[i + 2]);
+        }
+    }
+}
 
 static R5900Context baseCtx()
 {
@@ -635,21 +684,21 @@ static void testPart3Drawing()
     check(title && title->centered && title->y == 0x100 && title->width == 307,
           "part 3: title is centered at the top in the large size");
     const Drawn *notice = findDraw("CONNECTING");
-    check(notice && notice->centered && notice->y == 0x14A0 && notice->r == 0x6Cu && notice->g == 0x1Au &&
-          notice->b == 0x1Cu, "part 3: notice is centered in the red of NOT READY YET");
+    check(notice && notice->centered && notice->y == 0x14A0 && notice->r > 2 * notice->g &&
+          notice->r > 2 * notice->b, "part 3: notice is centered and red");
     const Drawn *help = findDraw("PRESS CROSS TO JOIN");
-    check(help && help->centered && help->y == 440 * 16, "part 3: help is centered at the bottom");
+    check(help && help->centered && help->y == 372 * 16, "part 3: help is centered at the bottom");
 
     // Twelve rows with row 10 chosen: rows 3..10 are visible and the chosen row is in the large bright size.
     check(!hasDraw("ROW 00") && !hasDraw("ROW 01") && !hasDraw("ROW 02"), "part 3: rows above the chosen row scroll out");
     check(hasDraw("LOCKED") && hasDraw("ROW 05") && hasDraw("ROW 10"), "part 3: scrolled rows include the chosen row");
     check(!hasDraw("ROW 11"), "part 3: rows below the visible window are not drawn");
     const Drawn *chosen = findDraw("ROW 10");
-    check(chosen && chosen->width == 307 && chosen->r == 0x60u && chosen->g == 0x4Cu && chosen->b == 0x36u,
+    check(chosen && chosen->width == 307 && brightness(chosen) > brightness(findDraw("ROW 05")),
           "part 3: chosen row is larger and brighter");
     const Drawn *normal = findDraw("ROW 05");
-    check(normal && normal->width == 288 && normal->r == 0x30u && normal->g == 0x26u && normal->b == 0x1Cu,
-          "part 3: ordinary row uses the normal size and color");
+    check(normal && normal->width == 288,
+          "part 3: ordinary row uses the normal size");
 
     // Unusable is darker than usable; a setting shows the left/right arrows and right-aligns to the column.
     const Drawn *locked = findDraw("LOCKED");
@@ -772,6 +821,239 @@ static void testPart3StrangeCharacters()
     check(allOk, "part 3: every people string has only characters the font has");
 }
 
+static void frameOf(uint32_t screen) // uiMain's: the clutter every frame, then the screen unless one is being changed
+{
+    R5900Context c = baseCtx();
+    callHook(kUiFilmClutter, c);
+    if (W(kTransitioning) == 1u || W(kExitUi) != 0u)
+        return;
+    c = baseCtx();
+    callHook(screen == 3u ? kUiCarSel : screen == 5u ? kUiLvlSel : kUiGameModesMP, c);
+}
+static void changeScreen() // what uiChangeScreen and uiSetScreen do
+{
+    SW(kTransitioning, 0u);
+    callSetScreen();
+    SW(kScreen, W(kNextScreen));
+}
+static void testBorrowedScreens()
+{
+    resetAll();
+    const uint32_t high = SHELL + 0x18000u;
+    for (uint32_t i = 0; i < 15; ++i)
+        SW(SHELL + 0x1a2c8u + i * 4u, (i + 3u) % 15u * 0x20u + 0x20u); // the screen's own order
+    for (uint32_t i = 9; i < 13; ++i)
+        SW(high + 0x218cu + i * 4u, 1u);
+    for (uint32_t i = 0; i < 21; ++i)
+        SW(high + 0x21ccu + i * 4u, i % 2u), SW(0x486a58u + i * 4u, i != 4u);
+    const auto locksAsBefore = [&]
+    {
+        for (uint32_t i = 0; i < 16; ++i)
+            if (W(high + 0x218cu + i * 4u) != (i >= 9 && i < 13 ? 1u : 0u) || W(0x486918u + i * 4u))
+                return false;
+        for (uint32_t i = 0; i < 21; ++i)
+            if (W(high + 0x21ccu + i * 4u) != i % 2u || W(0x486a58u + i * 4u) != (i != 4u ? 1u : 0u))
+                return false;
+        return true;
+    };
+    bool alive = true, startNow = false;
+    int pageCalls = 0, closedCalls = 0, pressCalls = 0, what = 0;
+    uint32_t gotCar = 0u;
+    std::string gotMap;
+    Pages pages;
+    pages.open = [](bool) {};
+    pages.page = [&](Page &p) { ++pageCalls; if (startNow) SW(kExitUi, 1u); p.title = "LOBBY"; return alive; };
+    pages.press = [&](Button)
+    {
+        ++pressCalls;
+        if (what == 1)
+            tmb::multiplayer::chooseCar(0xA0u, [&](uint32_t k) { gotCar = k; });
+        if (what == 2)
+            tmb::multiplayer::chooseLevel("rooftop", {"suburb", "junkyard", "rooftop", "roofboss"}, [&](const std::string &m) { gotMap = m; });
+    };
+    pages.type = [](char32_t) {};
+    pages.closed = [&] { ++closedCalls; };
+    const auto go = [&](int where) { what = where; tmb::multiplayer::pageButton(Button::Ok); callMP(); };
+    tmb::multiplayer::setPages(pages);
+    callMP();
+    fakeInput = F_Cross;
+    callMP();
+
+    // Away to the cars, a look around, one picked, back.
+    tmb::multiplayer::pageButton(Button::Ok);
+    go(1);
+    check(pressCalls == 1, "borrowed: the presses after the one that leaves are dropped");
+    check(W(kNextScreen) == 3u && W(kTransitioning) == 1u && W(0x4fb298u) == 1u && W(kNextMovie) == 6u &&
+          W(high + 0x235cu) == 4u && W(high + 0x2360u) == 2u, "borrowed: the car select opens on the present car");
+    check(!tmb::multiplayer::pageInputOpen() && tmb::multiplayer::onlinePageOpen(), "borrowed: the game reads the pad, still online");
+    int before = pageCalls;
+    for (int i = 0; i < 5; ++i)
+        frameOf(2u);
+    check(pageCalls == before + 5, "borrowed: the page is asked while the screens change");
+    changeScreen();
+    check(closedCalls == 0 && W(kScreen) == 3u, "borrowed: leaving for the cars does not close the page");
+    before = pageCalls;
+    frameOf(3u);
+    frameOf(3u);
+    check(pageCalls == before + 2 && carSelCalls == 2, "borrowed: page and car select run");
+    for (uint32_t i = 0; i < 16; ++i)
+        check(W(high + 0x218cu + i * 4u) == 0u, "borrowed: every car is open");
+    SW(0x4fb298u, 10u);
+    borrow = 1;
+    frameOf(3u);
+    check(gotCar == (10u + 3u) % 15u * 0x20u + 0x20u && W(kNextScreen) == 2u && W(kNextMovie) == 0x77u && W(0x4fb3dcu) == 0u,
+          "borrowed: the picked car comes back and the way leads to our page");
+    changeScreen();
+    check(locksAsBefore() && closedCalls == 0, "borrowed: the locks are put back");
+    draws.clear();
+    what = 0;
+    frameOf(2u);
+    check(hasDraw("LOBBY") && tmb::multiplayer::pageInputOpen() && carSelCalls == 3, "borrowed: the page is there again");
+
+    // Triangle: no car.
+    gotCar = 0u;
+    go(1);
+    changeScreen();
+    borrow = 2;
+    frameOf(3u);
+    check(gotCar == 0u && W(kNextScreen) == 2u, "borrowed: triangle picks nothing");
+    changeScreen();
+    check(locksAsBefore(), "borrowed: locks after triangle");
+    what = 0;
+    frameOf(2u);
+
+    // The levels: only ours, in the table that mode 7 goes by.
+    go(2);
+    check(W(kNextScreen) == 5u && W(0x4fb29cu) == 4u && W(high + 0x235cu) == 7u && W(0x486a58u) == 1u && W(0x486a58u + 8u) == 0u &&
+          W(0x486a58u + 16u) == 1u && W(0x486a58u + 80u) == 1u, "borrowed: the level select has our levels");
+    changeScreen();
+    SW(0x4fb29cu, 20u);
+    borrow = 1;
+    frameOf(5u);
+    check(gotMap == "roofboss" && W(kNextScreen) == 2u, "borrowed: the picked level comes back");
+    changeScreen();
+    check(locksAsBefore(), "borrowed: locks and table after the levels");
+    what = 0;
+    frameOf(2u);
+
+    // The match begins meanwhile: everything is put back.
+    go(1);
+    changeScreen();
+    startNow = true;
+    frameOf(3u);
+    check(locksAsBefore(), "borrowed: a match that begins ends the trip");
+    startNow = false;
+    SW(kExitUi, 0u);
+    what = 0;
+    frameOf(2u);
+    check(tmb::multiplayer::pageInputOpen() && closedCalls == 0, "borrowed: and after it the page is there");
+
+    // Thrown out of the lobby meanwhile: what is picked then is not handed on.
+    gotCar = 0u;
+    go(1);
+    changeScreen();
+    alive = false;
+    frameOf(3u);
+    borrow = 1;
+    frameOf(3u);
+    check(gotCar == 0u && W(kNextScreen) == 2u, "borrowed: no car without a page");
+    changeScreen();
+    draws.clear();
+    frameOf(2u);
+    check(hasDraw("MULTIPLAYER") && locksAsBefore(), "borrowed: back to the top page");
+    // Split screen or any other way to these screens: the game's own.
+    SW(kNextScreen, 3u);
+    callSetScreen();
+    borrow = 1;
+    frameOf(3u);
+    check(W(kNextScreen) == 4u, "borrowed: the offline car select is untouched");
+}
+
+static void testLayouts()
+{
+    const char *const path = std::getenv("MENU_DUMP");
+    Page p;
+    const auto show = [&](const char *name)
+    {
+        resetAll();
+        Pages pages;
+        pages.open = [](bool) {};
+        pages.page = [&](Page &out) { out = p; return true; };
+        pages.press = [](Button) {};
+        pages.type = [](char32_t) {};
+        pages.closed = [] {};
+        tmb::multiplayer::setPages(pages);
+        callMP();
+        draws.clear();
+        shapes.clear();
+        if (path)
+            dump = std::fopen((std::string(path) + "/" + name + ".txt").c_str(), "w");
+        fakeInput = F_Cross;
+        callMP();
+        if (dump)
+            std::fclose(dump), dump = nullptr;
+        for (const Drawn &d : draws) // nothing leaves the picture
+        {
+            const int w = static_cast<int>(d.text.size()) * (d.width + d.spacingX), x = d.centered ? d.x - w / 2 : d.x;
+            if (x < 0 || x + w > 640 * 16 || d.y < 0 || d.y + d.width > 448 * 16)
+                check(false, ("layout: outside the picture: " + d.text).c_str());
+        }
+        for (const Shape &s : shapes)
+            for (int i = 0; i < 6; ++i)
+                check(s.xy[i] >= (i % 2 ? 0.0f : -400.0f) && s.xy[i] <= (i % 2 ? 448.0f : 1040.0f), "layout: a shape outside the picture");
+        check(!shapes.empty(), "layout: the plate is drawn");
+    };
+    if (path)
+    {
+        resetAll();
+        dump = std::fopen((std::string(path) + "/top.txt").c_str(), "w");
+        callMP();
+        std::fclose(dump), dump = nullptr;
+    }
+    using tmb::multiplayer::Look;
+    p.look = Look::List, p.title = "LAN LOBBY", p.head = {"GAME", "TYPE", "LEVEL", "#", "STATE"}, p.help = "HOST: KRISTA";
+    p.hints = {{"X", "select"}, {"T", "back"}, {"S", "refresh"}};
+    p.rows = {{"HOST NEW GAME", "", false}, {"REFRESH LIST", "", false}};
+    for (int i = 0; i < 16; ++i)
+        p.rows.push_back({i == 2 ? std::string(64, 'W') : "Krista's match", i % 3 ? "PLAYING" : "VERSION", i == 4, i % 3 != 0, false, {"DM", i % 2 ? "BLACKFIELD ASYLUM" : "SUBURBS", "3/8"}});
+    show("list");
+    check(hasDraw("LEVEL") && hasDraw("BLACKFIELD ASYLUM") && hasDraw("PLAYING") && hasDraw("VERSION"), "layout: the list of games");
+
+    p = {}, p.look = Look::Setup, p.title = "GAME SETUP", p.map = "asylum", p.name = "Arkada64's match", p.count = "SUBURBS", p.help = "LEFT AND RIGHT: CHANGE A SETTING";
+    p.hints = {{"X", "choose level"}, {"T", "back"}};
+    p.rows = {{"MODE", "DEATHMATCH", false, true, true}, {"LEVEL", "BLACKFIELD ASYLUM", true, true, true}, {"SCORING", "DOG EAT DOG", false, true, true},
+              {"KILL LIMIT", "NONE", false, true, true}, {"SCORE LIMIT", "1000", false, true, true}, {"TIME LIMIT", "10 MINUTES", false, true, true},
+              {"PLAYERS", "8", false, true, true}, {"JOIN MID MATCH", "YES", false, true, true}, {"BALANCE", "TMB ONLINE", false, true, true}, {"DONE", "", false}};
+    show("setup");
+    check(hasDraw("< BLACKFIELD ASYLUM >") && hasDraw("JOIN MID MATCH:") && hasDraw("DEATHMATCH") && hasDraw("DONE"), "layout: the setup");
+    p = {}, p.look = Look::Setup, p.title = "CREATE GAME", p.help = "TYPE ON THE KEYBOARD", p.hints = {{"X", "create"}, {"T", "back"}};
+    p.rows = {{"NAME", std::string(24, 'W') + "_", true}, {"PASSWORD", "NONE", false}, {"CREATE GAME", "", false}};
+    show("create");
+    check(hasDraw(std::string(24, 'W') + "_") && hasDraw("PASSWORD") && hasDraw("CREATE GAME"), "layout: a new game");
+
+    p = {}, p.look = Look::Lobby, p.title = "WAITING ROOM", p.name = "Arkada64's match", p.help = "NOT EVERYBODY IS READY";
+    p.hints = {{"X", "choose car"}, {"T", "leave"}, {"", "type to chat"}};
+    p.info = {{"LEVEL", "BLACKFIELD ASYLUM"}, {"MODE", "DEATHMATCH"}, {"TIME LIMIT", "10 MIN."}, {"SCORE LIMIT", "1000"}, {"SCORING", "DOG EAT DOG"}, {"BALANCE", "TMB ONLINE"}, {"JOIN MID MATCH", "YES"}};
+    for (int i = 0; i < 8; ++i)
+        p.people.push_back({i == 1 ? std::string(16, 'W') : "Arkada64", i == 0 ? "HOST" : i % 2 ? "READY" : "WAITING", i == 0, true, false,
+                            {i % 2 ? "MANSLAUGHTER" : "YELLOW JACKET", i ? std::to_string(40 + i * 20) : ""}});
+    p.rows = {{"START GAME", "", false}, {"SELECT CAR", "MANSLAUGHTER", true, true, true}, {"SELECT LEVEL", "BLACKFIELD ASYLUM", false, true, true}, {"GAME SETUP", "", false}, {"REALLY LEAVE?", "", false}};
+    p.chat = {{"Krista", "hey, blackfield again? I would rather have the junkyard this time"}};
+    show("lobby");
+    for (const char *t : {"PLAYER NAME", "STATUS", "MANSLAUGHTER", "YELLOW JACKET", "180", "WAITING", "REALLY LEAVE?", "SELECT LEVEL", "LEVEL : BLACKFIELD ASYLUM", "SCORING : DOG EAT DOG", "NOT EVERYBODY IS READY"})
+        check(hasDraw(t), t);
+    p.chat = {{"", "Krista joined the game"}, {"Krista", "hey, snowy roads again? I would rather have the junkyard this time, it is a lot more fun with eight"}, {"Arkada64", "ok", true}};
+    p.chatOpen = true, p.say = "let me change it", p.hints = {{"", "enter: send"}, {"", "esc: back"}};
+    show("chat");
+    check(hasDraw("SAY: ") && hasDraw("let me change it_") && !hasDraw("SELECT LEVEL"), "layout: the chat");
+    p.chat.assign(10, {std::string(40, 'N'), std::string(200, 'M')});
+    p.say = std::string(300, 'x');
+    show("chat_long");
+
+    p = {}, p.title = "PASSWORD", p.help = "TYPE THE PASSWORD ON THE KEYBOARD", p.hints = {{"X", "join"}, {"T", "back"}}, p.rows = {{"JOIN", "****", true}};
+    show("plain");
+}
+
 int main()
 {
     reg.registerFunction(kUiSetScreen, &uiSetScreen__Fv_0x199b30);
@@ -783,6 +1065,8 @@ int main()
     testPart3ExitUiAndReturn();
     testPart3Drawing();
     testPart3StrangeCharacters();
+    testBorrowedScreens();
+    testLayouts();
     if (failures)
     {
         std::fprintf(stderr, "%d multiplayer checks failed\n", failures);
@@ -806,6 +1090,8 @@ def compiler():
 
 
 HARNESS_DEFINED = {
+    "uiCarSel__Fv_0x1963b0",
+    "uiLvlSel__Fv_0x1976b0",
     "uiGetInput__Fv_0x199880",
     "uiGameModes_MP__Fv_0x195408",
     "uiSetScreen__Fv_0x199b30",

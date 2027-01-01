@@ -9,6 +9,10 @@
 #define TMB_NET_HOOKS 1
 #endif
 
+#if TMB_NET_HOOKS >= 4
+namespace tmb::rules { void setTamed(bool on); }     // runtime/tmb_rules.cpp
+#endif
+
 namespace tw::net
 {
     namespace hook = tmb::net;
@@ -44,9 +48,30 @@ namespace tw::net
         }
     }
 
+    Press press(tmb::multiplayer::Button b)
+    {
+        switch (b)
+        {
+        case tmb::multiplayer::Button::Up: return Press::Up;
+        case tmb::multiplayer::Button::Down: return Press::Down;
+        case tmb::multiplayer::Button::Left: return Press::Left;
+        case tmb::multiplayer::Button::Right: return Press::Right;
+        case tmb::multiplayer::Button::Ok: return Press::Ok;
+        case tmb::multiplayer::Button::Refresh: return Press::Refresh;
+        default: return Press::Back;
+        }
+    }
+
     bool Bridge::complete() { return TMB_NET_HOOKS >= 2; }
 
-    void Bridge::attach(Room &room) { room_ = &room; }
+    void Bridge::attach(Room &room, Hud &hud) { room_ = &room, hud_ = &hud; }
+    void Bridge::want()
+    {
+#if TMB_NET_HOOKS >= 3
+        if (!room_ || !hud_) return;
+        if (const Hud::Want w = hud_->wanted(*room_); !(w == wanted_)) wanted_ = w, hook::captureInput(w.pad, w.keyboard);
+#endif
+    }
     void Bridge::listen()
     {
         Room *const r = room_;
@@ -83,18 +108,40 @@ namespace tw::net
         hook::setRelicCallback([r](const hook::RelicEffect &e) { if (r->match()) r->match()->relicDid(e.relic, e.from, e.to, e.amount, Link::now()); });
         hook::setObjectCallback([r](int object) { if (r->match()) r->match()->broke(object, Link::now()); });
 #endif
+#if TMB_NET_HOOKS >= 3
+        // The game keeps a copy of each of these while it runs, so the match may end in one.
+        hud_->reset(), wanted_ = {};
+        hook::setOverlayCallback([this](std::vector<hook::OverlayText> &out)
+        {
+            if (!room_ || !hud_) return;
+            for (Hud::Text &t : hud_->draw(*room_, Link::now())) out.push_back({t.x, t.y, t.size, t.color, t.align, std::move(t.text)});
+            want();
+        });
+        hook::setMenuCallback([this] { if (hud_) hud_->menu(), want(); });
+        hook::setMatchInput([this](tmb::multiplayer::Button b) { if (room_ && hud_) hud_->press(*room_, press(b)), want(); },
+                            [this](char32_t c) { if (room_ && hud_) hud_->type(*room_, c, Link::now()), want(); });
+#endif
     }
 
     void Bridge::detach()
     {
-        room_ = nullptr;
+        room_ = nullptr, hud_ = nullptr;
         hook::setBeforeStepCallback({}), hook::setAfterStepCallback({}), hook::setDamageCallback({}), hook::setDeathCallback({});
         hook::setPickupCallback({}), hook::setShotCallback({}), hook::setEventCallback({});
 #if TMB_NET_HOOKS >= 2
         hook::setShotChangeCallback({}), hook::setRelicCallback({}), hook::setObjectCallback({});
 #endif
+#if TMB_NET_HOOKS >= 3
+        hook::setOverlayCallback({}), hook::setMenuCallback({}), hook::setMatchInput({}, {});
+#endif
     }
 
+    void Bridge::tamed([[maybe_unused]] bool on)
+    {
+#if TMB_NET_HOOKS >= 4
+        tmb::rules::setTamed(on);
+#endif
+    }
     bool Bridge::start([[maybe_unused]] const std::array<Car, kCars> &cars, [[maybe_unused]] int mine, [[maybe_unused]] const std::string &map, [[maybe_unused]] const std::string &mode)
     {
         special_.fill(false);

@@ -179,6 +179,8 @@ namespace tw::net
         for (int c = 0; c < kCars; ++c)
             loaded_[c] = {garage_->kinds[c], c == self ? Owner::Mine : bots >> c & 1 ? (session_->isHost() ? Owner::MyBot : Owner::HostBot)
                                              : std::find(in_.begin(), in_.end(), c) != in_.end() ? Owner::Other : Owner::Nobody};
+        const auto balance = s.options.find("balance");
+        game_.tamed(balance != s.options.end() && balance->second == "tamed");
         if (!map_ || !game_.start(loaded_, self, s.map, s.mode)) { fail(why.empty() ? "The level cannot be loaded" : why); return; }
         error_.clear();
         session_->setBots(bots);                     // from now on the host may speak for them

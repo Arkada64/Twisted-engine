@@ -36,6 +36,7 @@
 #include "tmb_net_hooks.h"
 #include "tmb_page_keys.h"
 #include "tmb_port.h"
+#include "tmb_rules.h"
 
 #if TMB_HAS_NET
 #include "plug.h"
@@ -675,6 +676,7 @@ int main(int argc, char **argv)
     bozo::ee::Dispatcher d(host);
     // Save states (BozoEngine/docs/save-states.md): TMB's section, F5 save, F7 load, F6 / Shift+F6 the slot, the F2 tab.
     tmb::addStateSection(host, &d.runtime());
+    tmb::installLoadGuard(host); // online: loading does nothing (REVIEW_7 part 3)
     host.onStateMessage = [](bool, const std::string &message)
     {
         std::fprintf(stderr, "[state] %s\n", message.c_str());
@@ -767,6 +769,11 @@ int main(int argc, char **argv)
     };
     menuHooks.loadState = [&](int slot)
     {
+        if (tmb::rules::online())
+        {
+            std::fprintf(stderr, "[tmb:online] save-state load from PC SETTINGS ignored while online\n");
+            return false;
+        }
         host.requestLoad(bozo::app::stateSlotPath(slot));
         return true;
     };

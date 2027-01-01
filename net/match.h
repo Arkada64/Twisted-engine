@@ -21,6 +21,7 @@ namespace tw::net
         virtual ~Game() = default;
         // All eight cars before the level loads (Nobody: loaded, but not in the match); then the game loads it and calls Room::before() and after() in every 1/60 s step.
         struct Car { uint16_t kind = 0; Owner owner = Owner::Nobody; };
+        virtual void tamed(bool) {}                  // before start(): TMB Online's balance, or the same with its three car patches
         virtual bool start(const std::array<Car, kCars> &cars, int mine, const std::string &map, const std::string &mode) = 0;
         virtual void end() = 0;
         virtual void hold(bool on) = 0;                               // all cars stand still and nobody can do anything; the picture goes on
@@ -91,6 +92,7 @@ namespace tw::net
         // What our own player just got for a kill or an assist, to show it. Only with a scoring that has it (DOG EAT DOG).
         struct Reward { uint8_t grade = 0; int points = 0, victim = -1; uint64_t at = 0; };
         std::optional<Reward> reward() { if (rewards_.empty()) return {}; const Reward r = rewards_.front(); rewards_.pop_front(); return r; }
+        const ScoreRules &rules() const { return scores_.rules(); }
         Score score(int car) const { return scores_.of(car); }
         std::vector<int> ranking() const { return scores_.ranking(playing()); }
         bool dead(int car) const { return cars_[car].dead; }

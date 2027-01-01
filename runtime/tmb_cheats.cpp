@@ -28,6 +28,7 @@
 #include "tmb_native_blocks.h"
 #include "tmb_original.h"
 #include "tmb_port.h"
+#include "tmb_rules.h"
 #include "bozo/app/determinism.h"
 #include "bozo/net/rules.h"
 #if defined(BOZO_SETTINGS_UI)
@@ -155,7 +156,7 @@ namespace tmb::cheats
         // aiUpdateFrozenInput instead (no throttle, no steering, no firing).
         void aiUpdateInputsOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
-            if (g_noAi.load(std::memory_order_relaxed) && !bozo::net::live())
+            if (g_noAi.load(std::memory_order_relaxed) && !bozo::net::live() && !tmb::rules::online())
             {
                 ctx->pc = kAiUpdateFrozenInput;
                 tmb::original(aiUpdateFrozenInput__7Vehicle_0x1017e8, rdram, ctx, runtime);
@@ -175,7 +176,8 @@ namespace tmb::cheats
                              std::chrono::duration<double>(std::chrono::steady_clock::now() - g_start).count(), getRegU32(ctx, 5), getRegU32(ctx, 6),
                              static_cast<int32_t>(word(rdram, getRegU32(ctx, 5) + kWeaponCounts + getRegU32(ctx, 6) * 4u)),
                              forPlayer(rdram, getRegU32(ctx, 5), g_infiniteAmmo.load(std::memory_order_relaxed)) ? ", not counted" : "");
-            if (forPlayer(rdram, getRegU32(ctx, 5), g_infiniteAmmo.load(std::memory_order_relaxed)) && !bozo::net::live())
+            if (forPlayer(rdram, getRegU32(ctx, 5), g_infiniteAmmo.load(std::memory_order_relaxed)) && !bozo::net::live() &&
+                !tmb::rules::online())
             {
                 g_decrementsSkipped.fetch_add(1, std::memory_order_relaxed);
                 ctx->pc = getRegU32(ctx, 31); // jr $ra
@@ -189,7 +191,7 @@ namespace tmb::cheats
         void applyUnlocks(uint8_t *rdram, uint32_t gp)
         {
             const uint32_t shell = word(rdram, gp - kGpShell);
-            if (shell == 0u || bozo::net::live()) // online: no cheat acts (each player's switches are their own)
+            if (shell == 0u || bozo::net::live() || tmb::rules::online()) // online: no cheat acts
                 return;
             const uint32_t progress = shell + kShellProgress;
             if (g_unlockAll.load(std::memory_order_relaxed))
@@ -269,6 +271,11 @@ namespace tmb::cheats
         void drawTab()
         {
             namespace ui = bozo::app::ui;
+            if (tmb::rules::online() || bozo::net::live())
+            {
+                ImGui::TextDisabled("Cheats are off during an online match.");
+                return;
+            }
             const uint8_t *rdram = g_rdram.load(std::memory_order_relaxed);
             const uint32_t game = g_theGame.load(std::memory_order_relaxed);
             const int players = rdram ? playerCount(rdram, game) : 0;
@@ -355,8 +362,80 @@ namespace tmb::cheats
         v.enemyCap = g_enemyCap.load(std::memory_order_relaxed);
         return v;
     }
+    namespace
+    {
+        struct SuspendedCheats
+        {
+            bool active = false;
+            Values values;
+            int storyStart = -1;
+        };
+        SuspendedCheats g_suspended;
+        bool g_setValuesRefusedLogged = false;
+
+        // Closes the lock words Unlock everything opened, without waiting for the next shell screen.
+        void closeUnlockedLocks(uint8_t *rdram, uint32_t gp)
+        {
+            const uint32_t shell = word(rdram, gp - kGpShell);
+            if (shell == 0u)
+                return;
+            for (const uint32_t address : g_unlocked)
+                if (word(rdram, address) == 0u)
+                    setWord(rdram, address, 1u);
+            g_unlocked.clear();
+        }
+    }
+
+    // REVIEW_7 part 3: while an online/LAN match runs, every Cheats-tab switch is off for its time and put back
+    // afterwards (also switches that were already on when the match began). Called from logProgress/onFrame.
+    void syncOnline(uint8_t *rdram, uint32_t gp)
+    {
+        const bool on = tmb::rules::online();
+        if (on)
+        {
+            if (gp != 0u && !g_unlocked.empty())
+                closeUnlockedLocks(rdram, gp);
+            if (!g_suspended.active)
+            {
+                g_suspended.active = true;
+                g_suspended.values = values();
+                g_suspended.storyStart = g_storyStart.load(std::memory_order_relaxed);
+                g_unlockAll.store(false, std::memory_order_relaxed);
+                g_noAi.store(false, std::memory_order_relaxed);
+                g_infiniteHealth.store(0u, std::memory_order_relaxed);
+                g_infiniteAmmo.store(0u, std::memory_order_relaxed);
+                g_infiniteEnergy.store(0u, std::memory_order_relaxed);
+                g_enemyCap.store(-1.0f, std::memory_order_relaxed);
+                g_storyStart.store(-1, std::memory_order_relaxed);
+                g_setValuesRefusedLogged = false;
+                std::fprintf(stderr, "[tmb:cheats] online match: cheats off for the match\n");
+            }
+        }
+        else if (g_suspended.active)
+        {
+            g_suspended.active = false;
+            g_unlockAll.store(g_suspended.values.unlockAll, std::memory_order_relaxed);
+            g_noAi.store(g_suspended.values.noAi, std::memory_order_relaxed);
+            g_infiniteHealth.store(g_suspended.values.health, std::memory_order_relaxed);
+            g_infiniteAmmo.store(g_suspended.values.ammo, std::memory_order_relaxed);
+            g_infiniteEnergy.store(g_suspended.values.energy, std::memory_order_relaxed);
+            g_enemyCap.store(g_suspended.values.enemyCap, std::memory_order_relaxed);
+            g_storyStart.store(g_suspended.storyStart, std::memory_order_relaxed);
+            std::fprintf(stderr, "[tmb:cheats] online match over: cheats restored\n");
+        }
+    }
+
     void setValues(const Values &v)
     {
+        if (tmb::rules::online() || bozo::net::live())
+        {
+            if (!g_setValuesRefusedLogged)
+            {
+                g_setValuesRefusedLogged = true;
+                std::fprintf(stderr, "[tmb:cheats] online match: cheat changes are off\n");
+            }
+            return;
+        }
         g_unlockAll.store(v.unlockAll, std::memory_order_relaxed);
         g_noAi.store(v.noAi, std::memory_order_relaxed);
         g_infiniteHealth.store(v.health, std::memory_order_relaxed);
@@ -370,8 +449,9 @@ namespace tmb::cheats
     // with the time, from every frame end (the menus' too).
     void logProgress(uint8_t *rdram, uint32_t gp)
     {
+        syncOnline(rdram, gp); // online: suspend/restore the cheats, close opened locks
         const uint32_t shell = word(rdram, gp - kGpShell);
-        if (shell == 0u || bozo::net::live()) // online: no cheat acts
+        if (shell == 0u || bozo::net::live() || tmb::rules::online()) // online: no cheat acts
             return;
         // Story: start at a level. When a new story sets its first level (the Junkyard, nothing won yet), that level
         // is replaced, before the game loads it (it does once the character is chosen); the game's own chain goes on
@@ -414,8 +494,9 @@ namespace tmb::cheats
     void onFrame(uint8_t *rdram)
     {
         g_rdram.store(rdram, std::memory_order_relaxed);
+        syncOnline(rdram, 0u); // online: suspend/restore the cheats (locks close in logProgress, which has gp)
         const uint32_t game = g_theGame.load(std::memory_order_relaxed);
-        if (game == 0u || bozo::net::live()) // online: no cheat acts (the Cheats tab is hidden; switches left on wait)
+        if (game == 0u || bozo::net::live() || tmb::rules::online()) // online: no cheat acts
             return;
         // TMB_CHEATS_TOGGLE=<s> (testing): every cheat switched on and off every <s> seconds of match frames, as the
         // tab would (checks that each acts while playing, not only from launch).
