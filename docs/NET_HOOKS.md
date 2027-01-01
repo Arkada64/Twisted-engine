@@ -380,8 +380,8 @@ All of these are online-only unless noted; offline keeps retail behaviour.
 ## Online match API (review 3 D)
 
 `runtime/tmb_net_hooks.h` declares the exact names, order and types below; `net/bridge.cpp` compiles against
-them (checked with a syntax-only g++ compile). **`TMB_NET_HOOKS` is 3 now** (REVIEW_6 part 3, see below); this section
-describes the Review 3/4 API that `TMB_NET_HOOKS 2` covered: the bridge compiles with `TMB_NET_HOOKS 3`,
+them (checked with a syntax-only g++ compile). **`TMB_NET_HOOKS` is 4 now** (REVIEW_7, see below); this section
+describes the Review 3/4 API that `TMB_NET_HOOKS 2` covered: the bridge compiles with `TMB_NET_HOOKS 4`,
 `Bridge::complete()` is true, and `addCar` only has to bring a loaded car back because `net/` always gives
 `startMatch` all eight cars (owner `None` for cars not in the match; they load like the others and `net/` calls
 `removeCar` at the first step). `showRelic` stores its state and draws its particle visual. The runtime hooks and API
@@ -664,18 +664,61 @@ the game, the launcher and the emulators). `net/` files were not changed.
   SDL text input/event routing, controller capture and START routing, LAN/online play with the compiled `net/` and
   maps were compiled and unit-tested only. Ark starts the game, the launcher and the emulators.
 
+## Review 7
+
+REVIEW_7 was done in the order 1, 2, 3, build, then `TMB_NET_HOOKS 4`, the audit fix and another fresh full build;
+the game was not run (Ark starts the game, the launcher and the emulators).
+
+- **1. Missing TMBO balance:** `runtime/tmb_rules.cpp` adds `FREEZE_ENERGY` (0x4fb4c4) 350 and `SEMI_RAM_DAMAGE`
+  (0x4fa974) 38 to `g_tunables`. Online only, a frozen car takes full damage: `vehicleTakeHit` is called with
+  `+0x483` clear, then the frozen byte is put back and `+0x450` gets the damage the original applies (after shield,
+  AI-vs-AI half/zero, Minion shields and tanker handling); `+0x44c = 240` is set past 10. The SkillHD counter is now
+  per car slot in `runtime/tmb_net_hooks.cpp` (`g_skillHits`), across all SkillHD hits on cars for that car's life
+  and whatever weapon mix; the hit that finds it at 10 on a non-frozen car gets 15 (kind 0x0D) or 5 plus
+  `VehicleInitJump(..., 4)`, then the count goes past 10; no messages, count sound or good sound; rocks (0x1C) and
+  spikes (0x12) reset it to 0; car death/return and match changes reset it. `+0x2504/+0x2508` are not used for this
+  count. `InitWeapon` clears the target's `+0x24b8` lockedOn online for Spectre missiles (kind 0x15), and
+  `UpdateWeapons` clears lockedOn on all cars after the original. Gas can bull's-eye is behind `kGasCanBullsEye`
+  (`false`): `UpdateGasCanTrans` runs under a flag that drops message 0x36, and its damage is put back to
+  `GAS_CAN_DAMAGE` 11. Player-driven Minion fireballs (kind 0x1F from kind 0x1E0 state 1) are created with no target
+  or target point. The ricochet bank shot (30) has a comment: it stays as in retail. `InitWeapon` and
+  `UpdateGasCanTrans` have new `TMB_PORT_ORIGINAL` markers in `decomp/src/weap.cpp` (the seven REVIEW_7 section 0
+  markers are intact).
+- **2. TAMED:** `tmb::rules::setTamed(bool)` / `tamed()` in `runtime/tmb_rules.h/.cpp`; `net/bridge.cpp` calls it
+  before `startMatch`, and `endMatch` clears it. Online only: Axel takes full damage during his special (no x0.25),
+  Crazy 8's first shock is 0 instead of 16, and Warthog's special fires no fireballs. Offline is unchanged.
+- **3. Online guards:** `tmb::rules::setOnline(true)` calls `bozo::net::setLive(true)` and clears `FramePacer`
+  pause, frame steps and speed; the engine's live guards stop pause, fast forward, frame stepping, the Cheats tab
+  and the PC SETTINGS page, and the frame pacer runs at speed 100 without holds. `runtime/tmb_state.cpp` installs an
+  `OnlineLoadGuard` (`SyncHooks::allowLoad`) in `bozo/tmb_window.cpp` and `bozo/tmb_headless.cpp`; while online, F7,
+  the F2 window, PC SETTINGS and `--load-state` log one line and do nothing, while saving stays. `runtime/tmb_cheats.cpp`
+  has `syncOnline`: when online it closes the locks `Unlock everything` opened and stores all Cheats-tab values
+  (plus the story start) switched off; after the match it puts them back. All cheat actions, `setValues`, the tab
+  drawing, `cheatChange` and the menu guards also check online. Matches end and everything works again.
+- **4. Build and hooks 4:** `runtime/tmb_net_hooks.h` has `TMB_NET_HOOKS 4`; the new `net/` files (`hud.cpp`,
+  `hud.h` and the changed bridge/plug/online/room/match/pages files) are committed and built into `tmb.exe`; the
+  fresh build stages `online/maps` and its `built_from.ini` names the final commit. `tests/test_net_hooks.py` adds
+  native hook tests for every REVIEW_7 balance rule and source checks for the guards, and all files in `tests/`
+  pass.
+- **Audit fix (`11e72ed`):** the frozen counter now uses the damage the original applies after its shield,
+  AI-vs-AI half/zero, Minion shield and tanker early-exit rules; tests cover those paths.
+- **Not done:** no running-game test. The balance hooks, TAMED, the online guards, the compiled `net/` files and the
+  new build were compiled and unit-tested only. Ark starts the game, the launcher and the emulators.
+
 ## State
 
-Review 3 (A0, A/B, C, D), REVIEW_4 (A, B, C), REVIEW_5 (1, 2, 3), REVIEW_6 (1, 2, 3) and the audit fixes were
-compiled and checked with the Python unit tests plus a full `tools/tmb_build.py` build and a syntax-only compile of
-`net/bridge.cpp` with `TMB_NET_HOOKS 3`; none of it was tried in a running game. `TMB_NET_HOOKS 3` is set in the
-header, so the bridge compiles with `TMB_NET_HOOKS 3` and `Bridge::complete()` is true. Ark starts the game, the
-launcher and the emulators. The fresh full build after the Review 6 commits stages `online/maps` (24 files) in
-`builds/ours/game` and its `built_from.ini` names the final commit; the game was not started.
+Review 3 (A0, A/B, C, D), REVIEW_4 (A, B, C), REVIEW_5 (1, 2, 3), REVIEW_6 (1, 2, 3), REVIEW_7 (1, 2, 3, 4) and
+the audit fixes were compiled and checked with the Python unit tests plus a full `tools/tmb_build.py` build and a
+syntax-only compile of `net/bridge.cpp` with `TMB_NET_HOOKS 4`; none of it was tried in a running game.
+`TMB_NET_HOOKS 4` is set in the header, so the bridge compiles with `TMB_NET_HOOKS 4` and `Bridge::complete()` is
+true. Ark starts the game, the launcher and the emulators. The fresh full build after the Review 7 audit fix stages
+`online/maps` (24 files) and the new `net/` files (`hud.cpp`, `hud.h` included) in `builds/ours/game`, and its
+`built_from.ini` names commit `11e72ed780ae63151a4439d4112b1dc3479e76fb`; the game was not started.
 `tests/test_port_original.py` checks A0, `tests/test_net_hooks.py` compiles the real hooks against a small memory block
-and stand-in originals for A1-A6, D, REVIEW_4 A1-A8, B1-B4, C and REVIEW_6 part 3, and
-`tests/test_multiplayer.py` compiles the real MULTIPLAYER page against stubs for REVIEW_5 parts 2 and 3 and tests the
-REVIEW_6 part 1 Enter mapping and window source; none of the tests run the game.
+and stand-in originals for A1-A6, D, REVIEW_4 A1-A8, B1-B4, C, REVIEW_6 part 3 and REVIEW_7 (frozen car, SkillHD
+counter/bonus/jump/reset, Spectre marks, gas can switch, Minion, TAMED), and `tests/test_multiplayer.py` compiles the
+real MULTIPLAYER page against stubs for REVIEW_5 parts 2 and 3 and tests the REVIEW_6 part 1 Enter mapping and window
+source; none of the tests run the game.
 
 | Part | Commit | Tested in running game | Only compiled / unit-tested |
 |---|---|---|---|
@@ -701,6 +744,8 @@ REVIEW_6 part 1 Enter mapping and window source; none of the tests run the game.
 | Review 5 audit fixes (`onlinePageOpen()` only while a page is open; controller trigger remaps; docs/tests) | `0c91dd0` | No | Yes (multiplayer + hook tests and build) |
 | Review 6 parts 1-3 (Enter/Keypad Enter Ok on pages; `net/` in `tmb.exe`, `--name`, `TMB_SERVER`, `online/maps`, build stamp; `TMB_NET_HOOKS 3` overlay text, match input, capture input) | `ccc82c1` | No | Yes (multiplayer + hook tests, full build with `net/` and 24 maps; bridge.cpp syntax-only with `TMB_NET_HOOKS 3`) |
 | Review 6 audit fixes (overlay HUD message font metrics, RRGGBBAA, font record restore, overlay on pause/results dialogs, keyboard Enter vs START) | `61cfded` | No | Yes (multiplayer + hook tests, full build; bridge.cpp syntax-only with `TMB_NET_HOOKS 3`) |
+| Review 7 parts 1-4 (TMBO balance misses, TAMED, online guards, new `net/` files in `tmb.exe`, `TMB_NET_HOOKS 4`) | `aa2e229` | No | Yes (all seven `tests/test_*.py` files pass; hook tests for frozen, SkillHD, Spectre, gas can, Minion, TAMED; full build; bridge.cpp syntax-only with `TMB_NET_HOOKS 4`) |
+| Review 7 audit fix (frozen +0x450 counts the damage the original applies after shield, AI-vs-AI half/zero, Minion shields and tanker early exit; regression tests) | `11e72ed` | No | Yes (all seven `tests/test_*.py` files pass; full build, `built_from.ini` names `11e72ed780ae63151a4439d4112b1dc3479e76fb`) |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
@@ -722,3 +767,6 @@ lock-on use the selected weapon slot as TMBO does; Mr. Grimm's scythe gets a 13 
 Section 4 audit fix commit: `3ed3cf9` (Warthog's fireball timer waits 30 steps then 40, pauses while a car is in
 the flame, refreshes the 16 degree lock each elapsed step and emits the Shot callback/event; the cone sweep tests
 line of sight with `hdLosCsTest`, counting only a hit on the target car as clear).
+
+Review 7 audit fix commit: `11e72ed` (frozen-car +0x450 counts the damage `vehicleTakeHit` applies after shield,
+AI-vs-AI half/zero, Minion shield and tanker early-exit rules; regression tests added).
