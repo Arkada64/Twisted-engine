@@ -241,14 +241,16 @@ All of these run only when `tmb::rules::online()` is true; offline modes keep re
 - **Darkside:** ram hits (damage 10) also send a 15 damage blast within 87 of the hit car, throwing the cars in
   range up (vehicleInitJump type 3); Axel takes x0.25 and Darkside x0.5 damage while their special is active
   (`vehicleTakeHit`).
-- **Warthog:** flame length 180 steps, flame damage 1 only on about one in four hits, and a fireball (weapon 0x1F)
-  every 40 steps aimed at the special target.
-- **Minion:** length 240 steps and the first fireball delay is rolled in 20..65 steps.
+- **Warthog:** flame length 180 steps, reach 350 (the flame endpoint and the 250 range test are scaled while
+  `UpdateSpecial` runs), flame damage 1 only on about one in four hits, and a fireball (weapon 0x1F) every 40
+  steps aimed at the special target. The fireball lock-on cone is 16 degrees.
+- **Minion:** length 240 steps, first fireball delay rolled in 20..65 steps, and the flame also runs without a
+  target: when `specialAimCs` is empty a fake aim CS 240 ahead along the car's forward axis is used.
 - **Second pass:** online only, retail values stay offline:
   - **Shadow:** the blast leaves Shadow himself out (his car is skipped during `DetonateWeapon`).
   - **Manslaughter's rocks:** damage 8 + age / 30 per rock, up to 5 rocks of a throw do damage, bounce capped
-    at 0.4; a rock also damages a live car within 40 (Manhattan distance) and is then killed. Known limit: the
-    break-over-slope test still uses retail's 45 degrees (0.707 normal z); 55 degrees is not patched.
+    at 0.4; slope break is 55 degrees (the ground normal z is scaled by `0.707 / cos(55)` inside `RockHD` and
+    `UpdateRockTrans`); a rock also damages a live car within 40 (Manhattan distance) and is then killed.
   - **Brimstone:** HAL does 12 damage when it lands on a car and 25 when it blows up (25 from HAL_DAMAGE).
   - **Yellow Jacket:** every spike that hits a car does damage (the salvo hit counter no longer blocks later spikes).
   - **Axel:** rings touching a car do 45 (computer 22).
@@ -257,13 +259,21 @@ All of these run only when `tmb::rules::online()` is true; offline modes keep re
   - **Sweet Tooth zoomy bonus:** online the salvo hit counter is tested for 10 before the hit is added, so his
     10-missile special does not give the bonus; retail still adds then tests.
   - **Wrecking ball and satellite:** cars in the blast are thrown up (vehicleInitJump type 3).
-- **Known limits (compiled only):** Warthog's flame reach is still retail's 250 (the limit is a constant inside the
-  game's special routine and was not patched); Minion's "also without a target" is not added (the retail arena-point
-  fallback still applies); Blitzkrieg's blast range 200 is not changed; rocks still break on retail's 45-degree
-  slope; lock-on still uses the earlier post-filter approximation (Evade 200, clears the target instead of taking
-  the next car, no +20 degree upward cone for Roadkill/Sweet Tooth/satellite, no Outlaw 900 limit, Relic Buster does
-  not see through Assassin). Outlaw's cancelled shots free the new weapon at once and the weapon slot 1 ammo is
-  given back at the next rule step.
+- **Lock-on (compiled only):** `GetLockOn` and `GetClosestCar` skip hidden cars inside their own loops by
+  setting the car's `+0x580` state to 0 around the original call and restoring it after, so the next best car is
+  taken and nothing is cleared. Evade is skipped beyond 150; Assassin is skipped beyond 300 when invisible (our
+  `g_assassinHidden` and vehicle `+0x49b`) and its speed is exactly 0 in `GetLockOn` or under 1.8333 in
+  `GetClosestCar`; distances use `mathfManhattan` (shooter `+0x1D0` to target model position in `GetLockOn`,
+  given point to target `+0x1D0` in `GetClosestCar`). Relic Buster sees through Evade in both functions and
+  Assassin in `GetLockOn` only. Crazy 8's cone is 55; Warthog's fireball cone is 16; Outlaw's 900 limit is applied
+  in both target functions (cone 180 comes from the rules switch). Roadkill and Sweet Tooth specials allow 20
+  degrees more upwards: the cone passed to `GetLockOn` is widened by 20 while cars outside the original sideways
+  or downward cone are pre-hidden with the same state trick. Known limits: the widened cone also applies to the
+  fallback `lockOnPoints` scan when no car is chosen; Outlaw's 900 limit does not filter `lockOnPoints`.
+- **Blitzkrieg:** weapons whose owner has relic 11 use blast range 200 in `DetonateWeapon`, and after the blast
+  every live non-Defiance car within 200 of the blast point is set on fire (direct hits were already set on fire
+  in `vehicleTakeHit`). Outlaw's cancelled shots free the new weapon at once and weapon slot 1 ammo is given back
+  at the next rule step.
 - **Test match note:** `TMB_TEST_MATCH=1` turns the rules switch on for the whole process and never turns it off
   again (there is no match-end hook yet). Run a test match in a separate process from offline matches.
 
@@ -281,24 +291,26 @@ int getRelic(int car);            // -1 none or invalid car
 |---|---|---|
 | 0 | Slayer | damage given x2 |
 | 1 | Defiance | damage taken x0.42; `SetCarOnFire` is skipped for this car |
-| 2 | Evade | `GetLockOn` target cleared beyond 200 units (PICKUPS says 150..300); Relic Buster sees through it |
+| 2 | Evade | skipped beyond 150 inside `GetLockOn` and `GetClosestCar` (next best car is taken); Relic Buster sees through it |
 | 3 | Backlash | a hit on a car with its shield up sends the same damage back to the shooter |
-| 4 | Relic Buster | a hit clears the victim's relic; sees through Evade |
+| 4 | Relic Buster | a hit clears the victim's relic; sees through Evade in both target functions and Assassin in `GetLockOn` |
 | 5 | Demolition | ammo caps 120 / 45 and pickup amounts doubled (except full health 17) |
 | 6 | Restoration | max health and health x2 while held, x0.5 and cap restored when lost; heals 0.00015 x max (standing) or 0.000075 x max (moving) per step; re-applied after `vehicleInitDynamics` and `vehicleResetStrength` |
 | 7 | Mega Guns | `Vehicle +0x2234` (`megaGunsCheat`) forced to 1; cleared when the relic is lost |
 | 8 | Parasite | 70 % of damage dealt is added to the attacker's health (clamped to max) |
-| 9 | Assassin | while standing still (speed under 0.05) the model cs and shadow cs draw byte is cleared; no lock-on beyond 300 |
+| 9 | Assassin | while standing still (speed under 0.05) the model cs and shadow cs draw byte is cleared and vehicle `+0x49b` is set; skipped beyond 300 while invisible when speed is exactly 0 in `GetLockOn` or under 1.8333 in `GetClosestCar` |
 | 10 | Special Regen | turbo +0.02 (standing) or +0.01 (moving) per step up to 100; one extra `specialRechargeTimer` tick per step |
-| 11 | Blitzkrieg | hits set the victim on fire (unless it has Defiance); the 200 blast range is not changed (compiled-only gap) |
+| 11 | Blitzkrieg | hits set the victim on fire (unless it has Defiance); weapons use blast range 200 and cars within 200 of the blast are set on fire (unless Defiance) |
 
 Backlash and Parasite change health directly after `vehicleTakeHit`; they do not call the damage callback again.
-Evade and Assassin clear the target cell and the lock-on point cell from `GetLockOn`.
+Evade and Assassin skip the hidden car inside the target loops of `GetLockOn` and `GetClosestCar`; the next best
+car is taken and nothing is cleared afterwards.
 
 ## State
 
-Review 2 (A1, B1-B6, C) and section 4's second pass were only compiled and checked with the Python unit tests
-(35 tests, 1 skipped). None of it was tried in a running game; Ark starts the game, the launcher and the emulators.
+Review 2 (A1, B1-B6, C), section 4's second pass and the final required balance/lock-on gaps were only compiled and
+checked with the Python unit tests (35 tests, 1 skipped). None of it was tried in a running game; Ark starts the
+game, the launcher and the emulators.
 
 | Part | Commit | Tested in running game | Only compiled / unit-tested |
 |---|---|---|---|
@@ -308,6 +320,7 @@ Review 2 (A1, B1-B6, C) and section 4's second pass were only compiled and check
 | 4 Online balance extras | `a158727` | No | Yes |
 | 5 Relics | `e6b977a` | No | Yes |
 | Review 2 A1, B1-B6, C and section 4 second pass | `0e5c37b` | No | Yes |
+| Required gaps and exact lock-on (Warthog 350, Minion forward flame, Blitzkrieg 200, rock slope 55, Evade/Assassin, Outlaw 900, upward cone) | `53f8271` | No | Yes |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
