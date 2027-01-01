@@ -565,13 +565,13 @@ REVIEW_5 was done in the order 1, 2, 3; the game was not run (Ark starts the gam
   `builds/ours/game/built_from.ini` names the commit the game folder holds; the game was not started. Nothing in
   the repository changed for part 1.
 - **2. Keep going in the background on the online pages:** `keepOnlineFramesGoing` now asks
-  `tmb::rules::online() || tmb::multiplayer::onlinePageOpen()`. `onlinePageOpen()` is true while an external
-  ONLINE / LAN page is open, and on our MULTIPLAYER top page while ONLINE or LAN is selected; SPLIT SCREEN (from
-  selection on through the game's own screen 2) and all offline modes are false, so they keep the player's
-  "pause in background". The window hook drops `pauseInBackground` and `FramePacer::backgroundHold` and restores
-  the setting after, as for a running match. Tests: `tests/test_multiplayer.py` checks the state on the top page,
-  during an open page, after page false, after `uiSetScreen`, on Triangle leaving for the title, and for SPLIT
-  SCREEN with pages set; `tests/test_net_hooks.py` still passes.
+  `tmb::rules::online() || tmb::multiplayer::onlinePageOpen()`. `onlinePageOpen()` is true while an ONLINE or LAN
+  page is open; the MULTIPLAYER top page (even with ONLINE or LAN selected), SPLIT SCREEN (from selection on
+  through the game's own screen 2) and all offline modes are false, so they keep the player's "pause in
+  background". The window hook drops `pauseInBackground` and `FramePacer::backgroundHold` and restores the setting
+  after, as for a running match. Tests: `tests/test_multiplayer.py` checks the state on the top page (false), during
+  an open page (true), after page false (false), after `uiSetScreen`, on Triangle leaving for the title, and for
+  SPLIT SCREEN with pages set; `tests/test_net_hooks.py` still passes.
 - **3. Pages from outside on the MULTIPLAYER page:** `runtime/tmb_multiplayer.h` has the exact API requested
   (`Button`, `Row`, `Page`, `Pages`, `setPages(Pages)`), plus `pageInputOpen()` / `pageButton()` / `pageText()` for
   the window's event watch. Without `setPages` or when its `page` is empty, ONLINE and LAN still show NOT READY
@@ -600,9 +600,10 @@ REVIEW_5 was done in the order 1, 2, 3; the game was not run (Ark starts the gam
   (8 = delete, repeats too), arrow keys are page directions, Escape is Back, Enter/WASD/Backspace never turn into
   menu buttons, and `uiGetInput` flags are cleared on open-page frames so keys do not steer the page either.
   Player 1's gamepad follows `input.ini` bindings (buttons and stick axes with edge detection, gamepad places in
-  hot-plug order like `DevicePad`) and always works while the page is open. `tests/test_multiplayer.py` also checks
-  the window source for the watch and keyboard rules; the window/source and the input were not tried in a running
-  game.
+  hot-plug order like `DevicePad`; trigger axis motion also matches the virtual `LEFT_TRIGGER_2` /
+  `RIGHT_TRIGGER_2` button bindings) and always works while the page is open. `tests/test_multiplayer.py` also
+  checks the window source for the watch and keyboard rules; the window/source and the input were not tried in a
+  running game.
 - **Not done:** no running-game test. The drawing, font output, SDL text input, controller page input, background
   frames and the connection to `net/` were only compiled and unit-tested. `net/` files were left alone and out of
   the commits; `TMB_NET_HOOKS 2` stays set; no launcher or map JSON files were changed.
@@ -639,6 +640,7 @@ the tests run the game.
 | Review 4 audit fixes (actual `#define TMB_NET_HOOKS 2`, real A4 layout +0x2000/+0x2004/+0x2008 with driver record restore, zero-view rtPauseRT, Warthog/Blitzkrieg dispatchHit skip tests) | `2b527be` | No | Yes (hook test and build; bridge.cpp syntax-only with `TMB_NET_HOOKS 2`, header defined check) |
 | Review 5 part 2 (frames keep going on ONLINE/LAN pages: `onlinePageOpen()`, keepFramesGoing, window comment, `test_multiplayer.py`) | `f004d5b` | No | Yes (multiplayer + hook tests and build) |
 | Review 5 part 3 (`setPages` API, drawing, scrolling, sanitising, SDL event watch keyboard/controller input, page after `endMatch`, tests) | `494105c` | No | Yes (multiplayer + hook tests, build; bridge.cpp syntax-only with `TMB_NET_HOOKS 2`) |
+| Review 5 audit fixes (`onlinePageOpen()` only while a page is open; controller trigger remaps; docs/tests) | `0c91dd0` | No | Yes (multiplayer + hook tests and build) |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
