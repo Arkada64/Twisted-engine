@@ -467,7 +467,7 @@ and D; the tests do not run the game.
 | Section 4 audit fixes (Warthog fireball 30/40 timing, pause on flame hit, per-step 16 degree lock, Shot callback/event; cone sweep line of sight) | `3ed3cf9` | No | Yes |
 | Review 3 A0 (39 `TMB_PORT_ORIGINAL` markers and A0 test) | `053a489` | No | Yes (A0 test) |
 | Review 3 A/B/C/D fixes, exact D API and native hook tests | `83382e0` | No | Yes (hook test and build) |
-| Review 3 audit fixes (entry/slot map for sparse rosters, removeCar AI/count/tag cleanup, addCar bot list restore, D6 refusal return 0, sparse + D6 tests) |  | No | Yes (hook test and build) |
+| Review 3 audit fixes (entry/slot map for sparse rosters, removeCar AI/count/tag cleanup, addCar bot list restore, D6 refusal return 0, sparse + D6 tests) | `0b21cab` | No | Yes (hook test and build) |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
