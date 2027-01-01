@@ -159,6 +159,31 @@ namespace tmb::net
             uint64_t seenStep = 0;
         };
         RelicVisual g_relicVisual[12];
+        constexpr uint32_t kRelicVisualNoFx = 0xffffffffu;
+        constexpr uint32_t kRelicFxKind = 0x46u;
+        constexpr float kRelicFxLift = 20.0f, kRelicFxLyingLift = 12.0f;
+        constexpr int kRelicFxRefreshSteps = 12, kRelicFxStaleSteps = 30, kRelicFxPulseSteps = 8;
+
+        void hideRelicVisualsLocked()
+        {
+            for (int vi = 0; vi < 12; ++vi)
+            {
+                // Keep a previous particle handle so the next frame kills it; mark the slot hidden.
+                g_relicVisual[vi].active = false;
+                g_relicVisual[vi].state = 5;
+                g_relicVisual[vi].lastState = -1;
+                g_relicVisual[vi].refreshStep = 0;
+                g_relicVisual[vi].seenStep = 0;
+            }
+        }
+
+        void resetRelicVisualsForLevelLoadLocked()
+        {
+            // A new level calls particleInit and resets the fx list, so old handles are no longer valid.
+            hideRelicVisualsLocked();
+            for (int vi = 0; vi < 12; ++vi)
+                g_relicVisual[vi].fx = kRelicVisualNoFx;
+        }
         int16_t g_objectInteractive[1500] = {};
         int16_t g_interactiveObject[2048] = {};
         int g_objectCount = 0;
@@ -639,6 +664,7 @@ namespace tmb::net
             g_rdram = rdram;
             if (g_game == 0u)
                 return;
+            resetRelicVisualsForLevelLoadLocked();
             const uint32_t game = g_game;
             for (int i = 0; i < kCarLimit; ++i)
             {
@@ -823,6 +849,7 @@ namespace tmb::net
                 std::lock_guard<std::recursive_mutex> lock(g_mutex);
                 g_rdram = rdram;
                 g_game = game;
+                resetRelicVisualsForLevelLoadLocked();
                 if (g_matchConfigured)
                 {
                     if (g_matchLevel >= 0)
@@ -3155,15 +3182,7 @@ namespace tmb::net
         g_matchModeName = mode != nullptr ? mode : "";
         g_matchLevel = g_matchMap.empty() ? -1 : mapLevelIndex(g_matchMap);
         g_weaponTags.clear();
-        for (int vi = 0; vi < 12; ++vi)
-        {
-            // Keep a previous particle handle so the next frame kills it; mark the slot hidden.
-            g_relicVisual[vi].active = false;
-            g_relicVisual[vi].state = 5;
-            g_relicVisual[vi].lastState = -1;
-            g_relicVisual[vi].refreshStep = 0;
-            g_relicVisual[vi].seenStep = 0;
-        }
+        hideRelicVisualsLocked();
         std::memset(g_brokenObject, 0, sizeof(g_brokenObject));
         for (int i = 0; i < 1500; ++i)
             g_objectInteractive[i] = -1;
@@ -3230,15 +3249,7 @@ namespace tmb::net
         g_pending.clear();
         g_events.clear();
         g_weaponTags.clear();
-        for (int vi = 0; vi < 12; ++vi)
-        {
-            // Hide the visual and let the next game frame kill its particle.
-            g_relicVisual[vi].active = false;
-            g_relicVisual[vi].state = 5;
-            g_relicVisual[vi].lastState = -1;
-            g_relicVisual[vi].refreshStep = 0;
-            g_relicVisual[vi].seenStep = 0;
-        }
+        hideRelicVisualsLocked();
         std::memset(g_brokenObject, 0, sizeof(g_brokenObject));
         for (int i = 0; i < 1500; ++i)
             g_objectInteractive[i] = -1;
@@ -5075,7 +5086,7 @@ namespace tmb::net
             case 1:
                 return 0.35f + 0.65f * part;
             case 3:
-                return 0.55f + 0.35f * static_cast<float>((g_ruleStep / 8u) & 1u);
+                return 0.55f + 0.35f * static_cast<float>((g_ruleStep / static_cast<uint64_t>(kRelicFxPulseSteps)) & 1u);
             case 4:
                 return std::max(0.05f, 1.0f - 0.85f * part);
             case 7:
@@ -5085,13 +5096,24 @@ namespace tmb::net
             }
         }
 
+        void killRelicFx(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime, uint32_t sp, uint32_t fx)
+        {
+            // particleKillFx ignores handle 0; let that one effect expire on its own and drop the handle.
+            if (fx == kRelicVisualNoFx || fx == 0u)
+                return;
+            R5900Context kill = *ctx;
+            SET_GPR_U32(&kill, 29, sp);
+            SET_GPR_U32(&kill, 4, fx);
+            callPrior(kParticleKillFx, particleKillFx__Fi_0x1e70b0, rdram, &kill, runtime);
+        }
+
         void updateRelicVisualsLocked(uint8_t *rdram, const R5900Context *ctx, PS2Runtime *runtime)
         {
             bool needed = false;
             for (int i = 0; i < 12; ++i)
             {
                 const RelicVisual &v = g_relicVisual[i];
-                if (v.fx != 0xffffffffu || relicDrawable(v))
+                if (v.fx != kRelicVisualNoFx || relicDrawable(v))
                 {
                     needed = true;
                     break;
@@ -5105,33 +5127,27 @@ namespace tmb::net
             for (int i = 0; i < 12; ++i)
             {
                 RelicVisual &v = g_relicVisual[i];
-                const bool drawable = relicDrawable(v) && (g_ruleStep - v.seenStep) <= 30u;
+                const bool drawable = relicDrawable(v) && (g_ruleStep - v.seenStep) <= static_cast<uint64_t>(kRelicFxStaleSteps);
                 if (!drawable)
                 {
-                    if (v.fx != 0xffffffffu)
+                    if (v.fx != kRelicVisualNoFx)
                     {
-                        R5900Context kill = *ctx;
-                        SET_GPR_U32(&kill, 29, sp);
-                        SET_GPR_U32(&kill, 4, v.fx);
-                        callPrior(kParticleKillFx, particleKillFx__Fi_0x1e70b0, rdram, &kill, runtime);
-                        v.fx = 0xffffffffu;
+                        killRelicFx(rdram, ctx, runtime, sp, v.fx);
+                        v.fx = kRelicVisualNoFx;
                     }
                     v.lastState = -1;
                     v.refreshStep = 0;
                     continue;
                 }
-                const bool refresh = v.fx == 0xffffffffu || v.lastState != v.state || g_ruleStep >= v.refreshStep;
+                const bool refresh = v.lastState != v.state || g_ruleStep >= v.refreshStep;
                 if (!refresh)
                     continue;
-                if (v.fx != 0xffffffffu)
+                if (v.fx != kRelicVisualNoFx)
                 {
-                    R5900Context kill = *ctx;
-                    SET_GPR_U32(&kill, 29, sp);
-                    SET_GPR_U32(&kill, 4, v.fx);
-                    callPrior(kParticleKillFx, particleKillFx__Fi_0x1e70b0, rdram, &kill, runtime);
-                    v.fx = 0xffffffffu;
+                    killRelicFx(rdram, ctx, runtime, sp, v.fx);
+                    v.fx = kRelicVisualNoFx;
                 }
-                const float lift = v.state == 2 ? 12.0f : 20.0f;
+                const float lift = v.state == 2 ? kRelicFxLyingLift : kRelicFxLift;
                 setFlt(rdram, pos, v.x);
                 setFlt(rdram, pos + 4u, v.y);
                 setFlt(rdram, pos + 8u, v.z + lift);
@@ -5142,7 +5158,7 @@ namespace tmb::net
                 SET_GPR_U32(&call, 29, sp);
                 SET_GPR_U32(&call, 4, pos);
                 SET_GPR_U32(&call, 5, mat);
-                SET_GPR_U32(&call, 6, 0x46u);
+                SET_GPR_U32(&call, 6, kRelicFxKind);
                 SET_GPR_U32(&call, 7, 0u);
                 SET_GPR_U32(&call, 8, 0u);
                 SET_GPR_U32(&call, 9, 0u);
@@ -5151,7 +5167,7 @@ namespace tmb::net
                 callPrior(kParticleCreateFx, particleCreateFx__FP8_fvectorPA3_fifT0T1bf_0x1e67d0, rdram, &call, runtime);
                 v.fx = getRegU32(&call, 2);
                 v.lastState = v.state;
-                v.refreshStep = g_ruleStep + 12u;
+                v.refreshStep = g_ruleStep + static_cast<uint64_t>(kRelicFxRefreshSteps);
             }
         }
     }

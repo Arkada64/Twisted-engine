@@ -122,6 +122,8 @@ static int priorRelicFxCreates = 0;
 static int priorRelicFxKills = 0;
 static uint32_t lastRelicFxKind = 0;
 static float lastRelicFxX = 0.0f, lastRelicFxY = 0.0f, lastRelicFxZ = 0.0f, lastRelicFxScale = 0.0f;
+static bool lastRelicFxArgsOk = false;
+static bool forceZeroRelicFx = false;
 
 static void priorTakeHit(uint8_t *r, R5900Context *c, Runtime *rt)
 {
@@ -178,11 +180,23 @@ static void priorSetFire(uint8_t *, R5900Context *, Runtime *)
 static void priorParticleCreateFx(uint8_t *r, R5900Context *c, Runtime *)
 {
     ++priorRelicFxCreates;
+    const uint32_t pos = getRegU32(c, 4), mat = getRegU32(c, 5), sp = getRegU32(c, 29);
     lastRelicFxKind = getRegU32(c, 6);
-    lastRelicFxX = F(getRegU32(c, 4));
-    lastRelicFxY = F(getRegU32(c, 4) + 4u);
-    lastRelicFxZ = F(getRegU32(c, 4) + 8u);
+    lastRelicFxX = F(pos);
+    lastRelicFxY = F(pos + 4u);
+    lastRelicFxZ = F(pos + 8u);
     lastRelicFxScale = c->f[12];
+    bool matrixOk = true;
+    for (uint32_t k = 0; k < 16u; ++k)
+        matrixOk = matrixOk && near(F(mat + 4u * k), (k % 5u) == 0u ? 1.0f : 0.0f);
+    lastRelicFxArgsOk = matrixOk && (sp & 0xfu) == 0u && getRegU32(c, 7) == 0u && getRegU32(c, 8) == 0u &&
+                        getRegU32(c, 9) == 0u && c->f[13] == 0.0f;
+    if (forceZeroRelicFx)
+    {
+        forceZeroRelicFx = false;
+        SET_GPR_U32(c, 2, 0u);
+        return;
+    }
     SET_GPR_U32(c, 2, 0x500u + static_cast<uint32_t>(priorRelicFxCreates));
     (void)r;
 }
@@ -639,6 +653,8 @@ static void testShowRelicAndObject()
     priorRelicFxCreates = 0;
     priorRelicFxKills = 0;
     lastRelicFxKind = 0;
+    lastRelicFxArgsOk = false;
+    forceZeroRelicFx = false;
     R5900Context upd = baseCtx();
     check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: showRelic accepts valid state");
     net::onGameUpdate(ram.data(), &upd, nullptr);
@@ -646,16 +662,101 @@ static void testShowRelicAndObject()
     check(near(lastRelicFxX, 1.0f) && near(lastRelicFxY, 2.0f) && near(lastRelicFxZ, 15.0f),
           "D: relic particle sits above the relic position");
     check(near(lastRelicFxScale, 1.0f), "D: lying relic uses full scale");
+    check(lastRelicFxArgsOk, "D: relic particle call has identity matrix, zero args and aligned stack");
     check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: repeated showRelic keeps state");
     net::onGameUpdate(ram.data(), &upd, nullptr);
     check(priorRelicFxCreates == 1 && priorRelicFxKills == 0, "D: unchanged relic does not recreate its particle");
+    for (int i = 0; i < 11; ++i)
+        net::onRuleStep(ram.data(), GAME);
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(priorRelicFxCreates == 1 && priorRelicFxKills == 0, "D: relic particle refreshes only after 12 steps");
+    net::onRuleStep(ram.data(), GAME);
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(priorRelicFxCreates == 2 && priorRelicFxKills == 1, "D: relic particle refreshes after 12 steps");
     check(net::showRelic(3, 1, 1, 2, 3, 0.0f), "D: appearing relic accepted");
     net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(priorRelicFxCreates == 2 && priorRelicFxKills == 1, "D: state change replaces the relic particle");
+    check(priorRelicFxCreates == 3 && priorRelicFxKills == 2, "D: state change replaces the relic particle");
     check(near(lastRelicFxScale, 0.35f), "D: appearing relic starts small");
-    check(net::showRelic(3, 5, 1, 2, 3, 0.5f), "D: showRelic accepts hidden state");
+    check(net::showRelic(3, 3, 1, 2, 3, 0.0f), "D: leaving relic accepted");
     net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(priorRelicFxKills == 2, "D: away state kills the relic particle");
+    const float expectedLeaving = ((net::ruleStep() / 8u) & 1u) != 0u ? 0.90f : 0.55f;
+    check(near(lastRelicFxScale, expectedLeaving), "D: leaving relic pulses");
+    check(net::showRelic(3, 4, 1, 2, 3, 0.5f), "D: vanishing relic accepted");
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(near(lastRelicFxScale, 0.575f), "D: vanishing relic shrinks with part");
+    check(net::showRelic(3, 7, 1, 2, 3, 0.5f), "D: flying relic accepted");
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(near(lastRelicFxScale, 0.70f), "D: flying relic grows with part");
+    // Multiple relics draw independently; hiding one keeps the other.
+    check(net::showRelic(3, 2, 1, 2, 3, 0.5f) && net::showRelic(4, 2, 5, 0, 0, 0.0f), "D: two relics accepted");
+    int createsBefore = priorRelicFxCreates, killsBefore = priorRelicFxKills;
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(priorRelicFxCreates == createsBefore + 2 && priorRelicFxKills == killsBefore + 1,
+          "D: two relics create their particles");
+    check(net::showRelic(3, 5, 1, 2, 3, 0.5f), "D: hide first relic");
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(priorRelicFxKills == killsBefore + 2 && priorRelicFxCreates == createsBefore + 2,
+          "D: hiding one relic keeps the other particle");
+    check(net::showRelic(4, 5, 5, 0, 0, 0.0f), "D: hide second relic");
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    // A slot that is no longer called hides after the stale window.
+    check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: stale relic accepted");
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    createsBefore = priorRelicFxCreates;
+    killsBefore = priorRelicFxKills;
+    for (int i = 0; i < 31; ++i)
+        net::onRuleStep(ram.data(), GAME);
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(priorRelicFxCreates == createsBefore && priorRelicFxKills == killsBefore + 1,
+          "D: stale relic hides after 30 steps");
+    // endMatch and startMatch hide the old particle; the next frame kills it.
+    check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: endMatch relic accepted");
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    createsBefore = priorRelicFxCreates;
+    killsBefore = priorRelicFxKills;
+    net::endMatch();
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(priorRelicFxCreates == createsBefore && priorRelicFxKills == killsBefore + 1,
+          "D: endMatch kills the relic particle on the next update");
+    begin(1, kinds);
+    check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: startMatch relic accepted");
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    createsBefore = priorRelicFxCreates;
+    killsBefore = priorRelicFxKills;
+    net::MatchCar cars[8];
+    cars[0] = net::MatchCar{true, 0x20u, net::Owner::Other};
+    check(net::startMatch(cars, 0, "SUBURB", "deathmatch"), "D: startMatch again");
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(priorRelicFxCreates == createsBefore && priorRelicFxKills == killsBefore + 1,
+          "D: startMatch kills the old relic particle on the next update");
+    // A level load resets the particle system; drop the old handle without killing an unrelated effect.
+    begin(1, kinds);
+    check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: level load relic accepted");
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    createsBefore = priorRelicFxCreates;
+    killsBefore = priorRelicFxKills;
+    R5900Context load = baseCtx();
+    SET_GPR_U32(&load, 4, GAME);
+    callHook(0x12f258u, load);
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(priorRelicFxCreates == createsBefore && priorRelicFxKills == killsBefore,
+          "D: level load drops the old relic handle without killing");
+    // Handle 0 cannot be killed by particleKillFx; drop it and create the next handle normally.
+    begin(1, kinds);
+    forceZeroRelicFx = true;
+    check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: zero-handle relic accepted");
+    createsBefore = priorRelicFxCreates;
+    killsBefore = priorRelicFxKills;
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(priorRelicFxCreates == createsBefore + 1 && priorRelicFxKills == killsBefore,
+          "D: zero-handle particle is created");
+    check(net::showRelic(3, 5, 1, 2, 3, 0.5f), "D: zero-handle relic hidden");
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(priorRelicFxKills == killsBefore, "D: handle 0 is dropped without a kill call");
+    check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: zero-handle relic shown again");
+    net::onGameUpdate(ram.data(), &upd, nullptr);
+    check(priorRelicFxCreates == createsBefore + 2 && priorRelicFxKills == killsBefore,
+          "D: next relic particle uses a killable handle");
     check(!net::showRelic(-1, 2, 0, 0, 0, 0), "D: showRelic rejects relic -1");
     // Object table at 0x426720: entries of type 8 (word +0 == 8), health at +4.
     uint32_t interactive = 0x00490000u;
