@@ -23,9 +23,9 @@ start as computer cars). The game loads eight real `Vehicle` records with their 
   no camera, no HUD and no pad. Their `playerIndex` (+0x20b4) and `viewIndex` (+0x20c0) are 3 (the game's arrays have
   4 slots; slot 3 has no local player) and `hasCamera` (+0x20bc) is 0. All seven use one shared zeroed 0x7e4-byte
   controller record at `game + 0x1411e4` (the unused `combos[1]`; `combos[0]` is the local player's) as their
-  controller field (+0x2000), with pad port -1 (+0x7b4); their `+0x2004` (AI record pointer) is 0. The combo and
-  frozen-pad handlers are skipped for them, and `AddMessage` calls with view 3 and `playUniversalYouDidGoodSound`
-  calls for slot 3 or a remote car are dropped;
+  controller field (+0x2000), with pad port -1 (+0x7b4); their `+0x2004` (AI record pointer) and `+0x2008` (driver
+  record pointer) are 0. The combo and frozen-pad handlers are skipped for them, and `AddMessage` calls with view 3
+  and `playUniversalYouDidGoodSound` calls for slot 3 or a remote car are dropped;
 - they are removed from the AI list (`aiVehicles`, `aiCarCount`, `aiListCount`), and their interactive ids
   (`game + 0x1b3de8 + 4 * slot`, from `+0x20b0`) stay in the game's interactive table;
 - the seven AI records at `game + 0x142990` (7 x 0x620) and the driver records at `game + 0x1466d0` stay whole;
@@ -454,19 +454,23 @@ bool showRelic(int relic, int state, float x, float y, float z, float part);
   `addCar` brings a loaded slot back only when `kind` equals the kind the slot was loaded with (`+0x20a8`); another
   kind returns false before anything changes (A3). It restores the entry mapping, kind, state and owner, and puts
   the interactive id (`game + 0x1b3de8 + 4 * slot`, from `+0x20b0`) back for every owner (A2), not only bots. A
-  bot owner (MyBot or HostBot) keeps the game's driver state 2, gets back its saved driver record (+0x2000) and
-  AI record (+0x2004), its saved player index, camera and view, and goes back into the AI list/count; a remote or
-  local owner gets the shared idle controller record (or its loaded combo/player role for Mine) and leaves the AI
-  list; switching MyBot <-> HostBot in a running match keeps state 2. `setCarOwner` handles the same
-  bot/remote transitions and clears `g_remote` for MyBot/HostBot (B2). `addCar` returns false for an entry that
-  was empty at level load (no loaded vehicle record / model; see the limit below).
-- **Roles at load (A4):** `initPlayers` saves `+0x2000`, `+0x2004`, `+0x20b4`, `+0x20bc` and `+0x20c0` of every
-  loaded car (state 1 or 2) before changing anything, and keeps all seven AI records at `game + 0x142990`
-  (7 x 0x620) untouched. The driver records at `game + 0x1466d0` (stride 0x2c0) are used by the AI cars. The
-  remaining readers of a controller record for a car whose inputs and combos are skipped only read
-  `Combo::padPort` (+0x7b4) and are inert when it is negative; nothing in the record differs between cars, so one
-  shared zeroed 0x7e4-byte record is enough (at `game + 0x140a00 + 0x7e4`, `combos[1]`, with pad port -1). All
-  remote cars point their controller field there and have AI pointer 0 (A4 finding).
+  bot owner (MyBot or HostBot) keeps the game's driver state 2, gets back its saved controller field (+0x2000, 0
+  for an AI-loaded car), AI record (+0x2004), driver record (+0x2008), saved player index, camera and view, and
+  goes back into the AI list/count; a remote or local owner gets the shared idle controller record (or its loaded
+  combo/player role for Mine), has AI record (+0x2004) and driver record (+0x2008) 0, and leaves the AI list;
+  switching MyBot <-> HostBot in a running match keeps state 2. `setCarOwner` handles the same bot/remote
+  transitions and clears `g_remote` for MyBot/HostBot (B2). `addCar` returns false for an entry that was empty at
+  level load (no loaded vehicle record / model; see the limit below).
+- **Roles at load (A4):** the game's own loaders set the role fields: `SetPlayerCar` leaves `+0x2000` = `combos[0]`
+  (`game + 0x140a00 + player * 0x7e4`) and `+0x2004`/`+0x2008` = 0; `SetAICar` leaves `+0x2000` = 0, `+0x2004` =
+  the AI record (`game + 0x142990 + player * 0x620`, 7 x 0x620, never written) and `+0x2008` = the driver record
+  (`game + 0x1466d0 + player * 0x2c0`, 7 x 0x2c0, never written). `initPlayers` saves `+0x2000`, `+0x2004`,
+  `+0x2008`, `+0x20b4`, `+0x20bc` and `+0x20c0` of every loaded car (state 1 or 2) after the original
+  `InitPlayers` bound the cars, before we change their roles; bots get all of them back (so a slot changing
+  bot -> player -> bot works). The remaining readers of a controller record (+0x2000) for a car whose inputs and
+  combos are skipped only read `Combo::padPort` (+0x7b4) and are inert when it is negative; nothing in the record
+  differs between cars, so one shared zeroed 0x7e4-byte record is enough (at `game + 0x140a00 + 0x7e4`,
+  `combos[1]`, with pad port -1). All remote cars point their controller field there (A4 finding).
 - `showRelic` stores the called state/position/part for all 12 relics and draws a particle marker (kind 0x46, 20
   units above the relic, 12 for state 2 lying). The marker refreshes every 12 rule steps and on a state change;
   its scale follows state and part (appearing 0.35..1.0, lying 1.0, leaving pulses 0.55/0.90, vanishes
@@ -517,13 +521,14 @@ compiled in) and a full CMake build of `tmb.exe` and `tmb-headless.exe`; `net/br
 with `TMB_NET_HOOKS 2`.
 
 - **A1:** the D6 refusal in `weaponsCreateWeaponOverride` now sets `pc = ra` (31). The test checks `pc == ra` for
-  every hook that can skip its original, including the D6 branch and the pickup refusals; the `detonateWeaponOverride`
-  returns are inside a lambda and are fine.
+  every hook that can skip its original, including the D6 branch, the pickup refusals, `dispatchHitOverride`'s
+  Warthog flame-miss skip and its Blitzkrieg direct-hit skip; the `detonateWeaponOverride` returns are inside a
+  lambda and are fine.
 - **A2/A3:** see `addCar` above; tests remove and add for Other, MyBot, HostBot and Mine, and refuse another kind
   before any change (active and removed slots).
 - **A4:** memory finding and role save/restore are described under `addCar`/Roles at load above. Tests check the
-  shared controller (pad port -1), all seven AI records whole, saved driver/AI record restoration on bot roles and
-  owner changes, and Mine's restored loaded role.
+  shared controller (pad port -1), all seven AI records whole, saved controller/AI/driver record restoration on bot
+  roles and owner changes, AI/driver fields cleared for non-bots, and Mine's restored loaded role.
 - **A5:** `aiUpdateInputs` (0x1014a0, hooked) copies the 18 input bytes from `setCarInputs` for a `HostBot` and
   skips the original; state 2, the AI record and the AI list place stay. MyBot still runs the game's AI; switching
   HostBot -> MyBot -> Other is tested.
@@ -577,7 +582,8 @@ memory block and stand-in originals for A1-A6, D, REVIEW_4 A1-A8, B1-B4 and C; t
 | Review 3 D showRelic particle visual (state/part scaling, 12-step refresh, hidden/killed states, stale/start/end cleanup, test) | `a932e1e` | No | Yes (hook test and build) |
 | Review 3 D audit fixes (drop relic particle handles on level load, ignore handle 0 which `particleKillFx` ignores, shared hide/reset helpers and named constants, expanded visual lifecycle tests, docs add preload limits) | `b53690d` | No | Yes (hook test and build) |
 | Review 4 A and B fixes and `TMB_NET_HOOKS 2` (D6 returns to ra, addCar interactive id/kind check, saved roles and shared idle controller, HostBot inputs, startMatch load and endMatch return, menu callback and swallowed ends, focus hook, setHold, Darkside second hit cause, tests) | `ef27e10` | No | Yes (hook test and build; bridge.cpp syntax-only with `TMB_NET_HOOKS 2`) |
-| Review 4 C (test match path test and Test match expected behavior, review 4 notes in NET_HOOKS.md) | `99edab0` | No | Yes (hook test and build) |
+| Review 4 C (Test match expected behavior and review 4 notes in NET_HOOKS.md; `testR4C` is in `ef27e10`) | `99edab0` | No | Yes (hook test and build) |
+| Review 4 audit fixes (actual `#define TMB_NET_HOOKS 2`, real A4 layout +0x2000/+0x2004/+0x2008 with driver record restore, zero-view rtPauseRT, Warthog/Blitzkrieg dispatchHit skip tests) | `2b527be` | No | Yes (hook test and build; bridge.cpp syntax-only with `TMB_NET_HOOKS 2`, header defined check) |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
