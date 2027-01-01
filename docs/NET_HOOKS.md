@@ -194,7 +194,8 @@ void setAfterStepCallback(std::function<void(uint64_t step)> callback);
   +0x2144 and `angle` into the model angles, then restores the four. It passes target as argument 4 and 0 as the
   target point (argument 5), and sets the weapon speed afterwards. `target` is a car number or -1. It does not fire
   the shot callback or a `Shot` event; online it applies the same shot balance rules (damage 5 fire ball/kind 1
-  zoomie, special shot counters) as a normal shot. Warthog's online fireball uses the same path.
+  zoomie, special shot counters) as a normal shot. Warthog's online fireball is spawned through the same weapon
+  creation helper, with the shot callback and `Shot` event.
 - `placeCar` runs `Vehicle::vehicleInit`, then `vehicleSetToPosition` at z + 5, then the rest of the game's
   `gameGetStartPoint` placement: `collisInitFirstFrame`, test positions +0x260 (z + 2) and +0x270 (z + 5),
   `playerPos`, zero speeds/vectors, matrices from the model, reparented cs and the camera reset when the car has a
@@ -247,8 +248,12 @@ All of these run only when `tmb::rules::online()` is true; offline modes keep re
   `UpdateSpecial` runs). The aimed flame hit (damage 1) succeeds on one in two checks; on a miss the dispatch and
   the follow-up `SetCarOnFire` are both skipped. A cone sweep after `UpdateSpecial` gives each live non-Warthog car
   in an 18 degree heading and pitch cone within 350 one in four checks for 1 damage and fire (Defiance still
-  blocks the fire). A fireball (weapon 0x1F) is made every 40 steps; its target is looked up at that moment with
-  a 16 degree `GetLockOn`, so the flame's own 10 degree target search is unchanged.
+  blocks the fire). The cone sweep also tests line of sight from Warthog to the car with `hdLosCsTest` (own car
+  ignored; hitting the target car counts as clear) and skips a car behind a wall or another car. A fireball
+  (weapon 0x1F) waits 30 steps without a flame hit and then 40 steps after each shot; any car in the flame cone
+  pauses the timer that step. Each running step looks the target up again with a 16 degree `GetLockOn`, and the
+  fireball goes through the shot callback and `Shot` event, so the flame's own 10 degree target search is
+  unchanged.
 - **Minion:** length 240 steps, first fireball delay rolled in 20..65 steps, and the flame also runs without a
   target: a fake aim CS 200 ahead along the car's forward axis is seeded before `FireSpecial` (and in
   `UpdateSpecial` if still empty), so the original sets `specialPhase = 1`; a real target overwrites it.
@@ -272,7 +277,7 @@ All of these run only when `tmb::rules::online()` is true; offline modes keep re
   `GetClosestCar`; distances use `mathfManhattan` (shooter `+0x1D0` to target model position in `GetLockOn`,
   given point to target `+0x1D0` in `GetClosestCar`). Relic Buster sees through Evade in both functions and
   Assassin in `GetLockOn` only. Crazy 8's cone is 55; Mr. Grimm's scythe looked up at weapon creation time uses
-  a 13 degree `GetLockOn`; Warthog's fireball uses 16 degrees when it is made. Outlaw's 900 limit is applied in both
+  a 13 degree `GetLockOn`; Warthog's fireball uses 16 degrees every step its timer runs. Outlaw's 900 limit is applied in both
   target functions when the selected weapon slot is 1 (his special; cone 180 comes from the rules switch). The
   upward rule matches TMBO: selected weapon slot 5 (the satellite) on any car, or slot 1 on Roadkill and Sweet
   Tooth. Cars outside the original sideways cone or more than 20 degrees above are pre-hidden with the same state
@@ -332,6 +337,7 @@ game, the launcher and the emulators.
 | Review 2 A1, B1-B6, C and section 4 second pass | `0e5c37b` | No | Yes |
 | Required gaps and exact lock-on (Warthog 350, Minion forward flame, Blitzkrieg 200, rock slope 55, Evade/Assassin, Outlaw 900, upward cone) | `53f8271` | No | Yes |
 | Section 4 bug fixes (Roadkill rules without specialActive, Warthog 1-in-2/1-in-4 and fireball lock-on 16, Minion flame start, Crazy 8 machine gun excluded, Outlaw slot 1 check, satellite upward rule, Mr. Grimm scythe lock-on 13) | `a814ad5` | No | Yes |
+| Section 4 audit fixes (Warthog fireball 30/40 timing, pause on flame hit, per-step 16 degree lock, Shot callback/event; cone sweep line of sight) | `3ed3cf9` | No | Yes |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
@@ -349,3 +355,7 @@ Section 4 bug fix commit: `a814ad5` (Roadkill rules no longer wait for `specialA
 two with fire skipped on a miss, cone sweep is one in four, fireball lock-on 16 is looked up when fired; Minion
 fake aim is seeded before `FireSpecial` at 200; Crazy 8 shock hook skips machine gun damage; Outlaw 900 and upward
 lock-on use the selected weapon slot as TMBO does; Mr. Grimm's scythe gets a 13 degree lock-on).
+
+Section 4 audit fix commit: `3ed3cf9` (Warthog's fireball timer waits 30 steps then 40, pauses while a car is in
+the flame, refreshes the 16 degree lock each elapsed step and emits the Shot callback/event; the cone sweep tests
+line of sight with `hdLosCsTest`, counting only a hit on the target car as clear).
