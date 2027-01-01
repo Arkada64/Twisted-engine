@@ -221,45 +221,54 @@ namespace
         return code;
     }
 
-    // Match input capture (REVIEW_6 part 3): the player 1 pad without the captured devices, START kept for the menu.
+    // Match input capture (REVIEW_6 part 3): the player 1 pad without the captured devices, START kept for the menu
+    // from the gamepad / mouse (the keyboard's Enter opens the chat while match input is open).
     void matchPadFilter(int player, bozo::libs::PadInputState &state, void *)
     {
         if (player != 0)
             return;
+        const bool matchOpen = tmb::net::matchInputOpen();
         const bool capturePad = tmb::net::matchCapturePad();
         const bool captureKeyboard = tmb::net::matchCaptureKeyboard();
-        if (!capturePad && !captureKeyboard)
+        if (!matchOpen && !capturePad && !captureKeyboard)
             return;
         const PagePadConfig cfg = pagePadConfig();
         const bool connected = state.connected;
-        const uint16_t start = static_cast<uint16_t>(state.buttons & bozo::libs::kPadStart);
         int keyCount = 0;
-        const bool *keys = captureKeyboard ? nullptr : SDL_GetKeyboardState(&keyCount);
-        bozo::app::input::Devices devices;
-        devices.keys = keys;
-        devices.keyCount = keys ? keyCount : 0;
-        devices.mouseButtons = SDL_GetMouseState(nullptr, nullptr);
-        SDL_Gamepad *gamepad = nullptr;
-        if (!capturePad)
+        const bool *keys = SDL_GetKeyboardState(&keyCount);
+        SDL_JoystickID id = 0;
+        if (cfg.chosen >= 0 && cfg.chosen < 4)
+            id = g_pagePadPlaces[cfg.chosen];
+        if (id == 0)
         {
-            SDL_JoystickID id = 0;
-            if (cfg.chosen >= 0 && cfg.chosen < 4)
-                id = g_pagePadPlaces[cfg.chosen];
-            if (id == 0)
-            {
-                for (const SDL_JoystickID place : g_pagePadPlaces)
-                    if (place != 0)
-                    {
-                        id = place;
-                        break;
-                    }
-            }
-            if (id != 0)
-                gamepad = SDL_GetGamepadFromID(id);
+            for (const SDL_JoystickID place : g_pagePadPlaces)
+                if (place != 0)
+                {
+                    id = place;
+                    break;
+                }
         }
-        bozo::libs::PadInputState filtered = bozo::app::input::padState(0, devices, gamepad);
-        filtered.connected = connected;
-        filtered.buttons = static_cast<uint16_t>((filtered.buttons & ~bozo::libs::kPadStart) | start);
+        SDL_Gamepad *gamepad = id != 0 ? SDL_GetGamepadFromID(id) : nullptr;
+        const auto build = [&](const bool *keyState, int count, SDL_Gamepad *pad) {
+            bozo::app::input::Devices devices;
+            devices.keys = keyState;
+            devices.keyCount = keyState ? count : 0;
+            devices.mouseButtons = SDL_GetMouseState(nullptr, nullptr);
+            bozo::libs::PadInputState out = bozo::app::input::padState(0, devices, pad);
+            out.connected = connected;
+            return out;
+        };
+        const bozo::libs::PadInputState withoutKeyboard = build(nullptr, 0, gamepad);
+        const uint16_t menuStart = static_cast<uint16_t>(withoutKeyboard.buttons & bozo::libs::kPadStart);
+        if (!capturePad && !captureKeyboard)
+        {
+            state.buttons = static_cast<uint16_t>((state.buttons & ~bozo::libs::kPadStart) | menuStart);
+            return;
+        }
+        const bool *keptKeys = captureKeyboard ? nullptr : keys;
+        SDL_Gamepad *keptGamepad = capturePad ? nullptr : gamepad;
+        bozo::libs::PadInputState filtered = build(keptKeys, keyCount, keptGamepad);
+        filtered.buttons = static_cast<uint16_t>((filtered.buttons & ~bozo::libs::kPadStart) | menuStart);
         state = filtered;
     }
 

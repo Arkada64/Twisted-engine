@@ -924,6 +924,10 @@ int main()
         self.assertIn("matchText(U't')", window)
         self.assertIn("addPadFilter(matchPadFilter", window)
         self.assertIn("SDL_GetGamepadFromID", window)
+        self.assertIn("menuStart", window)
+        twod = (ROOT / "runtime" / "tmb_2d.cpp").read_text(encoding="utf-8")
+        self.assertIn("tmb::net::onFrameDraw(rdram, ctx, runtime)", twod)
+        self.assertIn("dialogFrame", twod)
 
 
 if __name__ == "__main__":

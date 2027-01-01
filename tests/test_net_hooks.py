@@ -115,35 +115,45 @@ static void H16(uint32_t a, uint16_t v) { std::memcpy(ram.data() + (a & 0x1fffff
 
 struct OverlayFontCall
 {
-    uint32_t r = 0, g = 0, b = 0;
+    uint32_t r = 0, g = 0, b = 0, a = 0;
     int32_t width = 0, height = 0, x = 0, y = 0;
     std::string text;
 };
 static std::vector<OverlayFontCall> overlayCalls;
 static uint32_t ovR = 0, ovG = 0, ovB = 0;
 static int32_t ovW = 0, ovH = 0, ovX = 0, ovY = 0;
+static uint8_t lastFontAlpha = 0x80;
 static bool overlayAnchorOn = false;
 namespace tmb::twod
 {
     void setOverlayText(bool on) { overlayAnchorOn = on; }
 }
-void fontSetColor__Fiiii_0x1c4258(uint8_t *, R5900Context *c, Runtime *)
+void fontSetColor__Fiiii_0x1c4258(uint8_t *rdram, R5900Context *c, Runtime *)
 {
+    check(c->r[4] == 1u, "R6: overlay uses HUD message font 1");
     ovR = c->r[5]; ovG = c->r[6]; ovB = c->r[7];
+    rdram[(0x504540u + 32u * c->r[4] + 0x1bu) & 0x1ffffffu] = 0x80; // fontSetColor fixes alpha to 0x80
+}
+void fontSetColorGifTag__Fi_0x1c4118(uint8_t *rdram, R5900Context *c, Runtime *)
+{
+    lastFontAlpha = rdram[(0x504540u + 32u * c->r[4] + 0x1bu) & 0x1ffffffu];
 }
 void fontSetCharSizesInSubPixels__Fiiiii_0x1c4700(uint8_t *, R5900Context *c, Runtime *)
 {
+    check(c->r[4] == 1u, "R6: overlay sizes font 1");
     ovW = static_cast<int32_t>(c->r[5]); ovH = static_cast<int32_t>(c->r[6]);
-    check(static_cast<int32_t>(c->r[7]) == -48 && static_cast<int32_t>(c->r[8]) == 48, "R6: overlay font spacing");
+    check(static_cast<int32_t>(c->r[7]) == 16 && static_cast<int32_t>(c->r[8]) == 16, "R6: overlay HUD message spacing");
 }
 void fontSetCursorAtSubPixel__Fiii_0x1c47b8(uint8_t *, R5900Context *c, Runtime *)
 {
+    check(c->r[4] == 1u, "R6: overlay cursor font 1");
     ovX = static_cast<int32_t>(c->r[5]); ovY = static_cast<int32_t>(c->r[6]);
 }
 void fontSpritePrint__FiPc_0x1c47d8(uint8_t *rdram, R5900Context *c, Runtime *)
 {
+    check(c->r[4] == 1u, "R6: overlay print font 1");
     const char *p = reinterpret_cast<const char *>(rdram + (c->r[5] & 0x1ffffffu));
-    overlayCalls.push_back(OverlayFontCall{ovR, ovG, ovB, ovW, ovH, ovX, ovY, std::string(p)});
+    overlayCalls.push_back(OverlayFontCall{ovR, ovG, ovB, lastFontAlpha, ovW, ovH, ovX, ovY, std::string(p)});
 }
 
 // Stand-ins for the originals. They are put in the registry before install() so tmb::net keeps them as prior.
@@ -1621,8 +1631,10 @@ static void testR6()
 {
     overlayCalls.clear();
     overlayAnchorOn = false;
+    lastFontAlpha = 0x80;
     uint32_t kinds[1] = {0x20u};
     begin(1, kinds);
+    ram[(0x504540u + 32u + 0x1bu) & 0x1ffffffu] = 0x80;
     SW(0x4fad28u, SHELL);
     SW(SHELL + 0x1a360u, 1u);
     SW(SHELL + 0x1a364u, 0u);
@@ -1657,15 +1669,19 @@ static void testR6()
     net::onFrameDraw(ram.data(), &frame, nullptr);
     check(overlayCount == 1 && overlayCalls.size() == 64, "R6: overlay draws at most 64 texts");
     check(overlayAnchorOn == false, "R6: overlay anchor is turned off after the frame");
+    check(lastFontAlpha == 0x80 && B(0x504540u + 32u + 0x1bu) == 0x80,
+          "R6: overlay restores the HUD font record and colour tag");
     if (overlayCalls.size() == 64)
     {
         const OverlayFontCall &a = overlayCalls[0];
-        check(a.text == "AB" && a.r == 0x11u && a.g == 0x22u && a.b == 0x33u, "R6: overlay text is sanitised and colour is RGB");
-        check(a.width == 192 && a.height == 208, "R6: overlay size 1 is the HUD font size");
+        check(a.text == "AB" && a.r == 0x11u && a.g == 0x22u && a.b == 0x33u && a.a == 0x44u,
+              "R6: overlay text is sanitised and colour is RRGGBBAA");
+        check(a.width == 153 && a.height == 96, "R6: overlay size 1 is the HUD message size");
         check(a.x == 1704 && a.y == 0, "R6: overlay left text in the middle 4:3 part of a wide view");
         const OverlayFontCall &b = overlayCalls[1];
-        check(b.text == "AB" && b.r == 0xAAu && b.g == 0xBBu && b.b == 0xCCu, "R6: overlay second colour");
-        check(b.x == 6656 && b.y == 1792, "R6: overlay middle text at 320 x 240");
+        check(b.text == "AB" && b.r == 0xAAu && b.g == 0xBBu && b.b == 0xCCu && b.a == 0xDDu,
+              "R6: overlay second colour");
+        check(b.x == 6663 && b.y == 1792, "R6: overlay middle text at 320 x 240");
         check(overlayCalls[2].text.size() == 80, "R6: overlay text is cut to 80 characters");
     }
     // The overlay is drawn while held too.
@@ -1806,7 +1822,8 @@ class NetHookTests(unittest.TestCase):
                 + "".join(f"void {name}(uint8_t *, R5900Context *, Runtime *);\n" for name in names),
                 encoding="utf-8")
             harness_defined = {"DetonateWeapon__7WeaponsP6Weaponf_0x1b9b68",
-                               "fontSetColor__Fiiii_0x1c4258", "fontSetCharSizesInSubPixels__Fiiiii_0x1c4700",
+                               "fontSetColor__Fiiii_0x1c4258", "fontSetColorGifTag__Fi_0x1c4118",
+                               "fontSetCharSizesInSubPixels__Fiiiii_0x1c4700",
                                "fontSetCursorAtSubPixel__Fiii_0x1c47b8", "fontSpritePrint__FiPc_0x1c47d8"}
             (tmp / "stub_funcs.cpp").write_text(
                 "#include \"tmb_port.h\"\n"

@@ -3600,11 +3600,15 @@ namespace tmb::net
             }
         }
 
-        constexpr uint32_t kOverlayFontSetColor = 0x001c4258u, kOverlayFontSetSizes = 0x001c4700u,
-                           kOverlayFontSetCursor = 0x001c47b8u, kOverlayFontPrint = 0x001c47d8u;
+        constexpr uint32_t kOverlayFont = 1u; // the HUD messages' font (Hud::UpdateMessage normal paths)
+        constexpr uint32_t kOverlayFontInfo = 0x00504540u; // fontInfo records, 32 bytes each
+        constexpr uint32_t kOverlayFontSetColor = 0x001c4258u, kOverlayFontSetColorGifTag = 0x001c4118u,
+                           kOverlayFontSetSizes = 0x001c4700u, kOverlayFontSetCursor = 0x001c47b8u,
+                           kOverlayFontPrint = 0x001c47d8u;
         constexpr uint32_t kOverlayGpCurView = 0xffffcdd8u; // gp - 0x3228
         constexpr uint32_t kOverlayViews = 0x004dfcd0u;
         constexpr size_t kOverlayMaxTexts = 64u, kOverlayMaxChars = 80u;
+        constexpr int32_t kOverlayGpFontOffsets[] = {-0x3034, -0x3630, -0x303c, -0x3038, -0x3030, -0x302c};
 
         // Same font characters as the pages: space, 0x21..0x60 and a-z; everything else is dropped.
         std::string overlayFontChars(const std::string &raw)
@@ -3619,7 +3623,11 @@ namespace tmb::net
             }
             return out;
         }
-        int32_t overlayFontWidth(float k) { return static_cast<int32_t>(12.0f * k * 16.0f + 0.5f); }
+        // HUD message size: font 1 default, size 12 and spacing 1: char width 12 * 64 / 5 = 153, height 12 * 8 = 96,
+        // advance 153 + 16 = 169 sub-pixels. Other sizes scale these.
+        int32_t overlayFontWidth(float k) { return static_cast<int32_t>(153.0f * k + 0.5f); }
+        int32_t overlayFontHeight(float k) { return static_cast<int32_t>(96.0f * k + 0.5f); }
+        int32_t overlayFontSpacing(float k) { return static_cast<int32_t>(16.0f * k + 0.5f); }
         uint16_t overlayHalf(const uint8_t *rdram, uint32_t address)
         {
             uint16_t value;
@@ -3657,22 +3665,26 @@ namespace tmb::net
                 *tmb::blocks::guestAt(rdram, text + n, 1) = 0;
                 return text;
             }
-            void color(uint32_t r, uint32_t g, uint32_t b)
+            void color(uint32_t r, uint32_t g, uint32_t b, uint32_t a)
             {
-                call(&fontSetColor__Fiiii_0x1c4258, kOverlayFontSetColor, {0u, r, g, b});
+                call(&fontSetColor__Fiiii_0x1c4258, kOverlayFontSetColor, {kOverlayFont, r, g, b});
+                // fontSetColor fixes alpha to 0x80; put the requested alpha into the record and rebuild its GIF colour.
+                *tmb::blocks::guestAt(rdram, kOverlayFontInfo + kOverlayFont * 0x20u + 0x1bu, 1) = static_cast<uint8_t>(a);
+                call(&fontSetColorGifTag__Fi_0x1c4118, kOverlayFontSetColorGifTag, {kOverlayFont});
             }
             void sizes(float k)
             {
+                const uint32_t width = static_cast<uint32_t>(overlayFontWidth(k));
+                const uint32_t height = static_cast<uint32_t>(overlayFontHeight(k));
+                const uint32_t spacing = static_cast<uint32_t>(overlayFontSpacing(k));
                 call(&fontSetCharSizesInSubPixels__Fiiiii_0x1c4700, kOverlayFontSetSizes,
-                     {0u, static_cast<uint32_t>(overlayFontWidth(k)),
-                      static_cast<uint32_t>(static_cast<int32_t>(13.0f * k * 16.0f + 0.5f)),
-                      static_cast<uint32_t>(-48), 48u});
+                     {kOverlayFont, width, height, spacing, spacing});
             }
             void printAt(int32_t x, int32_t y, const std::string &s)
             {
                 call(&fontSetCursorAtSubPixel__Fiii_0x1c47b8, kOverlayFontSetCursor,
-                     {0u, static_cast<uint32_t>(x), static_cast<uint32_t>(y)});
-                call(&fontSpritePrint__FiPc_0x1c47d8, kOverlayFontPrint, {0u, string(s)});
+                     {kOverlayFont, static_cast<uint32_t>(x), static_cast<uint32_t>(y)});
+                call(&fontSpritePrint__FiPc_0x1c47d8, kOverlayFontPrint, {kOverlayFont, string(s)});
             }
         };
     }
@@ -5803,6 +5815,15 @@ namespace tmb::net
             }
         }
         OverlayGuest guest(rdram, ctx, runtime);
+        uint8_t savedFont[0x20];
+        std::memcpy(savedFont, tmb::blocks::guestAt(rdram, kOverlayFontInfo + kOverlayFont * 0x20u, 0x20u), 0x20u);
+        uint32_t savedGp[6] = {};
+        const bool saveGp = gp != 0u;
+        if (saveGp)
+        {
+            for (size_t i = 0; i < 6u; ++i)
+                savedGp[i] = word(rdram, gp + static_cast<uint32_t>(kOverlayGpFontOffsets[i]));
+        }
         tmb::twod::setOverlayText(true);
         size_t drawn = 0;
         for (const OverlayText &entry : texts)
@@ -5822,8 +5843,9 @@ namespace tmb::net
             if (text.empty())
                 continue;
             const int32_t width = overlayFontWidth(size);
-            const int32_t advance = width - 48;
-            if (width <= 0 || advance <= 0)
+            const int32_t spacing = overlayFontSpacing(size);
+            const int32_t advance = width + spacing;
+            if (width <= 0 || spacing <= 0 || advance <= 0)
                 continue;
             const long long total = static_cast<long long>(text.size() - 1u) * advance + width;
             long long xSub = std::llround(static_cast<double>(entry.x) * 16.0) +
@@ -5842,10 +5864,22 @@ namespace tmb::net
                     return 2147483647;
                 return static_cast<int32_t>(v);
             };
-            guest.color((entry.color >> 24) & 0xFFu, (entry.color >> 16) & 0xFFu, (entry.color >> 8) & 0xFFu);
+            guest.color((entry.color >> 24) & 0xFFu, (entry.color >> 16) & 0xFFu, (entry.color >> 8) & 0xFFu,
+                        entry.color & 0xFFu);
             guest.sizes(size);
             guest.printAt(clampI32(xSub), clampI32(ySub), text);
             ++drawn;
+        }
+        if (drawn > 0u)
+        {
+            // Put the HUD font's record and the font packet state back as the game left them.
+            std::memcpy(tmb::blocks::guestAt(rdram, kOverlayFontInfo + kOverlayFont * 0x20u, 0x20u), savedFont, 0x20u);
+            guest.call(&fontSetColorGifTag__Fi_0x1c4118, kOverlayFontSetColorGifTag, {kOverlayFont});
+            if (saveGp)
+            {
+                for (size_t i = 0; i < 6u; ++i)
+                    setWord(rdram, gp + static_cast<uint32_t>(kOverlayGpFontOffsets[i]), savedGp[i]);
+            }
         }
         tmb::twod::setOverlayText(false);
     }

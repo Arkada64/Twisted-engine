@@ -64,6 +64,11 @@ namespace tmb::native
     bool menusDrawn();
 }
 
+namespace tmb::net
+{
+    void onFrameDraw(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+}
+
 namespace tmb::twod
 {
     void publish();
@@ -321,7 +326,10 @@ namespace tmb::twod
                 return;
             }
             const uint32_t gp = noteGp(getRegU32(ctx, 28));
-            dialogDim(rdram, getRegU32(ctx, 31) == kDialogFontReturn ? gp : 0u);
+            const bool dialogFrame = getRegU32(ctx, 31) == kDialogFontReturn;
+            dialogDim(rdram, dialogFrame ? gp : 0u);
+            if (dialogFrame)
+                tmb::net::onFrameDraw(rdram, ctx, runtime); // overlay text also on the pause / results dialogs
             g_rdram.store(rdram, std::memory_order_relaxed);
             g_gp.store(gp, std::memory_order_relaxed);
             ctx->pc = getRegU32(ctx, 31); // jr $ra
