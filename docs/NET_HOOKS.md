@@ -4,8 +4,11 @@ These functions connect our own online code (`net/`, built separately) to the ga
 `runtime/tmb_net_hooks.h` and implemented in `runtime/tmb_net_hooks.cpp`.
 
 The game has eight car slots (`TheGame::vehicles[8]`, numbers 0 to 7). Each car has its own position, speed, heading,
-health, inputs and state. Match rules run in fixed 1/60 second steps; drawing can run faster or slower and does not
-change the rules. `tmb::net::ruleStep()` is the number of fixed steps run so far.
+health, inputs and state. Online match rules run in fixed 1/60 second steps; drawing can run faster or slower and does
+not change the rules. The step clock rounds to the nearest step (half a step of slack), so a normal 60 Hz frame runs
+one step instead of alternating 0 and 2. Offline modes use the game's original update, unchanged.
+`tmb::net::ruleStep()` is the number of fixed steps run so far. `TMB_TRACE_STEPS=1` prints every 600 game updates how
+many frames ran 0, 1, 2 or 3+ steps.
 
 ## Test match
 

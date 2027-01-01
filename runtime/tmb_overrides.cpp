@@ -74,6 +74,7 @@ namespace tmb::rules
 {
     void install(tmb::Registry &runtime);
     void apply(uint8_t *rdram);
+    bool online();
 }
 
 namespace tmb::maps
@@ -686,7 +687,7 @@ namespace
         g_fieldCarry = std::clamp(g_fieldCarry - fields, -1.0, 1.0);
         // During a match the fixed 1/60 s rule steps advance the field count themselves (runSubstep); the drawn
         // frame's fields only drive menus and loading screens.
-        if (!(g_lastRuleStepClock >= 0.0 && hitchClock() - g_lastRuleStepClock < 0.2))
+        if (!(tmb::rules::online() && g_lastRuleStepClock >= 0.0 && hitchClock() - g_lastRuleStepClock < 0.2))
             *gpWord(rdram, gp, kFieldCountGpOffset) += fields;
         // TMB_TRACE_FRAMES=1: the game's fields per real second (the field rate when the game runs at its speed).
         if (g_traceFrames)
@@ -723,6 +724,28 @@ namespace
     int32_t g_maxSubsteps = 8; // most fixed steps caught up in one game frame
     double g_ruleAccumulator = 0.0;
     double g_lastRuleClock = -1.0;
+
+    // TMB_TRACE_STEPS=1: every 600 game updates, print how many frames ran 0, 1, 2 or 3+ fixed rule steps.
+    void traceFrameSteps(int32_t steps)
+    {
+        static const bool enabled = []
+        {
+            const char *value = std::getenv("TMB_TRACE_STEPS");
+            return value && *value && std::strcmp(value, "0") != 0;
+        }();
+        if (!enabled)
+            return;
+        static uint32_t counts[9] = {};
+        static uint32_t frames = 0;
+        ++counts[static_cast<size_t>(std::clamp(steps, 0, 8))];
+        if (++frames < 600u)
+            return;
+        const uint32_t many = counts[3] + counts[4] + counts[5] + counts[6] + counts[7] + counts[8];
+        std::fprintf(stderr, "[tmb:steps] last 600 frames: 0 steps=%u, 1 step=%u, 2 steps=%u, 3+ steps=%u\n",
+                     counts[0], counts[1], counts[2], many);
+        std::memset(counts, 0, sizeof(counts));
+        frames = 0;
+    }
 
     struct Substeps
     {
@@ -1007,6 +1030,16 @@ namespace
         if (s.steps == 0)
             g_vblanks.store(bozo::port::vblankCount(runtime), std::memory_order_relaxed);
         s.gp = getRegU32(ctx, 28);
+        if (!tmb::rules::online())
+        {
+            // Offline modes stay exactly as the game had them: one TheGame::Update per game frame with the
+            // engine's fields, no fixed-step wrapper.
+            g_lastRuleClock = -1.0;
+            g_ruleAccumulator = 0.0;
+            traceFrameSteps(1);
+            tmb::original(Update__7TheGame_0x12fe28, rdram, ctx, runtime);
+            return;
+        }
         int32_t steps = 1;
         if (bozo::port::realTime(runtime) && !bozo::det::enabled())
         {
@@ -1014,15 +1047,17 @@ namespace
             if (g_lastRuleClock < 0.0)
             {
                 g_lastRuleClock = now; // first frame: one step starts the match
+                g_ruleAccumulator = 0.0;
                 steps = 1;
             }
             else
             {
-                double elapsed = now - g_lastRuleClock;
+                const double elapsed = std::clamp(now - g_lastRuleClock, 0.0, 0.25);
                 g_lastRuleClock = now;
-                elapsed = std::clamp(elapsed, 0.0, 0.25);
                 g_ruleAccumulator += elapsed * static_cast<double>(kRuleRate);
-                steps = static_cast<int32_t>(std::floor(g_ruleAccumulator));
+                // Round to the nearest step (half-step tolerance): at a normal 60 Hz frame the answer is one
+                // step even when the two clocks differ slightly, instead of alternating 0 and 2.
+                steps = static_cast<int32_t>(std::floor(g_ruleAccumulator + 0.5));
                 if (steps > g_maxSubsteps)
                 {
                     steps = g_maxSubsteps;
@@ -1033,11 +1068,13 @@ namespace
                 if (steps <= 0)
                 {
                     // No 1/60 s rule step is due on this drawn frame.
+                    traceFrameSteps(0);
                     ctx->pc = getRegU32(ctx, 31);
                     return;
                 }
             }
         }
+        traceFrameSteps(steps);
         s.step = 0;
         s.steps = steps;
         s.totalFields = *gpGlobal(rdram, kFieldsLastFrameGpOffset);
