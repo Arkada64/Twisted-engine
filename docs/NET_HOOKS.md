@@ -106,7 +106,8 @@ callback is set, use `pollEvent` or `clearEvents`.
 
 - **Rules switch:** `tmb::rules::setOnline(bool)` selects TMBO's balance values (online/LAN) or retail's (offline).
   `tmb::rules::online()` reads it. Online match code must turn it on before the match loads and off when it ends.
-- **Maps:** when the rules switch is on, pickups, road points, start points and respawn times load from
-  `online/maps/<map>.json` and `online/maps/respawn_online.json`. Set `TMB_ONLINE_MAPS_DIR` to point at another folder.
+- **Maps:** when the rules switch is on, pickups, all road points, the places where cars may start and come back
+  (`starts`, indices into `start_points`) and respawn times load from `online/maps/<map>.json` and
+  `online/maps/respawn_online.json`. Set `TMB_ONLINE_MAPS_DIR` to point at another folder.
 - **Old lockstep online:** The Bozos' old lockstep code is not used by these hooks and is hidden from the MULTIPLAYER
   menu. Our online code never waits for another player's frame or input.

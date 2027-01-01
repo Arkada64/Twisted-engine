@@ -7,11 +7,13 @@
 // Pickups arrays (+0x21a0 min, +0x21e4 max, +0x2228 next = 0) for kinds 0..16. The 18th entry (kind 17, full health)
 // has no retail pickup kind and is left out.
 //
-// Road points and start points: AttractorPoints::attractInitAfterDbLoad (0x108bb0) gets the map's points written into
-// the AttractorPoints play system (+0x155290) before the original counts them. Stray points (width byte 0 or links to
-// missing points, e.g. MINICITY) are dropped and the links renumbered. The start table holds the map's `starts`
-// (PRISON's boat starts are already left out of the JSON). attractGetStartPoint (0x109430) is overridden online for
-// the play system to use the whole start table, because the retail PRISON special case would skip entries 0..3.
+// Road points and starts: AttractorPoints::attractInitAfterDbLoad (0x108bb0) gets all of the map's `start_points`
+// written into the AttractorPoints play system (+0x155290) before the original counts them; stray points (width byte
+// 0 or links to missing points, e.g. MINICITY) are dropped and the links renumbered. The game's start table (used
+// only for places where cars start and come back) holds ONLY the points named by the map's `starts` field; each
+// `starts` number is an index in `start_points`, and the other road points are kept for paths and directions. PRISON's
+// `starts` already leaves out the four boat points (starts_boat). attractGetStartPoint (0x109430) is overridden online
+// for the play system to use the whole start table, because the retail PRISON special case would skip entries 0..3.
 #include "tmb_online_maps.h"
 #include "tmb_native_blocks.h"
 #include "tmb_original.h"
@@ -28,6 +30,7 @@
 #include <initializer_list>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -549,13 +552,20 @@ namespace tmb::maps
             for (uint32_t k = 0; k < kAttractPointSize; ++k)
                 setByte(rdram, terminator + k, 0u);
 
+            // The start table is the spawn list only: map `starts` entries (indices in start_points), remapped
+            // from raw point indices to the compacted point table. An entry naming a missing or dropped point is
+            // skipped, as is a repeated entry (like the disc loader's duplicate removal). All other road points
+            // stay out of the start table so a car can only pick a start from `starts`.
             int entry = 0;
+            std::set<int> usedStarts;
             for (int rawStart : data.starts)
             {
                 if (entry >= 47)
                     break;
                 const auto it = rawIndex.find(rawStart);
                 if (it == rawIndex.end())
+                    continue;
+                if (!usedStarts.insert(it->second).second)
                     continue;
                 setU16(rdram, starts + 4u * static_cast<uint32_t>(entry), static_cast<uint16_t>(it->second));
                 setU16(rdram, starts + 4u * static_cast<uint32_t>(entry) + 2u, 0u);
@@ -587,19 +597,33 @@ namespace tmb::maps
                 return;
             }
             const int count = static_cast<int>(word(rdram, self + 0x24cu));
-            if (count <= 0)
+            const uint32_t starts = word(rdram, self + 4u);
+            if (count <= 0 || starts == 0u)
             {
-                SET_GPR_U32(ctx, 2, 0u);
+                SET_GPR_U32(ctx, 2, 0xffffffffu); // no start point (-1), same as the game with no starts
                 ctx->pc = getRegU32(ctx, 31);
                 return;
             }
-            Guest g(rdram, ctx, runtime);
-            g.call(&attractGetStartPointInRange__15AttractorPointsii_0x1095f0, kAttractInRange,
-                   {self, 0u, static_cast<uint32_t>(count - 1)});
-            const uint32_t picked = g.result();
-            const uint32_t starts = word(rdram, self + 4u);
+            uint32_t picked = 0u;
+            if (count > 1)
+            {
+                // The game's range picker treats low >= high as a different request (it picks a random point
+                // instead of a start entry), so only ask it when there is more than one start entry.
+                Guest g(rdram, ctx, runtime);
+                g.call(&attractGetStartPointInRange__15AttractorPointsii_0x1095f0, kAttractInRange,
+                       {self, 0u, static_cast<uint32_t>(count - 1)});
+                picked = g.result();
+                if (picked >= static_cast<uint32_t>(count))
+                    picked = 0u;
+            }
             const uint32_t entry = starts + 4u * picked;
             const int16_t point = getI16(rdram, entry);
+            if (point < 0) // terminator or empty entry: never place a car there
+            {
+                SET_GPR_U32(ctx, 2, 0xffffffffu);
+                ctx->pc = getRegU32(ctx, 31);
+                return;
+            }
             setU16(rdram, entry + 2u, 1u);
             SET_GPR_U32(ctx, 2, static_cast<uint32_t>(static_cast<int32_t>(point)));
             ctx->pc = getRegU32(ctx, 31);
