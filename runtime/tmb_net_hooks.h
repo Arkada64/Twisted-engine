@@ -4,6 +4,8 @@
 // callback set with setEventCallback(). The match rules advance in fixed 1/60 s steps.
 #pragma once
 
+#define TMB_NET_HOOKS 2
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -28,7 +30,8 @@ namespace tmb::net
         Shot,   // a weapon was created: car = shooter, other = target (-1 none), kind = weapon type, position = spawn point
         Damage, // a car lost health: car = victim, other = attacker (-1 none), value = damage taken
         Death,  // a car blew up: car = victim
-        Pickup  // a car took a pickup: car = car, kind = pickup kind (0..16), pickup = slot number (0..104), position
+        Pickup, // a car took a pickup: car = car, kind = pickup kind (0..16), pickup = slot number (0..104), position
+        RelicEffect // online relic change on another car: kind = relic, car = relic owner, other = affected car, value = amount
     };
 
     struct Event
@@ -47,6 +50,7 @@ namespace tmb::net
         float angle = 0.0f;       // Shot: heading (radians)
         float speed = 0.0f;       // Shot: speed (mph)
         uint32_t targetObject = 0; // Shot: target pointer (0 if none or a point shot)
+        int32_t tag = 0; // Shot: id written by the shot callback; kept with the weapon
         uint64_t step = 0; // fixed 1/60 s rule step when it happened
     };
 
@@ -65,7 +69,7 @@ namespace tmb::net
         uint16_t states = 0;                // 0x07 Crazy 8, 0x08 jump, 0x10 shield, 0x20 frozen, 0x40 invisible, 0x80, 0x100 Axel/Shadow special
         uint16_t weaponBits = 0;            // one bit per 9 weapon slots: any ammo
         uint8_t chosenWeapon = 0;           // +0x2140 launcherWeapon (retail's chosen weapon)
-        uint8_t flags = 0;                  // 01 special, 02 visible, 08 just died, 20 dead, 40 ignore buttons, 80 +0x218c
+        uint8_t flags = 0;                  // 01 special, 02 visible, 08 just died, 20 dead, 40 ignore buttons, 80 +0x23a0
         uint32_t ammo[9] = {};              // +0x22c4 weaponAmmo[9]
         uint32_t weaponLevel = 0;           // weaponVariant[chosenWeapon], 0 if out of range
         uint32_t specialActive = 0;         // +0x23bc
@@ -77,6 +81,54 @@ namespace tmb::net
     };
 
     void install(tmb::Registry &runtime);
+
+    // Match lifetime for net integration (MATCH.md). startMatch must be called before the level loads:
+    // cars[0..7] give kind (0 unused), owner and slot-used flag; mySlot is the local car (-1 watching);
+    // map is an online map name (empty for the disc map); mode is the game mode (0 for the normal match).
+    struct MatchCar
+    {
+        bool used = false;
+        uint32_t kind = 0u;
+        Owner owner = Owner::None;
+    };
+    bool startMatch(const MatchCar cars[8], int mine, const char *map, const char *mode);
+    void endMatch();
+
+    // Slots joining/leaving during a match (no explosion for removeCar).
+    bool removeCar(int car);
+    bool addCar(int car, uint32_t kind, Owner owner);
+
+    // One new volley stamp (+0x2504) and hit count 0 (+0x2508), for remote fireWeapon volleys.
+    bool startVolley(int car);
+
+    // Another player's special begins/ends (startSpecial sets up the special state without making weapons;
+    // fireWeapon supplies the weapons).
+    bool startSpecial(int car);
+    bool endSpecial(int car);
+
+    enum class Cause : uint8_t { Ordinary, Shock, Ram };
+    Cause damageCause(); // valid inside the damage callback
+    bool hurtCar(int car, int by, float damage); // final damage, no relics or callback; shield still blocks
+
+    struct RelicEffect
+    {
+        int relic = -1, from = -1, to = -1;
+        float amount = 0.0f;
+    };
+    void setRelicCallback(std::function<void(const RelicEffect &)> callback);
+
+    struct ShotChange
+    {
+        int car = -1, tag = 0, what = 0; // what: 1 dropped, 2 exploded
+        float x = 0.0f, y = 0.0f, z = 0.0f, angle = 0.0f;
+    };
+    void setShotChangeCallback(std::function<void(const ShotChange &)> callback);
+    bool changeShot(const ShotChange &change);
+
+    void setObjectCallback(std::function<void(int object)> callback);
+    bool breakObject(int object); // 0..1499, no callback for it
+
+    bool showRelic(int relic, int state, float x, float y, float z, float part);
 
     // Test match (TMB_TEST_MATCH=1): the shell match settings load one player and seven computer cars; after
     // InitPlayers cars 1..7 become remote player slots with their own models. Slot 0 is driven locally.
@@ -127,6 +179,7 @@ namespace tmb::net
     void setDeathCallback(std::function<bool(int car)> callback);
     void setPickupCallback(std::function<bool(int car, int pickup, int kind)> callback);
     void setShotCallback(std::function<bool(Event &shot)> callback);
+    // setRelicCallback: once set, Backlash, Relic Buster and Parasite are only reported (never applied here).
 
     // Actions (queued and carried out at the next game update, on the game thread).
     bool killCar(int car); // health 0 and the game's own blow-up on the next update
@@ -135,7 +188,7 @@ namespace tmb::net
     bool setPickupKind(int pickup, int kind); // 0..16, 17 full health: side table; ordinary kinds use ChangePickupType
     bool givePickup(int car, int kind); // give a pickup's contents directly (0..9, 17 full health)
     bool fireWeapon(int car, int weapon, int level, float fromX, float fromY, float fromZ, float angle, int target,
-                    float speed, int mode);
+                    float speed, int mode, int tag = 0);
     bool placeCar(int car, float x, float y, float z, float angle); // vehicleInit, then 5 units above the point, full start-point tail
     // State actions (queued like the others). They use the game's own effects/animations/sounds and do not change
     // energy; the synced car record carries the energy the owner spent.
