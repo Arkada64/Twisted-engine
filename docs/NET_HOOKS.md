@@ -110,7 +110,7 @@ Notes:
 Events are kept in order. Without a callback, the queue keeps the newest 256 events. `pollEvent` takes the oldest one.
 
 ```cpp
-enum class EventType : uint8_t { Shot, Damage, Death, Pickup };
+enum class EventType : uint8_t { Shot, Damage, Death, Pickup, RelicEffect };
 
 struct Event {
     EventType type;
@@ -126,6 +126,7 @@ struct Event {
     float angle;          // Shot: heading in radians
     float speed;          // Shot: speed (mph)
     uint32_t targetObject; // Shot: target pointer (0 if none or a point shot)
+    int32_t tag;           // Shot: id written by the shot callback, kept with the weapon
     uint64_t step;        // fixed 1/60 s rule step when it happened
 };
 
@@ -136,7 +137,7 @@ void clearEvents();
 
 | Event | When | Fields |
 |---|---|---|
-| `Shot` | `Weapons::CreateWeapon` made a weapon (after the record is filled) | `car` shooter, `other` target, `kind` weapon, `level`, `angle`, `speed`, `targetObject`, `mode`, `damage`, `x/y/z` position (from the model +0x10) |
+| `Shot` | `Weapons::CreateWeapon` made a weapon (after the record is filled) | `car` shooter, `other` target, `kind` weapon, `level`, `angle`, `speed`, `targetObject`, `mode`, `damage`, `tag`, `x/y/z` position (from the model +0x10) |
 | `Damage` | `Vehicle::vehicleTakeHit` lowered the car's health | `car` victim, `other` attacker, `value` health lost, `x/y/z` victim position |
 | `Death` | `Vehicle::vehicleBlowUpCar` runs | `car` victim, `x/y/z` victim position |
 | `Pickup` | `Pickups::TakeHit` took the pickup (its model is hidden) | `car` car, `kind` pickup kind, `pickup` slot 0..104, `x/y/z` pickup position |
@@ -179,7 +180,7 @@ bool showPickup(int pickup);           // 0..104: clear suppressed, show model a
 bool setPickupKind(int pickup, int kind); // 0..16, or 17 full health
 bool givePickup(int car, int kind);    // 0..9, or 17 full health; gives contents directly
 bool fireWeapon(int car, int weapon, int level, float fromX, float fromY, float fromZ, float angle,
-                int target, float speed, int mode);
+                int target, float speed, int mode, int tag = 0);
 bool placeCar(int car, float x, float y, float z, float angle);
 bool startShield(int car);
 bool freeze(int car);
@@ -192,10 +193,12 @@ void setAfterStepCallback(std::function<void(uint64_t step)> callback);
 - `fireWeapon` makes a game weapon with `Weapons::CreateWeapon` at the given point. Before the call it puts the
   point into the car's muzzle +0x2760, `level` into car +0x2238[weapon], `mode` (0 front, non-zero rear) into car
   +0x2144 and `angle` into the model angles, then restores the four. It passes target as argument 4 and 0 as the
-  target point (argument 5), and sets the weapon speed afterwards. `target` is a car number or -1. It does not fire
-  the shot callback or a `Shot` event; online it applies the same shot balance rules (damage 5 fire ball/kind 1
-  zoomie, special shot counters) as a normal shot. Warthog's online fireball is spawned through the same weapon
-  creation helper, with the shot callback and `Shot` event.
+  target point (argument 5), and sets the weapon speed afterwards. `target` is a car number or -1. `level` is
+  clamped to 0..15. It does not fire the shot callback or a `Shot` event; online it applies the same shot balance
+  rules (damage 5 fire ball/kind 1 zoomie, special shot counters) as a normal shot, and for Roadkill (weapon 0x11)
+  it takes `level` as the final damage instead of the local charge. The optional `tag` is kept with the weapon.
+  Warthog's online fireball is spawned through the same weapon creation helper, with the shot callback and `Shot`
+  event.
 - `placeCar` runs `Vehicle::vehicleInit`, then `vehicleSetToPosition` at z + 5, then the rest of the game's
   `gameGetStartPoint` placement: `collisInitFirstFrame`, test positions +0x260 (z + 2) and +0x270 (z + 5),
   `playerPos`, zero speeds/vectors, matrices from the model, reparented cs and the camera reset when the car has a
@@ -236,14 +239,19 @@ All of these run only when `tmb::rules::online()` is true; offline modes keep re
   count resets for each volley (missiles created in the same rule step) and does not depend on `specialActive`,
   which Roadkill's charger special never sets. The shot event and shot callback see the final damage.
 - **Outlaw:** more than 10 special shots (weapon 0x14) in one special are cancelled.
-- **Special lengths:** Sweet Tooth 68, Darkside 90, Warthog 180 and Minion 240 steps. The step hook keeps
-  `specialTimer` at the online length while the special runs.
+- **Special lengths:** Sweet Tooth 68, Darkside 90, Warthog 180 and Minion 240 steps. The first step of a
+  running special writes the online length once, and only while the game still has its retail start value; after
+  that the game counts the timer down and may end the special early (timer 1). An early end stays ended.
 - **Crazy 8:** lock-on cone 45 -> 55 in `GetLockOn`; the first shock is 16 and later shocks are allowed once every
   12 rule steps (aimed 3 damage stays as the game makes it). The shock hook only changes damage 2 to 5, so the
-  machine gun (damage 1) is not caught. Reach 500 and length 180 come from the rules switch.
+  machine gun (damage 1) is not caught, and it only applies to hits inside `UpdateSpecial` for Crazy 8's car
+  (source-scoped, as is Axel's 35/17 inside `collisAxleSmash`). Reach 500 and length 180 come from the rules
+  switch.
 - **Darkside:** ram hits (damage 10) also send a 15 damage blast within 87 of the hit car, throwing the cars in
-  range up (vehicleInitJump type 3); the blast runs only when the hit handle matches a car. Axel takes x0.25 and
-  Darkside x0.5 damage while their special is active (`vehicleTakeHit`).
+  range up (vehicleInitJump type 3); the blast runs only when the hit handle matches a car and only inside
+  `UpdateSpecial` for Darkside's car. Axel takes x0.25 and Darkside x0.5 damage while their special is active
+  (`vehicleTakeHit`). The damage callback sees `damageCause()` as Ram inside the Darkside blast and Shock inside a
+  Crazy 8 shock.
 - **Warthog:** flame length 180 steps, reach 350 (the flame endpoint and the 250 range test are scaled while
   `UpdateSpecial` runs). The aimed flame hit (damage 1) succeeds on one in two checks; on a miss the dispatch and
   the follow-up `SetCarOnFire` are both skipped. A cone sweep after `UpdateSpecial` gives each live non-Warthog car
@@ -281,16 +289,20 @@ All of these run only when `tmb::rules::online()` is true; offline modes keep re
   target functions when the selected weapon slot is 1 (his special; cone 180 comes from the rules switch). The
   upward rule matches TMBO: selected weapon slot 5 (the satellite) on any car, or slot 1 on Roadkill and Sweet
   Tooth. Cars outside the original sideways cone or more than 20 degrees above are pre-hidden with the same state
-  trick, and the cone passed to `GetLockOn` becomes 180 so every remaining downward pitch passes. Known limits:
-  the widened 180-degree cone also applies to the fallback `lockOnPoints` scan when no car is chosen; Outlaw's 900
-  limit does not filter `lockOnPoints`.
-- **Blitzkrieg:** weapons whose owner has relic 11 use blast range 200 in `DetonateWeapon` (the input is halved
-  in level 20 game modes 1 and 4, where the original doubles it, so the effective range stays 200), and after the
-  blast every live non-Defiance car within 200 of the blast point is set on fire (direct hits were already set on
-  fire in `vehicleTakeHit`). Outlaw's cancelled shots free the new weapon at once and weapon slot 1 ammo is given
-  back at the next rule step.
-- **Test match note:** `TMB_TEST_MATCH=1` turns the rules switch on for the whole process and never turns it off
-  again (there is no match-end hook yet). Run a test match in a separate process from offline matches.
+  trick, and the cone passed to `GetLockOn` becomes 180 only when at least one car is left to choose from;
+  otherwise the original cone is passed (so the fallback `lockOnPoints` scan cannot pick things behind the car).
+  Outlaw's 900 limit does not filter `lockOnPoints`.
+- **Blitzkrieg:** a carrier's ordinary weapons (missiles, zoomies, Roadkill's, spikes, ricochet, fire balls,
+  mines, Brimstone and rocks) make a 200 radius blast on a hit instead of the direct hit on a car; non-car targets
+  still take the direct hit. Damage falls from full up to 50 to `damage * (1.3333 - distance / 150)` at 200;
+  rocks always do 6. All living cars in range except the shooter are hit, except another Blitzkrieg carrier is hit
+  only if it was the struck car. Everyone hit is thrown up (type 3) and set on fire unless Defiance. The big
+  blasts (gas can, satellite, wrecking ball, Shadow, shock wave) use the same 200 radius and falling damage (the
+  radius input is halved in level 20 game modes 1 and 4, where the original doubles it, so the effective range
+  stays 200). Outlaw's cancelled shots free the new weapon at once and weapon slot 1 ammo is given back at the
+  next rule step.
+- **Test match note:** `TMB_TEST_MATCH=1` turns the rules switch on at match load. `endMatch()` turns it off
+  again, so a configured match can return to the menu (section D below).
 
 ## Relics (section 5)
 
@@ -317,15 +329,113 @@ int getRelic(int car);            // -1 none or invalid car
 | 10 | Special Regen | turbo +0.02 (standing) or +0.01 (moving) per step up to 100; one extra `specialRechargeTimer` tick per step |
 | 11 | Blitzkrieg | hits set the victim on fire (unless it has Defiance); weapons use blast range 200 and cars within 200 of the blast are set on fire (unless Defiance) |
 
-Backlash and Parasite change health directly after `vehicleTakeHit`; they do not call the damage callback again.
-Evade and Assassin skip the hidden car inside the target loops of `GetLockOn` and `GetClosestCar`; the next best
-car is taken and nothing is cleared afterwards.
+Backlash and Parasite use the damage requested by the hit before the original (Retail's shield turns the
+victim's own damage to 0). Backlash sends the full damage through the shooter's normal `vehicleTakeHit` path,
+with fire and throw; Parasite adds 70 % of the exact float damage after the hit; Relic Buster removes the victim's
+relic. Online, in the default mode (`setRelicCallback` not set), these three apply directly only when the deciding
+car's owner is Mine or MyBot; otherwise an `EventType::RelicEffect` event is emitted. Once `setRelicCallback` is
+set, all three are only reported to that callback on every PC and are not applied here (section D). Evade and
+Assassin skip the hidden car inside the target loops of `GetLockOn` and `GetClosestCar`; the next best car is
+taken and nothing is cleared afterwards.
+
+## Review 3 A and B fixes
+
+All of these are online-only unless noted; offline keeps retail behaviour.
+
+- **A1:** online special time is written once on the first step only, and only if the game still has its retail
+  start value; a later timer 1 (ram hit, freeze, death) is not overwritten.
+- **A2:** fractional damage keeps a per-victim remainder: `rest += damage; whole = floor(rest); rest -= whole`;
+  the game takes the whole part and the damage callback and `Damage` event see the exact float. The rest is
+  cleared in `vehicleInit`.
+- **A3:** Backlash is decided before the original hit using the requested damage; with the shield up the full
+  damage goes to the shooter via `vehicleTakeHitOverride`, with fire and throw.
+- **A4:** Roadkill's damage rule (charge) applies only to our own car; another player's `fireWeapon` uses the
+  weapon's `level` as damage (and `fireWeapon` also puts it into the shot event). Outlaw's 10-shot limit never
+  cancels a `fireWeapon` shot.
+- **A5:** the upward lock-on cone becomes 180 only when at least one car remains; otherwise the original cone is
+  used (no fallback to points behind the car).
+- **A6:** Crazy 8 shock, Axel 35/17 and Darkside 10 are scoped to their special update functions for the car, so
+  other weapons and ordinary hits are unchanged.
+- **A7:** Warthog's online fireball uses the muzzle point the flame sets (+0x2760) without moving it.
+- **A8:** Blitzkrieg ordinary weapons and big blasts are described in the balance list above.
+- **A9:** remote cars are given state 2 around `shadowUpdate` so the simple shadow path is used.
+- **B1:** freeze uses the model/shadow switches correctly (no `hierSetSwitch` on cs), second animation uses
+  +0x2048 and +0x20a4, Sweet Tooth gets switch 2, Junkyard Dog's special timer is not ended.
+- **B2:** every hooked address calls the function found with `Registry::find` before registering, not
+  `tmb::original` (including `mathfMulTransVec` / 0x1DA298).
+- **B3:** `fireWeapon` leaves the car's pitch and roll and sets heading only.
+- **B4:** flag 0x80 reads retail's `+0x23a0` (map weapon running), not TMBO's `+0x218c`.
+- **B5:** Minion's fake aim is cleared at match start and checked once before use, with a warning if not 0.
+- **B6:** a rock that hits by nearness makes its `CreateWeaponFx` effect (1.0) before it is killed.
+- **B7:** `endMatch()` turns the online rules off, so a match can end and the menu can run offline again.
+
+## Online match API (review 3 D)
+
+`runtime/tmb_net_hooks.h` now starts with `#define TMB_NET_HOOKS 2`; `net/bridge.cpp` compiles against the
+exact names, order and types below (checked with a syntax-only g++ compile).
+
+```cpp
+struct MatchCar { bool used = false; uint32_t kind = 0; Owner owner = Owner::None; };
+bool startMatch(const MatchCar cars[8], int mine, const char *map, const char *mode);
+void endMatch();
+bool addCar(int car, uint32_t kind, Owner owner);
+bool removeCar(int car);
+bool startVolley(int car);
+bool startSpecial(int car);
+bool endSpecial(int car);
+enum class Cause : uint8_t { Ordinary, Shock, Ram };
+Cause damageCause();
+bool hurtCar(int car, int by, float damage);
+struct RelicEffect { int relic = -1, from = -1, to = -1; float amount = 0.0f; };
+void setRelicCallback(std::function<void(const RelicEffect &)> callback);
+struct ShotChange { int car = -1, tag = 0, what = 0; float x = 0.0f, y = 0.0f, z = 0.0f, angle = 0.0f; };
+void setShotChangeCallback(std::function<void(const ShotChange &)> callback);
+bool changeShot(const ShotChange &change);
+void setObjectCallback(std::function<void(int object)> callback);
+bool breakObject(int object);
+bool showRelic(int relic, int state, float x, float y, float z, float part);
+```
+
+- `startMatch` accepts map names from the shell table (`"SUBURB"`, ...; case-insensitive) and modes
+  `"deathmatch"`/empty (mode 6), `"lastman"`/`"lms"` (mode 7), `"coop"` (mode 4), or a numeric mode 0..9. It
+  stores the cars and shell settings; callbacks do not run before the level and all cars are loaded (the first
+  fixed step is the sign the match can begin). `endMatch` clears the rules switch, side tables, owners, relics,
+  pending actions, events and all callbacks.
+- `removeCar` takes the slot out without an explosion or wreck (state 0, model/shadow hidden, side state
+  cleared, matching pending actions dropped). `addCar` brings a slot back; a bot owner (MyBot or HostBot) keeps
+  the game's driver state 2, and switching MyBot <-> HostBot in a running match keeps state 2. `setCarOwner`
+  handles the same bot/remote transitions.
+- `startVolley` writes a new salvo stamp (+0x2504) and clears the hit count (+0x2508). `startSpecial`/`endSpecial`
+  set up or end another player's special: start sets active, timer start, phase/aim/fx and Sweet Tooth's armed
+  byte without creating weapons; end writes timer 1 and marks the timer so the online rules do not overwrite it.
+- `hurtCar` queues the game's `vehicleTakeHit` with final damage: relics and the x0.25/x0.5 special scaling are
+  skipped, the damage callback is not asked, and the shield still blocks. The damage callback still sees
+  `damageCause()`: Shock inside a Crazy 8 shock, Ram inside Darkside's ram and blast, Ordinary otherwise.
+- `setRelicCallback`: once set, Backlash (relic 3, from = shield owner, to = shooter), Relic Buster (relic 4,
+  from = attacker, to = victim) and Parasite (relic 8, from = attacker, to = victim, amount = 0.7 x damage) are
+  reported on every PC and not applied by the game. `setShotChangeCallback` reports dropped (`what` 1) and
+  exploded (`what` 2) shots of Mine/MyBot cars; `changeShot` finds a weapon by car and tag, moves the copy, and
+  for `what` 2 queues its detonation.
+- `setObjectCallback` reports each breakable interactive object that breaks (type 8 entries in
+  `Interactives`, numbered 0..1499 in table order); `breakObject` queues a silent break for that object (no
+  callback).
+- `Event::tag` and the last `fireWeapon` tag argument keep the shot callback's id with the weapon. Remote
+  `CreateWeapon` calls from Other/HostBot cars are dropped unless they are machine guns or come from
+  `fireWeapon`; `Weapons::CreateWeapon` can be refused without harm for specials.
+- **Known limits:** `addCar` sets the slot's kind and side state, but the game's car model assets are loaded at
+  level load from the shell lists made by `startMatch`; a slot that was empty at start cannot load a
+  previously-unloaded model mid-match with the functions available here. `showRelic` validates and stores the
+  called state/position/part for all 12 relics but the game has no retail relic-pickup visual to drive, so no
+  visual is drawn yet. `breakObject` depends on the interactive type-8 table present at level load (up to 1500
+  objects). These limits are recorded here as required by the exact D note.
 
 ## State
 
-Review 2 (A1, B1-B6, C), section 4's second pass and the final required balance/lock-on gaps were only compiled and
-checked with the Python unit tests (35 tests, 1 skipped). None of it was tried in a running game; Ark starts the
-game, the launcher and the emulators.
+Review 3 (A0, A/B, C, D) and the earlier review 2 work were only compiled and checked with the Python unit tests
+(37 tests, 1 skipped) plus a syntax-only compile of `net/bridge.cpp`; none of it was tried in a running game. Ark
+starts the game, the launcher and the emulators. `tests/test_port_original.py` checks A0 and
+`tests/test_net_hooks.py` compiles the real hooks against a small memory block and stand-in originals for A1-A6
+and D; the tests do not run the game.
 
 | Part | Commit | Tested in running game | Only compiled / unit-tested |
 |---|---|---|---|
@@ -338,6 +448,8 @@ game, the launcher and the emulators.
 | Required gaps and exact lock-on (Warthog 350, Minion forward flame, Blitzkrieg 200, rock slope 55, Evade/Assassin, Outlaw 900, upward cone) | `53f8271` | No | Yes |
 | Section 4 bug fixes (Roadkill rules without specialActive, Warthog 1-in-2/1-in-4 and fireball lock-on 16, Minion flame start, Crazy 8 machine gun excluded, Outlaw slot 1 check, satellite upward rule, Mr. Grimm scythe lock-on 13) | `a814ad5` | No | Yes |
 | Section 4 audit fixes (Warthog fireball 30/40 timing, pause on flame hit, per-step 16 degree lock, Shot callback/event; cone sweep line of sight) | `3ed3cf9` | No | Yes |
+| Review 3 A0 (39 `TMB_PORT_ORIGINAL` markers and A0 test) | `053a489` | No | Yes (A0 test) |
+| Review 3 A/B/C/D fixes, exact D API and native hook tests | `83382e0` | No | Yes (hook test and build) |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
