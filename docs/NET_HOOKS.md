@@ -374,7 +374,7 @@ All of these are online-only unless noted; offline keeps retail behaviour.
 `runtime/tmb_net_hooks.h` declares the exact names, order and types below; `net/bridge.cpp` compiles against
 them (checked with a syntax-only g++ compile). **`#define TMB_NET_HOOKS 2` is left out**, as the exact D note
 asks when a call cannot be done as requested: `addCar` cannot load the model of a slot that was empty at level
-load, and `showRelic` does not draw a visual yet (see the limits below). Without the define the bridge compiles
+load (see the limits below). `showRelic` now stores its state and draws its particle visual. Without the define the bridge compiles
 with `TMB_NET_HOOKS 1` and refuses to start a match; the runtime hooks and D calls are present and unit-tested.
 
 ```cpp
@@ -416,7 +416,13 @@ bool showRelic(int relic, int state, float x, float y, float z, float part);
   HostBot) keeps the game's driver state 2, puts the vehicle back in the AI list/count, and restores its
   interactive id; switching MyBot <-> HostBot in a running match keeps state 2. `setCarOwner` handles the same
   bot/remote transitions. `addCar` returns false for an entry that was empty at level load (no loaded vehicle
-  record / model).
+  record / model; see the limit below).
+- `showRelic` stores the called state/position/part for all 12 relics and draws a particle marker (kind 0x46, 20
+  units above the relic, 12 for state 2 lying). The marker refreshes every 12 rule steps and on a state change;
+  its scale follows state and part (appearing 0.35..1.0, lying 1.0, leaving pulses 0.55/0.90, vanishes
+  1.0..0.15, flies 0.4..1.0). States 5 (away) and 6 (carried) kill the particle. A slot not called for 30 rule
+  steps, `startMatch` and `endMatch` also hide it; the kill runs on the next `onGameUpdate`. There is no retail
+  relic-pickup visual to drive, so this marker is an added effect, not a game effect.
 - `startVolley` writes a new salvo stamp (+0x2504) and clears the hit count (+0x2508). `startSpecial`/`endSpecial`
   set up or end another player's special: start sets active, timer start, phase/aim/fx and Sweet Tooth's armed
   byte without creating weapons; end writes timer 1 and marks the timer so the online rules do not overwrite it.
@@ -435,20 +441,26 @@ bool showRelic(int relic, int state, float x, float y, float z, float part);
   `CreateWeapon` calls from Other/HostBot cars are dropped unless they are machine guns or come from
   `fireWeapon`; every refused `CreateWeapon` returns 0 in v0 (no stale pointer) and a refused shot frees its
   weapon record and hides its model. `Weapons::CreateWeapon` can be refused without harm for specials.
-- **Known limits (why `TMB_NET_HOOKS 2` is left out):** `addCar` cannot load the car model assets of an entry
-  that was empty at level load (the game loads car models from the shell lists made by `startMatch`); such an
-  entry returns false. `showRelic` validates and stores the called state/position/part for all 12 relics, but the
-  game has no retail relic-pickup visual to drive and no effect is drawn yet. `removeCar` clears the AI list,
-  count words, interactive id and our side tables; the game's vehicle table still has the slot at state 0
-  (lock-on skips state 0) and its radar entry is not separately removed. `breakObject` depends on the interactive type-8 table
-  present at level load (up to 1500 objects). These limits are recorded here as required by the exact D note;
-  once model loading and a relic visual exist, set `#define TMB_NET_HOOKS 2` in `runtime/tmb_net_hooks.h`.
+- **Known limit (why `TMB_NET_HOOKS 2` is left out):** `addCar` cannot load a car model for an entry that was
+  empty at level load; such an entry returns false. The game only loads car `.NGP`, `.RTX` and `.TEX` files in
+  `LoadLevelResTexture`, `LoadLevelTexture` and `LoadCarsDB` at level load, from the shell car lists written by
+  `startMatch`, and installs all of them together with `dbInitDb`, `texmResInit` and `texmInit`. There is no
+  per-car loader during a match. Adding a car later would need a new NGP pointer relocation
+  (`dbsRelocateViaPtrListFile` uses the texture maxima of the file before it), new texture/resource upload and a
+  new `Vehicle` record from `VehicleParse`; calling the level loaders again re-relocates the loaded DB and
+  reloads all textures from the start. These hooks do not have a safe way to do that, and running-game checks
+  were not possible, so this part is not implemented. `showRelic` draws the added particle marker above, not
+  a retail visual. `removeCar` clears the AI list, count words, interactive id and our side tables; the game's
+  vehicle table still has the slot at state 0 (lock-on skips state 0) and its radar entry is not separately
+  removed. `breakObject` depends on the interactive type-8 table present at level load (up to 1500 objects).
+  These limits are recorded here as required by the exact D note; set `#define TMB_NET_HOOKS 2` in
+  `runtime/tmb_net_hooks.h` when `addCar` can load the missing model.
 
 ## State
 
 Review 3 (A0, A/B, C, D) and the earlier review 2 work were only compiled and checked with the Python unit tests
 (37 tests, 1 skipped) plus a syntax-only compile of `net/bridge.cpp`; none of it was tried in a running game.
-`TMB_NET_HOOKS 2` is left out because two D calls have the limits recorded above, so the bridge compiles with
+`TMB_NET_HOOKS 2` is left out because `addCar` model loading has the limit recorded above, so the bridge compiles with
 `TMB_NET_HOOKS 1` and refuses a match; the D runtime hooks and API are tested directly by `test_net_hooks.py`. Ark
 starts the game, the launcher and the emulators. `tests/test_port_original.py` checks A0 and
 `tests/test_net_hooks.py` compiles the real hooks against a small memory block and stand-in originals for A1-A6
@@ -468,6 +480,7 @@ and D; the tests do not run the game.
 | Review 3 A0 (39 `TMB_PORT_ORIGINAL` markers and A0 test) | `053a489` | No | Yes (A0 test) |
 | Review 3 A/B/C/D fixes, exact D API and native hook tests | `83382e0` | No | Yes (hook test and build) |
 | Review 3 audit fixes (entry/slot map for sparse rosters, removeCar AI/count/tag cleanup, addCar bot list restore, D6 refusal return 0, sparse + D6 tests) | `0b21cab` | No | Yes (hook test and build) |
+| Review 3 D showRelic particle visual (state/part scaling, 12-step refresh, hidden/killed states, stale/start/end cleanup, test) | `a932e1e` | No | Yes (hook test and build) |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
