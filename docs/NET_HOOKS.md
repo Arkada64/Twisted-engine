@@ -439,10 +439,11 @@ bool showRelic(int relic, int state, float x, float y, float z, float part);
   for each view; a null runtime counts as pressed for tests). A lost controller calls the callback once per lost
   sequence, not every step. `endMatch` clears the callback (B4). The game's own ends (`rtReturnToShell` 0x15bb58,
   all reasons, and `gameCheckPlayerHealth` 0x133360) are swallowed while the match runs; `endMatch` calls the
-  original return directly for its reason 3. Losing the window focus does not stop the steps: the window program
-  (`bozo/tmb_window.cpp`, through `tmb::menu::Hooks::keepFramesGoing`) turns `pauseInBackground` off and releases
-  `FramePacer::backgroundHold` while the online rules run, and puts the setting back after; the headless host has
-  no window hold.
+  original return directly for its reason 3. Losing the window focus does not stop the steps or the online pages:
+  the window program (`bozo/tmb_window.cpp`, through `tmb::menu::Hooks::keepFramesGoing`) turns `pauseInBackground`
+  off and releases `FramePacer::backgroundHold` while the online rules run or an ONLINE / LAN page is open
+  (REVIEW_5 part 2: `tmb::multiplayer::onlinePageOpen()`), and puts the setting back after; SPLIT SCREEN and offline
+  modes keep the player's setting. The headless host has no window hold.
 - **Car numbers everywhere in this API, callbacks and events are match entries 0..7** (the indices of the
   `MatchCar cars[8]` array passed to `startMatch`), not the game's vehicle-record slots. `initPlayers` maps each
   entry to the loaded vehicle slot (`g_entryToSlot` / `g_matchEntryForSlot`); sparse rosters (for example entries
@@ -556,14 +557,66 @@ with `TMB_NET_HOOKS 2`.
   `InitPlayers` remote cars 1 to 7 (shared idle controller, interactive ids, no camera/HUD/pad), the emptied AI
   list, whole AI records and `setCarInputs`. The expected behavior is listed under Test match above.
 
+## Review 5
+
+REVIEW_5 was done in the order 1, 2, 3; the game was not run (Ark starts the game, the launcher and the emulators).
+
+- **1. Fresh build:** the normal `tools/tmb_build.py` build was made first and again after the Review 5 commits.
+  `builds/ours/game/built_from.ini` names the commit the game folder holds; the game was not started. Nothing in
+  the repository changed for part 1.
+- **2. Keep going in the background on the online pages:** `keepOnlineFramesGoing` now asks
+  `tmb::rules::online() || tmb::multiplayer::onlinePageOpen()`. `onlinePageOpen()` is true while an external
+  ONLINE / LAN page is open, and on our MULTIPLAYER top page while ONLINE or LAN is selected; SPLIT SCREEN (from
+  selection on through the game's own screen 2) and all offline modes are false, so they keep the player's
+  "pause in background". The window hook drops `pauseInBackground` and `FramePacer::backgroundHold` and restores
+  the setting after, as for a running match. Tests: `tests/test_multiplayer.py` checks the state on the top page,
+  during an open page, after page false, after `uiSetScreen`, on Triangle leaving for the title, and for SPLIT
+  SCREEN with pages set; `tests/test_net_hooks.py` still passes.
+- **3. Pages from outside on the MULTIPLAYER page:** `runtime/tmb_multiplayer.h` has the exact API requested
+  (`Button`, `Row`, `Page`, `Pages`, `setPages(Pages)`), plus `pageInputOpen()` / `pageButton()` / `pageText()` for
+  the window's event watch. Without `setPages` or when its `page` is empty, ONLINE and LAN still show NOT READY
+  YET. With pages set, pressing Cross on ONLINE or LAN plays the accept sound and calls `open(lan)`, then `page`
+  every frame; `false` returns to our top page with the same selection (ONLINE / LAN / SPLIT SCREEN) and does not
+  call `closed`. Leaving by `uiSetScreen` (or any other way out of screen 2) calls `closed` once. After `startMatch`
+  sets `exitUi`, the page is kept, its input is off while the match runs, and when `endMatch` comes back to screen 2
+  the page shows again and takes input if `page` still returns true; if it returns false, the top page shows.
+  All callbacks run on the game thread with no lock held (`press` can call `tmb::net::startMatch`); after a
+  callback sets `exitUi` the frame stops with no further draw or screen-variable write. Drawing (640x480 font
+  subpixels): centered title at y=16 px; rows from y=76 px with 28 px spacing, 8 visible and scrolled to keep the
+  chosen row; people beside the rows when both exist (or full width alone), scrolled the same way; notice centered
+  at y=330 px (`0x14A0`) in the red of NOT READY YET (`0x6C, 0x1A, 0x1C`); help centered at y=440 px; chosen text
+  larger (`1.6` rows, `1.5` people) and bright, normal `0x30/0x26/0x1C`, unusable darker, setting rows `< value >`
+  with the arrows kept when the value is cut; all texts cut to their column, centered texts cut to the screen
+  width. Player names and match titles keep only the font's characters (space, `0x21..0x60`, lowercase a-z) and
+  go through `Guest::string` as bytes, never as a format string. Tests in `tests/test_multiplayer.py` compile the
+  real `runtime/tmb_multiplayer.cpp` against stubs and cover open (ONLINE `lan=false`, LAN `lan=true`), press
+  order and one call per press, page false, type (characters and 8 for delete), text only while open, longer row
+  and people lists with scrolling, cutting and right alignment, setting arrows, unusable darkness, strange
+  characters (`%S%N`, control/high bytes, UTF-8, `{`) and every drawn string's font characters, `exitUi` after
+  press/open with no draw or screen writes, return to the same page after `endMatch`, and `closed` on `uiSetScreen`.
+- **Keyboard and controller:** `bozo/tmb_window.cpp` installs an SDL event watch before `runWindow`. While a page is
+  open for input it starts SDL text input on the focused window (and stops the same window even if the page closes
+  while the game is unfocused); printable keys and Backspace arrive through `SDL_EVENT_TEXT_INPUT` / `pageText`
+  (8 = delete, repeats too), arrow keys are page directions, Escape is Back, Enter/WASD/Backspace never turn into
+  menu buttons, and `uiGetInput` flags are cleared on open-page frames so keys do not steer the page either.
+  Player 1's gamepad follows `input.ini` bindings (buttons and stick axes with edge detection, gamepad places in
+  hot-plug order like `DevicePad`) and always works while the page is open. `tests/test_multiplayer.py` also checks
+  the window source for the watch and keyboard rules; the window/source and the input were not tried in a running
+  game.
+- **Not done:** no running-game test. The drawing, font output, SDL text input, controller page input, background
+  frames and the connection to `net/` were only compiled and unit-tested. `net/` files were left alone and out of
+  the commits; `TMB_NET_HOOKS 2` stays set; no launcher or map JSON files were changed.
+
 ## State
 
-Review 3 (A0, A/B, C, D), REVIEW_4 (A, B, C) and the earlier review 2 work were compiled and checked with the
-Python unit tests plus a full CMake build and a syntax-only compile of `net/bridge.cpp` with `TMB_NET_HOOKS 2`;
-none of it was tried in a running game. `TMB_NET_HOOKS 2` is set in the header, so the bridge compiles with
-`TMB_NET_HOOKS 2` and `Bridge::complete()` is true. Ark starts the game, the launcher and the emulators.
-`tests/test_port_original.py` checks A0 and `tests/test_net_hooks.py` compiles the real hooks against a small
-memory block and stand-in originals for A1-A6, D, REVIEW_4 A1-A8, B1-B4 and C; the tests do not run the game.
+Review 3 (A0, A/B, C, D), REVIEW_4 (A, B, C), REVIEW_5 (1, 2, 3) and the earlier review 2 work were compiled and
+checked with the Python unit tests plus a full CMake build and a syntax-only compile of `net/bridge.cpp` with
+`TMB_NET_HOOKS 2`; none of it was tried in a running game. `TMB_NET_HOOKS 2` is set in the header, so the bridge
+compiles with `TMB_NET_HOOKS 2` and `Bridge::complete()` is true. Ark starts the game, the launcher and the
+emulators. `tests/test_port_original.py` checks A0, `tests/test_net_hooks.py` compiles the real hooks against a
+small memory block and stand-in originals for A1-A6, D, REVIEW_4 A1-A8, B1-B4 and C, and
+`tests/test_multiplayer.py` compiles the real MULTIPLAYER page against stubs for REVIEW_5 parts 2 and 3; none of
+the tests run the game.
 
 | Part | Commit | Tested in running game | Only compiled / unit-tested |
 |---|---|---|---|
@@ -584,6 +637,8 @@ memory block and stand-in originals for A1-A6, D, REVIEW_4 A1-A8, B1-B4 and C; t
 | Review 4 A and B fixes and `TMB_NET_HOOKS 2` (D6 returns to ra, addCar interactive id/kind check, saved roles and shared idle controller, HostBot inputs, startMatch load and endMatch return, menu callback and swallowed ends, focus hook, setHold, Darkside second hit cause, tests) | `ef27e10` | No | Yes (hook test and build; bridge.cpp syntax-only with `TMB_NET_HOOKS 2`) |
 | Review 4 C (Test match expected behavior and review 4 notes in NET_HOOKS.md; `testR4C` is in `ef27e10`) | `99edab0` | No | Yes (hook test and build) |
 | Review 4 audit fixes (actual `#define TMB_NET_HOOKS 2`, real A4 layout +0x2000/+0x2004/+0x2008 with driver record restore, zero-view rtPauseRT, Warthog/Blitzkrieg dispatchHit skip tests) | `2b527be` | No | Yes (hook test and build; bridge.cpp syntax-only with `TMB_NET_HOOKS 2`, header defined check) |
+| Review 5 part 2 (frames keep going on ONLINE/LAN pages: `onlinePageOpen()`, keepFramesGoing, window comment, `test_multiplayer.py`) | `f004d5b` | No | Yes (multiplayer + hook tests and build) |
+| Review 5 part 3 (`setPages` API, drawing, scrolling, sanitising, SDL event watch keyboard/controller input, page after `endMatch`, tests) | `494105c` | No | Yes (multiplayer + hook tests, build; bridge.cpp syntax-only with `TMB_NET_HOOKS 2`) |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
