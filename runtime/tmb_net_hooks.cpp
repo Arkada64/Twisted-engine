@@ -21,6 +21,9 @@
 
 namespace tmb::net
 {
+    void hitVehicleAtLocked(uint8_t *rdram, const R5900Context *base, PS2Runtime *runtime, uint32_t vehicle,
+                            float x, float y, float z, uint32_t damage, uint32_t attackerOwnerId);
+
     namespace
     {
         constexpr uint32_t kInitAfterDbLoad = 0x0012f258u, kPlayerUpdateInputs = 0x00156810u;
@@ -33,7 +36,8 @@ namespace tmb::net
                            kFodderRespawn = 0x0012b418u, kVehicleInit = 0x001a3ef8u,
                            kVehicleSetToPosition = 0x001a3c68u, kDispatchHit = 0x00142d98u,
                            kGetLockOn = 0x0014ba40u, kGetClosestCar = 0x0014bea0u,
-                           kUpdateSpecial = 0x0014dae0u, kMathfManhatDist2D = 0x001dbbf0u,
+                           kUpdateSpecial = 0x0014dae0u, kFireSpecial = 0x00149718u,
+                           kMathfManhatDist2D = 0x001dbbf0u, kMathfRand = 0x001dc248u,
                            kMathfMulTransVec = 0x001da298u, kHdHatTest = 0x001cec90u,
                            kHdPntSphereTest = 0x001c4e70u,
                            kVehicleResetStrength = 0x001aee40u, kSetCarOnFire = 0x001b0560u,
@@ -67,7 +71,8 @@ namespace tmb::net
                            kCarSlot = 0x20b8u, kHasCamera = 0x20bcu, kViewIndex = 0x20c0u, kCsPosition = 0x10u,
                            kCsYaw = 0x68u, kCsPitch = 0x60u, kCsRoll = 0x64u, kLauncherWeapon = 0x2140u, kFlag218c = 0x218cu,
                            kLauncherBackward = 0x2144u, kMuzzle = 0x2760u, kEnergy = 0x2214u,
-                           kEnergyMax = 0x2218u, kWeaponVariant = 0x2238u, kWeaponAmmo = 0x22c4u,                            kSpecialActive = 0x23bcu, kSpecialTimer = 0x23c0u, kSpecialShotDelay = 0x21d8u, kSpecialTarget = 0x2434u,
+                           kEnergyMax = 0x2218u, kWeaponVariant = 0x2238u, kWeaponAmmo = 0x22c4u,                            kSpecialActive = 0x23bcu, kSpecialTimer = 0x23c0u, kSpecialPhase = 0x23c4u,
+                           kSpecialShotDelay = 0x21d8u, kSpecialTarget = 0x2434u,
                            kSpecialAimCs = 0x2438u, kAssassinFlag = 0x49bu, kFakeCsOffset = 0x1b3f00u,
                            kSpecialRechargeTimer = 0x23b4u, kSpecialRechargeMax = 0x23b8u,
                            kChargerCharge = 0x220cu, kChargerChargeMax = 0x2210u, kMegaGuns = 0x2234u,
@@ -101,6 +106,7 @@ namespace tmb::net
         std::atomic<bool> g_matchStarted{false};
         bool g_skillMessageAdjust = false;
         bool g_tankcarReach = false;
+        bool g_tankcarFlameMiss = false;
         bool g_rockSlopeAdjust = false;
         bool g_deathApproved[kCarLimit] = {};
         uint8_t g_pickupFullHealth[kPickupFullHealthCount] = {};
@@ -127,6 +133,7 @@ namespace tmb::net
             uint32_t shots = 0u;
             uint32_t shockCount = 0u;
             uint32_t lastShockStep = 0u;
+            uint64_t roadkillStep = ~0ull;
             uint32_t fireballTimer = 0u;
             uint32_t blastStep = 0u;
             uint32_t pendingAmmo = 0u;
@@ -653,21 +660,13 @@ namespace tmb::net
             }
             OnlineSpecial &s = g_special[e.car];
             const uint32_t kind = word(rdram, vehicle + kKind);
-            const bool active = word(rdram, vehicle + kSpecialActive) != 0u;
-            if (!active)
+            if (kind == 0x20u && e.kind == 0x11) // Roadkill: one volley per FireSpecial call
             {
-                s.shots = 0u;
-                s.shockCount = 0u;
-                return true;
-            }
-            if (!s.active && !s.started)
-            {
-                s.started = true;
-                s.shots = 0u;
-                s.shockCount = 0u;
-            }
-            if (kind == 0x20u && e.kind == 0x11) // Roadkill
-            {
+                if (s.roadkillStep != g_ruleStep)
+                {
+                    s.roadkillStep = g_ruleStep;
+                    s.shots = 0u;
+                }
                 const uint32_t charge = word(rdram, vehicle + kChargerCharge);
                 uint32_t maxCharge = word(rdram, vehicle + kChargerChargeMax);
                 if (maxCharge == 0u)
@@ -688,8 +687,22 @@ namespace tmb::net
                 e.damage = static_cast<int32_t>(damage);
                 setWord(rdram, w + kWeaponDamage, damage);
                 ++s.shots;
+                return true;
             }
-            else if (kind == 0x60u && e.kind == 0x14) // Outlaw, up to 10 special shots
+            const bool active = word(rdram, vehicle + kSpecialActive) != 0u;
+            if (!active)
+            {
+                s.shots = 0u;
+                s.shockCount = 0u;
+                return true;
+            }
+            if (!s.active && !s.started)
+            {
+                s.started = true;
+                s.shots = 0u;
+                s.shockCount = 0u;
+            }
+            if (kind == 0x60u && e.kind == 0x14) // Outlaw, up to 10 special shots
             {
                 if (s.shots >= 10u)
                 {
@@ -925,11 +938,13 @@ namespace tmb::net
         void jumpVehicleLocked(uint8_t *rdram, const R5900Context *base, PS2Runtime *runtime, uint32_t vehicle,
                                uint32_t type);
         void vehicleTakeHitOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+        void getLockOnOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 
         // Crazy 8's first shock is 16 online instead of 5; Warthog's flame damage is by chance; Darkside's ram hit
         // sends a 15 damage blast around 87 that throws cars up (type 3); Axel's rings do 45 / 22.
         void dispatchHitOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
+            bool skipTankcarMiss = false;
             if (tmb::rules::online())
             {
                 std::lock_guard<std::recursive_mutex> lock(g_mutex);
@@ -946,7 +961,7 @@ namespace tmb::net
                     {
                         SET_GPR_U32(ctx, 6, damage == 35 ? 45u : 22u);
                     }
-                    else if (active && kind == 0xa0u && damage <= 5)
+                    else if (active && kind == 0xa0u && damage >= 2 && damage <= 5) // shocks only, not the machine gun
                     {
                         if (!s.active && !s.started)
                         {
@@ -973,10 +988,14 @@ namespace tmb::net
                             s.lastShockStep = g_ruleStep;
                         }
                     }
-                    else if (active && kind == 0x180u && damage <= 1)
+                    else if (g_tankcarReach && kind == 0x180u && damage <= 1) // the aimed tankcar flame hit only
                     {
                         static uint32_t seed = 0x1234567u;
-                        SET_GPR_U32(ctx, 6, (mixRand(seed) & 3u) == 0u ? 1u : 0u);
+                        if ((mixRand(seed) & 1u) != 0u) // one in two checks
+                        {
+                            g_tankcarFlameMiss = true;
+                            skipTankcarMiss = true;
+                        }
                     }
                     else if (active && kind == 0x1a0u && damage == 10 && s.blastStep != g_ruleStep)
                     {
@@ -985,7 +1004,7 @@ namespace tmb::net
                         const uint32_t hitHandle = getRegU32(ctx, 8);
                         uint32_t sp = (getRegU32(ctx, 29) - 0x180u) & ~0x0Fu;
                         const uint32_t vec = sp + 0x40u;
-                        uint32_t centerCar = vehicle;
+                        uint32_t centerCar = 0u;
                         for (int i = 0; i < kCarLimit; ++i)
                         {
                             const uint32_t c = carAddress(i);
@@ -995,29 +1014,37 @@ namespace tmb::net
                                 break;
                             }
                         }
-                        setFlt(rdram, vec, flt(rdram, centerCar + kPosition));
-                        setFlt(rdram, vec + 4u, flt(rdram, centerCar + kPosition + 4u));
-                        setFlt(rdram, vec + 8u, flt(rdram, centerCar + kPosition + 8u));
-                        for (int i = 0; i < kCarLimit; ++i)
+                        if (centerCar != 0u)
                         {
-                            const uint32_t target = carAddress(i);
-                            if (target == 0u || i == attacker || word(rdram, target + kState) == 0u ||
-                                byte(rdram, target + kDead) != 0u)
-                                continue;
-                            if (manhattanDist(rdram, vec, target + kPosition) > 87.0f)
-                                continue;
-                            R5900Context hit = *ctx;
-                            SET_GPR_U32(&hit, 29, sp);
-                            SET_GPR_U32(&hit, 4, target);
-                            SET_GPR_U32(&hit, 5, vec);
-                            SET_GPR_U32(&hit, 6, 15u);
-                            SET_GPR_U32(&hit, 7, ownerId);
-                            vehicleTakeHitOverride(rdram, &hit, runtime);
-                            if (byte(rdram, target + kDead) == 0u)
-                                jumpVehicleLocked(rdram, ctx, runtime, target, 3u);
+                            setFlt(rdram, vec, flt(rdram, centerCar + kPosition));
+                            setFlt(rdram, vec + 4u, flt(rdram, centerCar + kPosition + 4u));
+                            setFlt(rdram, vec + 8u, flt(rdram, centerCar + kPosition + 8u));
+                            for (int i = 0; i < kCarLimit; ++i)
+                            {
+                                const uint32_t target = carAddress(i);
+                                if (target == 0u || i == attacker || word(rdram, target + kState) == 0u ||
+                                    byte(rdram, target + kDead) != 0u)
+                                    continue;
+                                if (manhattanDist(rdram, vec, target + kPosition) > 87.0f)
+                                    continue;
+                                R5900Context hit = *ctx;
+                                SET_GPR_U32(&hit, 29, sp);
+                                SET_GPR_U32(&hit, 4, target);
+                                SET_GPR_U32(&hit, 5, vec);
+                                SET_GPR_U32(&hit, 6, 15u);
+                                SET_GPR_U32(&hit, 7, ownerId);
+                                vehicleTakeHitOverride(rdram, &hit, runtime);
+                                if (byte(rdram, target + kDead) == 0u)
+                                    jumpVehicleLocked(rdram, ctx, runtime, target, 3u);
+                            }
                         }
                     }
                 }
+            }
+            if (skipTankcarMiss)
+            {
+                ctx->pc = getRegU32(ctx, 31);
+                return;
             }
             tmb::original(DispatchHit__12InteractivesP8_fvectoriii_0x142d98, rdram, ctx, runtime);
         }
@@ -1044,7 +1071,7 @@ namespace tmb::net
                 return false;
             const int shooterIdx = carIndex(rdram, g_game, shooter);
             const int shooterRelic = shooterIdx >= 0 ? g_relic[shooterIdx] : -1;
-            if (word(rdram, shooter + kKind) == 0x60u && word(rdram, shooter + kSpecialActive) != 0u &&
+            if (word(rdram, shooter + kKind) == 0x60u && word(rdram, shooter + kLauncherWeapon) == 1u &&
                 dist >= 900.0f)
                 return true; // Outlaw's special: only cars closer than 900
             const int relic = g_relic[idx];
@@ -1061,9 +1088,122 @@ namespace tmb::net
             return false;
         }
 
+        // Minion: with no target, a fake aim CS 200 ahead gives the flame a forward direction. 200 stays under the
+        // 250 aim limit even after mathfManhatDist (at most about 1.086 times the straight distance).
+        bool writeMinionFakeAimLocked(uint8_t *rdram, uint32_t vehicle)
+        {
+            const uint32_t cs = carCs(vehicle);
+            if (cs == 0u || g_game == 0u)
+                return false;
+            const uint32_t fakeCs = g_game + kFakeCsOffset;
+            float fx = flt(rdram, cs + 0x30u);
+            float fy = flt(rdram, cs + 0x34u);
+            float fz = flt(rdram, cs + 0x38u);
+            const float len = std::sqrt(fx * fx + fy * fy + fz * fz);
+            if (len > 1.0e-4f)
+            {
+                fx /= len;
+                fy /= len;
+                fz /= len;
+            }
+            setFlt(rdram, fakeCs + 0x10u, flt(rdram, vehicle + kPosition) + fx * 200.0f);
+            setFlt(rdram, fakeCs + 0x14u, flt(rdram, vehicle + kPosition + 4u) + fy * 200.0f);
+            setFlt(rdram, fakeCs + 0x18u, flt(rdram, vehicle + kPosition + 8u) + fz * 200.0f);
+            setWord(rdram, vehicle + kSpecialAimCs, fakeCs);
+            return true;
+        }
+
+        // Minion's FireSpecial gives the flame its direction from specialAimCs. Seed the fake aim before the
+        // original runs, so a Minion with no target still enters the flame branch and sets specialPhase = 1;
+        // a real target or a level-20 arena point found by the original overwrites it.
+        void fireSpecialOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            bool minion = false;
+            if (tmb::rules::online())
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                const uint32_t vehicle = getRegU32(ctx, 5);
+                if (vehicle != 0u && g_game != 0u && word(rdram, vehicle + kKind) == 0x1e0u &&
+                    word(rdram, vehicle + kSpecialActive) == 0u)
+                    minion = writeMinionFakeAimLocked(rdram, vehicle);
+            }
+            tmb::original(FireSpecial__8LauncherP7Vehicle_0x149718, rdram, ctx, runtime);
+            if (minion)
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                const uint32_t vehicle = getRegU32(ctx, 5);
+                if (vehicle != 0u && word(rdram, vehicle + kSpecialActive) != 0u &&
+                    word(rdram, vehicle + kSpecialAimCs) == g_game + kFakeCsOffset &&
+                    word(rdram, vehicle + kSpecialPhase) == 0u)
+                    setWord(rdram, vehicle + kSpecialPhase, 1u);
+            }
+        }
+
+        // Warthog's flame cone sweep (online): every live car other than Warthog inside the 18 degree flame cone
+        // within 350 is hit with 1 damage on one in four checks. The aimed flame hit itself is one in two checks.
+        void warthogConeSweepLocked(uint8_t *rdram, const R5900Context *base, PS2Runtime *runtime, uint32_t vehicle)
+        {
+            const uint32_t cs = carCs(vehicle);
+            if (cs == 0u)
+                return;
+            const uint32_t ownerId = word(rdram, vehicle + kOwnerId);
+            const bool backward = word(rdram, vehicle + kLauncherBackward) != 0u;
+            const float yaw = flt(rdram, cs + kCsYaw) + (backward ? kPi : 0.0f);
+            const float pitch = flt(rdram, cs + kCsPitch);
+            const float sx = flt(rdram, vehicle + kPosition);
+            const float sy = flt(rdram, vehicle + kPosition + 4u);
+            const float sz = flt(rdram, vehicle + kPosition + 8u);
+            const float coneRad = 18.0f * kPi / 180.0f;
+            static uint32_t seed = 0x5bd1e995u;
+            for (int i = 0; i < kCarLimit; ++i)
+            {
+                const uint32_t target = carAddress(i);
+                if (target == 0u || target == vehicle || word(rdram, target + kState) == 0u ||
+                    word(rdram, target + kState) == 3u || byte(rdram, target + kDead) != 0u)
+                    continue;
+                const uint32_t tcs = carCs(target);
+                if (tcs == 0u)
+                    continue;
+                const float tx = flt(rdram, tcs + kCsPosition);
+                const float ty = flt(rdram, tcs + kCsPosition + 4u);
+                const float tz = flt(rdram, tcs + kCsPosition + 8u);
+                const float dist = manhattanDist(rdram, vehicle + kPosition, tcs + kCsPosition);
+                if (dist <= 0.0f || dist >= 350.0f)
+                    continue;
+                const float dx = tx - sx;
+                const float dy = ty - sy;
+                const float dz = tz - sz;
+                const float heading = boundAngle(std::atan2(dx, dy == 0.0f ? 0.01f : dy) - yaw);
+                const float relPitch = boundAngle(std::atan2(dz, dist) - pitch);
+                if (std::fabs(heading) >= coneRad || std::fabs(relPitch) >= coneRad)
+                    continue;
+                if ((mixRand(seed) & 3u) != 0u) // one in four checks
+                    continue;
+                hitVehicleAtLocked(rdram, base, runtime, target, tx, ty, tz, 1u, ownerId);
+                if (word(rdram, target + kState) != 0u && byte(rdram, target + kDead) == 0u && g_relic[i] != 1)
+                {
+                    R5900Context fire = *base;
+                    SET_GPR_U32(&fire, 4, target);
+                    SET_GPR_U32(&fire, 5, vehicle);
+                    tmb::original(SetCarOnFire__7Vehicle_0x1b0560, rdram, &fire, runtime);
+                }
+            }
+        }
+
+        // Retail's tankcar damage check is mathfRand(0, 3); force that one call open so the 1-in-2 check is ours.
+        // The first mathfRand(0, 3) in the tankcar branch (return site 0x14f350) is the flame effect roll and stays.
+        void mathfRandOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            tmb::original(mathfRand__Fii_0x1dc248, rdram, ctx, runtime);
+            if (g_tankcarReach && getRegU32(ctx, 31) == 0x0014f390u)
+                SET_GPR_U32(ctx, 2, 0u);
+        }
+
         // Warthog: a fireball (weapon 0x1F) every 40 steps while the flame runs. Online the flame reaches 350
         // instead of 250: the flame endpoint and the lock range check are scaled while UpdateSpecial runs.
-        // Minion: with no target, a fake aim CS 240 ahead gives the flame a forward direction (240 < 250).
+        // Minion: with no target, a fake aim CS 200 ahead gives the flame a forward direction.
         void updateSpecialOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             const uint32_t vehicleArg = getRegU32(ctx, 5);
@@ -1081,34 +1221,31 @@ namespace tmb::net
                         tankcar = true;
                     if (kind == 0x1e0u && active)
                     {
-                        const uint32_t cs = carCs(vehicleArg);
                         const uint32_t fakeCs = g_game + kFakeCsOffset;
                         const uint32_t aimCs = word(rdram, vehicleArg + kSpecialAimCs);
-                        if (cs != 0u && (aimCs == 0u || aimCs == fakeCs))
-                        {
-                            float fx = flt(rdram, cs + 0x30u);
-                            float fy = flt(rdram, cs + 0x34u);
-                            float fz = flt(rdram, cs + 0x38u);
-                            const float len = std::sqrt(fx * fx + fy * fy + fz * fz);
-                            if (len > 1.0e-4f)
-                            {
-                                fx /= len;
-                                fy /= len;
-                                fz /= len;
-                            }
-                            setFlt(rdram, fakeCs + 0x10u, flt(rdram, vehicleArg + kPosition) + fx * 240.0f);
-                            setFlt(rdram, fakeCs + 0x14u, flt(rdram, vehicleArg + kPosition + 4u) + fy * 240.0f);
-                            setFlt(rdram, fakeCs + 0x18u, flt(rdram, vehicleArg + kPosition + 8u) + fz * 240.0f);
-                            setWord(rdram, vehicleArg + kSpecialAimCs, fakeCs);
-                        }
+                        if ((aimCs == 0u || aimCs == fakeCs) && writeMinionFakeAimLocked(rdram, vehicleArg) &&
+                            word(rdram, vehicleArg + kSpecialPhase) == 0u)
+                            setWord(rdram, vehicleArg + kSpecialPhase, 1u);
                     }
                 }
             }
             if (tankcar)
+            {
+                g_tankcarFlameMiss = false;
                 g_tankcarReach = true;
+            }
             tmb::original(UpdateSpecial__8LauncherP7Vehicle_0x14dae0, rdram, ctx, runtime);
             if (tankcar)
+            {
+                g_tankcarFlameMiss = false;
+                if (online && g_game != 0u && vehicleArg != 0u)
+                {
+                    std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                    g_rdram = rdram;
+                    warthogConeSweepLocked(rdram, ctx, runtime, vehicleArg);
+                }
                 g_tankcarReach = false;
+            }
             if (!online)
                 return;
             std::lock_guard<std::recursive_mutex> lock(g_mutex);
@@ -1124,7 +1261,23 @@ namespace tmb::net
             if (++s.fireballTimer >= 40u)
             {
                 s.fireballTimer = 0u;
-                const int targetCar = carIndex(rdram, g_game, word(rdram, vehicle + kSpecialTarget));
+                int targetCar = -1;
+                {
+                    const uint32_t lockSp = (getRegU32(ctx, 29) - 0x140u) & ~0x0Fu;
+                    const uint32_t targetOut = lockSp + 0x100u;
+                    const uint32_t pointOut = lockSp + 0x104u;
+                    setWord(rdram, targetOut, 0u);
+                    setWord(rdram, pointOut, 0u);
+                    R5900Context lc = *ctx;
+                    SET_GPR_U32(&lc, 29, lockSp);
+                    SET_GPR_U32(&lc, 4, vehicle + kLauncherWeapon);
+                    SET_GPR_U32(&lc, 5, vehicle);
+                    SET_GPR_U32(&lc, 6, targetOut);
+                    SET_GPR_U32(&lc, 7, pointOut);
+                    lc.f[12] = 16.0f; // Warthog fireball lock-on
+                    getLockOnOverride(rdram, &lc, runtime);
+                    targetCar = carIndex(rdram, g_game, word(rdram, targetOut));
+                }
                 const float x = flt(rdram, vehicle + kPosition);
                 const float y = flt(rdram, vehicle + kPosition + 4u) + 20.0f;
                 const float z = flt(rdram, vehicle + kPosition + 8u);
@@ -1150,13 +1303,10 @@ namespace tmb::net
                     const uint32_t kind = word(rdram, selfArg + kKind);
                     if (kind == 0xa0u && std::fabs(ctx->f[12] - 45.0f) < 0.01f)
                         ctx->f[12] = 55.0f;
-                    else if (kind == 0x180u && std::fabs(ctx->f[12] - 10.0f) < 0.01f)
-                        ctx->f[12] = 16.0f;
-                    else if (kind == 0x60u && std::fabs(ctx->f[12] - 20.0f) < 0.01f)
-                        ctx->f[12] = 180.0f;
                     const float originalCone = ctx->f[12];
-                    const bool upward = (kind == 0x20u || kind == 0xc0u) &&
-                                        word(rdram, selfArg + kSpecialActive) != 0u;
+                    const uint32_t selected = word(rdram, selfArg + kLauncherWeapon);
+                    const bool upward = selected == 5u || // the satellite weapon slot
+                                        (selected == 1u && (kind == 0x20u || kind == 0xc0u)); // special slot
                     if (upward)
                     {
                         const uint32_t selfCs = carCs(selfArg);
@@ -1343,6 +1493,33 @@ namespace tmb::net
             std::lock_guard<std::recursive_mutex> lock(g_mutex);
             g_rdram = rdram;
             const uint32_t weapons = getRegU32(ctx, 4);
+            // Mr. Grimm's scythe (kind 0x1a): TMBO looks for a target in 13 degrees before creating it.
+            const uint32_t createKind = getRegU32(ctx, 5);
+            const uint32_t createOwner = getRegU32(ctx, 6);
+            if (tmb::rules::online() && g_game != 0u && createKind == 0x1au && createOwner != 0u &&
+                getRegU32(ctx, 7) == 0u && word(rdram, createOwner + kKind) == 0x140u)
+            {
+                const uint32_t lockSp = (getRegU32(ctx, 29) - 0x180u) & ~0x0Fu;
+                const uint32_t targetOut = lockSp + 0x100u;
+                const uint32_t pointOut = lockSp + 0x104u;
+                setWord(rdram, targetOut, 0u);
+                setWord(rdram, pointOut, 0u);
+                R5900Context lc = *ctx;
+                SET_GPR_U32(&lc, 29, lockSp);
+                SET_GPR_U32(&lc, 4, createOwner + kLauncherWeapon);
+                SET_GPR_U32(&lc, 5, createOwner);
+                SET_GPR_U32(&lc, 6, targetOut);
+                SET_GPR_U32(&lc, 7, pointOut);
+                lc.f[12] = 13.0f; // Mr. Grimm scythe lock-on
+                getLockOnOverride(rdram, &lc, runtime);
+                const uint32_t lockTarget = word(rdram, targetOut);
+                const uint32_t lockPoint = word(rdram, pointOut);
+                if (lockTarget != 0u || lockPoint != 0u)
+                {
+                    SET_GPR_U32(ctx, 7, lockTarget);
+                    SET_GPR_U32(ctx, 8, lockPoint);
+                }
+            }
             bool before[kWeaponCount] = {};
             if (weapons != 0u)
                 for (int i = 0; i < static_cast<int>(kWeaponCount); ++i)
@@ -2643,6 +2820,12 @@ namespace tmb::net
         {
             std::lock_guard<std::recursive_mutex> lock(g_mutex);
             g_rdram = rdram;
+            if (g_tankcarFlameMiss) // the online Warthog flame chance failed: no fire either
+            {
+                g_tankcarFlameMiss = false;
+                ctx->pc = getRegU32(ctx, 31);
+                return;
+            }
             const int car = carIndex(rdram, g_game, getRegU32(ctx, 4));
             if (car >= 0 && g_relic[car] == 1)
             {
@@ -3021,6 +3204,8 @@ namespace tmb::net
         runtime.registerFunction(kFodderRespawn, &fodderRespawnOverride);
         runtime.registerFunction(kDispatchHit, &dispatchHitOverride);
         runtime.registerFunction(kUpdateSpecial, &updateSpecialOverride);
+        runtime.registerFunction(kFireSpecial, &fireSpecialOverride);
+        runtime.registerFunction(kMathfRand, &mathfRandOverride);
         runtime.registerFunction(kGetLockOn, &getLockOnOverride);
         runtime.registerFunction(kGetClosestCar, &getClosestCarOverride);
         runtime.registerFunction(kMathfMulTransVec, &mathfMulTransVecOverride);
