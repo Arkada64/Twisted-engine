@@ -77,7 +77,7 @@ namespace tmb::net
                            kTestPosition2 = 0x270u, kMatrixD0 = 0xd0u, kMatrix50 = 0x50u, kMatrix90 = 0x90u,
                            kMatrix190 = 0x190u, kVec1e0 = 0x1e0u, kVec1f0 = 0x1f0u, kVec220 = 0x220u,
                            kVec280 = 0x280u, kAirborne = 0x1ef8u, kSalvoStamp = 0x2504u, kSalvoHits = 0x2508u,
-                           kCanJump = 0x47fu; 
+                           kCanJump = 0x47fu, kFieldsSinceSpawn = 0x2104u; 
         constexpr uint32_t kPickupSlots = 0x44u, kPickupSlotStride = 0xcu, kPickupSlotCount = 0x2158u,
                            kPickupSlotSuppressed = 0u, kPickupSlotKind = 4u, kPickupSlotCs = 8u;
         constexpr uint32_t kWeaponPool = 0xa0u, kWeaponStride = 0x1c0u, kWeaponCount = 100u;
@@ -96,6 +96,7 @@ namespace tmb::net
         bool g_testEnabled = false;
         uint64_t g_ruleStep = 0;
         std::atomic<bool> g_matchStarted{false};
+        bool g_skillMessageAdjust = false;
         bool g_deathApproved[kCarLimit] = {};
         uint8_t g_pickupFullHealth[kPickupFullHealthCount] = {};
         uint8_t g_halLanded[kWeaponCount] = {};
@@ -380,7 +381,9 @@ namespace tmb::net
                 setWord(rdram, vehicle + kHasCamera, 0u);   // remote cars have no camera
                 setWord(rdram, vehicle + kViewIndex, kRemoteViewIndex); // sentinel; AddMessage/good sound drop it
                 setWord(rdram, vehicle + kAiPointer, 0u);
-                const uint32_t record = game + kAiRecordsBase + static_cast<uint32_t>(slot) * kComboStride;
+                // Seven 0x7e4-byte controller records packed into the 0x3d40-byte AI record block (0x142990..0x1466d0):
+                // 7 * 0x7e4 = 0x374c fits without touching drivers[0].
+                const uint32_t record = game + kAiRecordsBase + static_cast<uint32_t>(remoteCount) * kComboStride;
                 for (uint32_t off = 0; off < kComboStride; off += 4u)
                     setWord(rdram, record + off, 0u);
                 setWord(rdram, record + 0x7b4u, 0xffffffffu); // padPort = -1 (unused AI record memory)
@@ -431,7 +434,6 @@ namespace tmb::net
         // ask a second time for the same death.
         void vehicleUpdateOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
-            if (tmb::rules::online())
             {
                 std::lock_guard<std::recursive_mutex> lock(g_mutex);
                 g_rdram = rdram;
@@ -515,6 +517,8 @@ namespace tmb::net
             }
         }
 
+        bool adjustShotOnlineLocked(uint8_t *rdram, uint32_t w, Event &e);
+
         // Create a weapon through the game's Weapons::CreateWeapon. Level and mode are put in the car fields
         // CreateWeapon/InitWeapon read (+0x2238[kind] and +0x2144 backward), heading in the car model's angles, and
         // the muzzle point in +0x2760; the four are put back afterwards. The game then sets the weapon's model,
@@ -574,8 +578,25 @@ namespace tmb::net
             const int slot = findNewWeapon(weapons, before);
             if (slot < 0)
                 return false;
+            const uint32_t w = weaponSlotAddress(weapons, slot);
+            if (tmb::rules::online())
+            {
+                Event e{};
+                e.type = EventType::Shot;
+                e.car = car;
+                const uint32_t target = word(rdram, w + kWeaponTarget);
+                e.other = carIndex(rdram, g_game, target);
+                e.targetObject = target;
+                e.kind = static_cast<int32_t>(word(rdram, w + kWeaponKind));
+                e.level = static_cast<int32_t>(word(rdram, w + kWeaponLevel));
+                e.mode = static_cast<int32_t>(word(rdram, w + kWeaponMode));
+                e.damage = static_cast<int32_t>(word(rdram, w + kWeaponDamage));
+                e.speed = flt(rdram, w + kWeaponMph);
+                if (!adjustShotOnlineLocked(rdram, w, e))
+                    return false;
+            }
             if (setSpeed)
-                setFlt(rdram, weaponSlotAddress(weapons, slot) + kWeaponMph, speed);
+                setFlt(rdram, w + kWeaponMph, speed);
             return true;
         }
 
@@ -1105,14 +1126,20 @@ namespace tmb::net
             if (g_shotCallback)
             {
                 // Snapshot the event after online balance, before the callback; only fields the callback changes
-                // are written back. No callback (or offline with no changes) leaves the weapon untouched.
+                // are written back, and only online. Offline callbacks see the event but change nothing.
                 const int32_t beforeLevel = e.level, beforeMode = e.mode, beforeDamage = e.damage;
                 const float beforeX = e.x, beforeY = e.y, beforeZ = e.z, beforeAngle = e.angle, beforeSpeed = e.speed;
-                if (!g_shotCallback(e))
+                const bool keep = g_shotCallback(e);
+                if (tmb::rules::online() && !keep)
                 {
                     if (model != 0u)
                         setByte(rdram, model + 0xcu, 0u); // hide its model
                     setWord(rdram, w, 0u); // free the pool slot
+                    return;
+                }
+                if (!tmb::rules::online())
+                {
+                    emitLocked(e);
                     return;
                 }
                 if (e.level != beforeLevel)
@@ -1540,6 +1567,7 @@ namespace tmb::net
         {
             const uint32_t sp = (getRegU32(base, 29) - 0x500u) & ~0x0Fu;
             const uint32_t cs = carCs(vehicle);
+            setWord(rdram, vehicle + kFieldsSinceSpawn, 0u);
             invokeAt(rdram, runtime, base, sp, collisInitFirstFrame__7Vehicle_0x115b48, vehicle);
             invokeAt(rdram, runtime, base, sp, mathfCopyVector__FP8_fvectorT0_0x1daf88, vehicle + kTestPosition,
                      vehicle + kPosition);
@@ -2527,7 +2555,9 @@ namespace tmb::net
                     }
                 }
             }
+            g_skillMessageAdjust = tweak;
             tmb::original(SkillHD__6Weapon_0x1b5678, rdram, ctx, runtime);
+            g_skillMessageAdjust = false;
             if (tweak)
             {
                 const uint32_t post = word(rdram, owner + kSalvoHits);
@@ -2600,9 +2630,17 @@ namespace tmb::net
                     continue;
                 if (manhattanDist(rdram, pos, target + kPosition) > 40.0f)
                     continue;
-                const uint32_t damage = 8u + word(rdram, weapon + kWeaponAge) / 30u;
-                hitVehicleAtLocked(rdram, ctx, runtime, target, flt(rdram, pos), flt(rdram, pos + 4u),
-                                   flt(rdram, pos + 8u), damage, word(rdram, weapon + kWeaponOwnerId));
+                if (carIndex(rdram, g_game, owner) >= 0 && word(rdram, owner + kSalvoStamp) != 0u)
+                {
+                    const uint32_t hits = word(rdram, owner + kSalvoHits);
+                    if (hits < 5u)
+                    {
+                        setWord(rdram, owner + kSalvoHits, hits + 1u);
+                        const uint32_t damage = 8u + word(rdram, weapon + kWeaponAge) / 30u;
+                        hitVehicleAtLocked(rdram, ctx, runtime, target, flt(rdram, pos), flt(rdram, pos + 4u),
+                                           flt(rdram, pos + 8u), damage, word(rdram, weapon + kWeaponOwnerId));
+                    }
+                }
                 const uint32_t sp = (getRegU32(ctx, 29) - 0x200u) & ~0x0Fu;
                 invokeAt(rdram, runtime, ctx, sp, KillWeapon__6Weapon_0x1b9550, weapon);
                 break;
@@ -2625,6 +2663,15 @@ namespace tmb::net
                         return;
                     }
                 }
+            }
+            if (tmb::rules::online() && g_skillMessageAdjust)
+            {
+                // SkillHD's message id is the pre-hit salvo count; the online pre-decrement shifted it by one.
+                const uint32_t savedA1 = getRegU32(ctx, 5);
+                SET_GPR_U32(ctx, 5, savedA1 + 1u);
+                tmb::original(AddMessage__7TheGameiiii_0x112358, rdram, ctx, runtime);
+                SET_GPR_U32(ctx, 5, savedA1);
+                return;
             }
             tmb::original(AddMessage__7TheGameiiii_0x112358, rdram, ctx, runtime);
         }

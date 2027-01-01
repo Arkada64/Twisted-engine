@@ -19,8 +19,9 @@ Dog). The game loads eight real `Vehicle` records with their own models. After `
 - car 0 (the player car) is driven by the local pad;
 - cars 1 to 7 become player-state remote slots, use the 18 input bytes written with `setCarInputs`, and have no camera,
   no HUD and no pad. Their `playerIndex` (+0x20b4) and `viewIndex` (+0x20c0) are 3 (the game's arrays have 4 slots;
-  slot 3 has no local player), `hasCamera` (+0x20bc) is 0, each has its own zeroed controller record in unused AI
-  record memory with pad port -1 (+0x7b4), and the combo and frozen-pad handlers are skipped for them. `AddMessage`
+  slot 3 has no local player), `hasCamera` (+0x20bc) is 0, each has its own zeroed 0x7e4-byte controller record
+  packed into the unused AI record block (7 x 0x7e4 fits before drivers[0]) with pad port -1 (+0x7b4), and the combo
+  and frozen-pad handlers are skipped for them. `AddMessage`
   calls with view 3 and `playUniversalYouDidGoodSound` calls for slot 3 or a remote car are dropped;
 - they are removed from the AI list (`aiVehicles`, `aiCarCount`, `aiListCount`).
 
@@ -156,7 +157,7 @@ void setShotCallback(std::function<bool(Event &shot)> callback);
 
 - **Damage:** change `damage` or return `false` to refuse health loss. The game's own hit effects still run (with
   damage 0 when refused). `attacker` is the car number or -1.
-- **Death:** return `false` to refuse the blow-up. If health was 0 or less it is kept at 1. Online the callback is
+- **Death:** return `false` to refuse the blow-up. If health was 0 or less it is kept at 1. The callback is
   asked at the top of `Vehicle::vehicleUpdate` when a blow-up is pending and the car is not airborne; an approval is
   remembered so `vehicleBlowUpCar` does not ask a second time.
 - **Pickup:** return `false` to refuse the pickup; `pickup` is the slot number 0..104 and `kind` its kind. A hidden
@@ -192,7 +193,8 @@ void setAfterStepCallback(std::function<void(uint64_t step)> callback);
   point into the car's muzzle +0x2760, `level` into car +0x2238[weapon], `mode` (0 front, non-zero rear) into car
   +0x2144 and `angle` into the model angles, then restores the four. It passes target as argument 4 and 0 as the
   target point (argument 5), and sets the weapon speed afterwards. `target` is a car number or -1. It does not fire
-  the shot callback or a `Shot` event.
+  the shot callback or a `Shot` event; online it applies the same shot balance rules (damage 5 fire ball/kind 1
+  zoomie, special shot counters) as a normal shot. Warthog's online fireball uses the same path.
 - `placeCar` runs `Vehicle::vehicleInit`, then `vehicleSetToPosition` at z + 5, then the rest of the game's
   `gameGetStartPoint` placement: `collisInitFirstFrame`, test positions +0x260 (z + 2) and +0x270 (z + 5),
   `playerPos`, zero speeds/vectors, matrices from the model, reparented cs and the camera reset when the car has a
@@ -258,8 +260,10 @@ All of these run only when `tmb::rules::online()` is true; offline modes keep re
 - **Known limits (compiled only):** Warthog's flame reach is still retail's 250 (the limit is a constant inside the
   game's special routine and was not patched); Minion's "also without a target" is not added (the retail arena-point
   fallback still applies); Blitzkrieg's blast range 200 is not changed; rocks still break on retail's 45-degree
-  slope. Outlaw's cancelled shots free the new weapon at once and the weapon slot 1 ammo is given back at the next
-  rule step.
+  slope; lock-on still uses the earlier post-filter approximation (Evade 200, clears the target instead of taking
+  the next car, no +20 degree upward cone for Roadkill/Sweet Tooth/satellite, no Outlaw 900 limit, Relic Buster does
+  not see through Assassin). Outlaw's cancelled shots free the new weapon at once and the weapon slot 1 ammo is
+  given back at the next rule step.
 - **Test match note:** `TMB_TEST_MATCH=1` turns the rules switch on for the whole process and never turns it off
   again (there is no match-end hook yet). Run a test match in a separate process from offline matches.
 
@@ -307,3 +311,8 @@ Review 2 (A1, B1-B6, C) and section 4's second pass were only compiled and check
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
+
+Second audit fix commit: pending (offline shot callback writes/cancels nothing, B2 death check in both modes, B6
+controller records packed without overwriting `drivers[0]`, `placeCar` clears `fieldsSinceSpawn`, online shot rules
+applied to `fireWeapon`/Warthog fireballs, rock proximity hits use the 5-rock salvo cap, SkillHD message ids
+deshifted).
