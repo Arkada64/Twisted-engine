@@ -446,6 +446,59 @@ static void testA6()
 static int generatedDetonate = 0;
 void DetonateWeapon__7WeaponsP6Weaponf_0x1b9b68(uint8_t *, R5900Context *, Runtime *) { ++generatedDetonate; }
 
+static void testSparse()
+{
+    net::endMatch();
+    std::fill(ram.begin(), ram.end(), 0);
+    net::MatchCar cars[8];
+    cars[2] = net::MatchCar{true, 0xa0u, net::Owner::Mine};
+    cars[5] = net::MatchCar{true, 0x40u, net::Owner::Other};
+    check(net::startMatch(cars, 2, "SUBURB", "deathmatch"), "sparse: startMatch");
+    net::onRuleStep(ram.data(), GAME);
+    SW(GAME + 0x1b3db4u, 2u);
+    SW(GAME + 0x1b28b0u, veh(0)); // game player vehicle
+    SW(GAME + 0x1b28c0u, veh(1)); // game AI list entry 0
+    SW(GAME + 0x1b3dc0u, 1u);
+    SW(GAME + 0x1b3dc4u, 1u);
+    SW(0x4fad28u, SHELL);
+    setupCar(0, 0xa0u, net::Owner::Mine, 11, 12, 13, 0x1002u);
+    setupCar(1, 0x40u, net::Owner::Other, 21, 22, 23, 0x1005u);
+    R5900Context ip = baseCtx();
+    SET_GPR_U32(&ip, 4, SHELL);
+    callHook(0x15eeb0u, ip);
+    float x = 0, y = 0, z = 0;
+    check(net::getCarPosition(2, x, y, z) && near(x, 11) && near(y, 12) && near(z, 13),
+          "sparse: entry 2 reads game slot 0");
+    check(net::getCarPosition(5, x, y, z) && near(x, 21) && near(y, 22) && near(z, 23),
+          "sparse: entry 5 reads game slot 1");
+    check(net::setCarPosition(5, 31, 32, 33) && near(F(veh(1) + 0x1d0u), 31),
+          "sparse: entry 5 writes game slot 1");
+    check(net::setCarOwner(2, net::Owner::Mine) && net::getCarOwner(2) == net::Owner::Mine,
+          "sparse: owner entry lookup");
+    net::clearEvents();
+    R5900Context h = takeHitCtx(1, 0, 3);
+    callHook(0x1ad208u, h);
+    net::Event ev;
+    bool got = false;
+    while (net::pollEvent(ev))
+        if (ev.type == net::EventType::Damage)
+        {
+            got = true;
+            check(ev.car == 5 && ev.other == 2, "sparse: events report entry numbers");
+        }
+    check(got, "sparse: damage event emitted");
+    check(net::addCar(5, 0x40u, net::Owner::HostBot), "sparse: active addCar owner change");
+    check(W(veh(1) + 0x580u) == 2u && W(GAME + 0x1b3dc4u) == 1u && W(GAME + 0x1b28c0u) == veh(1),
+          "sparse: HostBot added to AI list");
+    check(net::removeCar(5), "sparse: removeCar entry 5");
+    check(W(GAME + 0x1b3dc4u) == 0u && W(GAME + 0x1b28c0u) == 0u && W(GAME + 0x1b3decu) == 0u,
+          "sparse: removeCar clears AI list and interactive id");
+    check(net::addCar(5, 0x40u, net::Owner::HostBot), "sparse: addCar after remove");
+    check(W(veh(1) + 0x580u) == 2u && W(GAME + 0x1b3dc4u) == 1u && W(GAME + 0x1b3decu) == 0x1005u,
+          "sparse: addCar restores AI list and interactive id");
+    net::endMatch();
+}
+
 static void testD()
 {
     // startSpecial / endSpecial: start sets the special up; end is timer 1 and stays 1.
@@ -469,6 +522,17 @@ static void testD()
     uint32_t stamp = W(veh(0) + 0x2504u);
     check(stamp != 0u && W(veh(0) + 0x2508u) == 0u, "D: startVolley sets stamp and 0 hits");
     check(net::startVolley(0) && W(veh(0) + 0x2504u) != stamp, "D: new stamp each volley");
+
+    // D6: a refused remote CreateWeapon returns 0 (not a stale pointer).
+    begin(1);
+    setupCar(0, 0x20u, net::Owner::Other, 0, 0, 0, 0x1000u);
+    R5900Context rc = baseCtx();
+    SET_GPR_U32(&rc, 2, 0xdeadbeefu);
+    SET_GPR_U32(&rc, 4, GAME + 0x190c20u);
+    SET_GPR_U32(&rc, 5, 0x11u);
+    SET_GPR_U32(&rc, 6, veh(0));
+    callHook(0x1b72f0u, rc);
+    check(getRegU32(&rc, 2) == 0u, "D6: refused remote CreateWeapon clears the return value");
 
     // addCar / removeCar, and MyBot <-> HostBot keeps state 2.
     begin(1);
@@ -585,6 +649,7 @@ int main()
     testA4();
     testA5();
     testA6();
+    testSparse();
     testD();
     testShowRelicAndObject();
     if (generatedDetonate != 1) check(false, "D: generated detonate was called");

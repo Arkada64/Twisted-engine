@@ -121,7 +121,18 @@ namespace tmb::net
         int g_matchMode = 0;
         int g_matchLevel = -1;
         int g_matchEntryForSlot[kCarLimit] = {-1, -1, -1, -1, -1, -1, -1, -1};
+        int g_entryToSlot[kCarLimit] = {0, 1, 2, 3, 4, 5, 6, 7};
         bool g_slotActive[kCarLimit] = {true, true, true, true, true, true, true, true};
+        int slotForEntry(int entry)
+        {
+            return entry >= 0 && entry < kCarLimit ? g_entryToSlot[entry] : -1;
+        }
+        int entryForSlot(int slot)
+        {
+            if (slot < 0 || slot >= kCarLimit)
+                return -1;
+            return g_matchEntryForSlot[slot] >= 0 ? g_matchEntryForSlot[slot] : slot;
+        }
         uint32_t g_volleyStamp = 0u;
         uint64_t g_ruleStep = 0;
         Cause g_damageCause = Cause::Ordinary;
@@ -397,6 +408,11 @@ namespace tmb::net
 
         void emitLocked(Event event)
         {
+            // Public car numbers are match-entry slots; internal hooks use game vehicle slots.
+            if (event.car >= 0 && event.car < kCarLimit)
+                event.car = entryForSlot(event.car);
+            if (event.other >= 0 && event.other < kCarLimit)
+                event.other = entryForSlot(event.other);
             event.step = g_ruleStep;
             if (g_callback)
             {
@@ -631,6 +647,7 @@ namespace tmb::net
                 g_special[i] = OnlineSpecial{};
                 g_slotActive[i] = false;
                 g_matchEntryForSlot[i] = -1;
+                g_entryToSlot[i] = -1;
                 std::memset(g_testInputs[i], 0, kInputCount);
                 const uint32_t vehicle = carAddress(i);
                 if (vehicle != 0u)
@@ -674,6 +691,8 @@ namespace tmb::net
                 {
                     g_slotActive[playerSlot] = true;
                     g_matchEntryForSlot[playerSlot] = orderCount > 0 ? order[0] : -1;
+                    if (orderCount > 0 && order[0] >= 0)
+                        g_entryToSlot[order[0]] = playerSlot;
                     Owner owner = g_mySlot >= 0 && orderCount > 0 && g_matchCars[order[0]].owner != Owner::None
                                       ? g_matchCars[order[0]].owner
                                       : Owner::Mine;
@@ -707,6 +726,8 @@ namespace tmb::net
                     }
                     g_slotActive[slot] = true;
                     g_matchEntryForSlot[slot] = entry;
+                    if (entry >= 0)
+                        g_entryToSlot[entry] = slot;
                     g_owner[slot] = owner;
                     setByte(rdram, vehicle + kAssassinFlag, 0u);
                     if (owner == Owner::MyBot || owner == Owner::HostBot)
@@ -776,6 +797,12 @@ namespace tmb::net
                 setWord(rdram, game + kAiCarListCount, 0u);
                 setWord(rdram, game + kAiCarListCount - 4u, 0u); // aiCarCount +0x1b3dc0
             }
+            if (!g_matchConfigured)
+                for (int i = 0; i < kCarLimit; ++i)
+                {
+                    g_entryToSlot[i] = i;
+                    g_matchEntryForSlot[i] = i;
+                }
             clearFakeAimLocked(rdram);
             scanObjectsLocked(rdram);
             g_fakeAimChecked = false;
@@ -838,7 +865,7 @@ namespace tmb::net
                 if (car >= 0 && g_deathCallback && byte(rdram, vehicle + kBlowUpPending) != 0u &&
                     word(rdram, vehicle + kAirborne) == 0u)
                 {
-                    if (!g_deathCallback(car))
+                    if (!g_deathCallback(entryForSlot(car)))
                     {
                         setByte(rdram, vehicle + kBlowUpPending, 0u);
                         if (flt(rdram, vehicle + kHealth) <= 0.0f)
@@ -927,7 +954,12 @@ namespace tmb::net
             {
                 const int32_t beforeLevel = e.level, beforeMode = e.mode, beforeDamage = e.damage;
                 const float beforeX = e.x, beforeY = e.y, beforeZ = e.z, beforeAngle = e.angle, beforeSpeed = e.speed;
+                const int32_t slotCar = e.car, slotOther = e.other;
+                e.car = slotCar >= 0 ? entryForSlot(slotCar) : -1;
+                e.other = slotOther >= 0 ? entryForSlot(slotOther) : -1;
                 const bool keep = g_shotCallback(e);
+                e.car = slotCar;
+                e.other = slotOther;
                 if (tmb::rules::online() && !keep)
                 {
                     if (model != 0u)
@@ -2092,7 +2124,10 @@ namespace tmb::net
                 const int ownerSlot = carIndex(rdram, g_game, createOwner);
                 if (ownerSlot >= 0 && (g_owner[ownerSlot] == Owner::Other || g_owner[ownerSlot] == Owner::HostBot) &&
                     createKind != 0x00u && createKind != 0x09u)
+                {
+                    SET_GPR_U32(ctx, 2, 0u);
                     return;
+                }
             }
             // Mr. Grimm's scythe (kind 0x1a): TMBO looks for a target in 13 degrees before creating it.
             if (tmb::rules::online() && g_game != 0u && createKind == 0x1au && createOwner != 0u &&
@@ -2126,7 +2161,10 @@ namespace tmb::net
             callPrior(kWeaponsCreateWeapon, CreateWeapon__7WeaponsiP7VehicleT2P8_fvector_0x1b72f0, rdram, ctx, runtime);
             const int slot = findNewWeapon(weapons, before);
             if (slot < 0)
+            {
+                SET_GPR_U32(ctx, 2, 0u);
                 return;
+            }
             if (slot < static_cast<int>(kWeaponCount))
                 g_halLanded[slot] = 0;
             const uint32_t w = weaponSlotAddress(weapons, slot);
@@ -2150,20 +2188,29 @@ namespace tmb::net
             e.angle = ownAngles ? flt(rdram, w + kWeaponHeading)
                                 : (model != 0u ? flt(rdram, model + kCsYaw) : flt(rdram, w + kWeaponHeading));
             if (tmb::rules::online() && !adjustShotOnlineLocked(rdram, w, e, false))
+            {
+                SET_GPR_U32(ctx, 2, 0u);
                 return;
+            }
             if (g_shotCallback)
             {
                 // Snapshot the event after online balance, before the callback; only fields the callback changes
                 // are written back, and only online. Offline callbacks see the event but change nothing.
                 const int32_t beforeLevel = e.level, beforeMode = e.mode, beforeDamage = e.damage;
                 const float beforeX = e.x, beforeY = e.y, beforeZ = e.z, beforeAngle = e.angle, beforeSpeed = e.speed;
+                const int32_t slotCar = e.car, slotOther = e.other;
+                e.car = slotCar >= 0 ? entryForSlot(slotCar) : -1;
+                e.other = slotOther >= 0 ? entryForSlot(slotOther) : -1;
                 const bool keep = g_shotCallback(e);
+                e.car = slotCar;
+                e.other = slotOther;
                 if (tmb::rules::online() && !keep)
                 {
                     if (model != 0u)
                         setByte(rdram, model + 0xcu, 0u); // hide its model
                     setWord(rdram, w, 0u); // free the pool slot
                     g_weaponTags.erase(w);
+                    SET_GPR_U32(ctx, 2, 0u);
                     return;
                 }
                 if (e.tag > 0)
@@ -2274,7 +2321,8 @@ namespace tmb::net
                     }
                     if (g_damageCallback)
                     {
-                        const bool keep = g_damageCallback(victimIndex, attackerIndex, damage);
+                        const bool keep = g_damageCallback(entryForSlot(victimIndex),
+                                                             attackerIndex >= 0 ? entryForSlot(attackerIndex) : -1, damage);
                         if (!keep)
                             damage = 0.0f;
                     }
@@ -2295,8 +2343,8 @@ namespace tmb::net
                             {
                                 RelicEffect re;
                                 re.relic = 3;
-                                re.from = victimIndex;
-                                re.to = attackerIndex;
+                                re.from = entryForSlot(victimIndex);
+                                re.to = entryForSlot(attackerIndex);
                                 re.amount = exactDamage;
                                 g_relicCallback(re);
                             }
@@ -2366,8 +2414,8 @@ namespace tmb::net
                                 {
                                     RelicEffect re;
                                     re.relic = 8;
-                                    re.from = attackerIndex;
-                                    re.to = victimIndex;
+                                    re.from = entryForSlot(attackerIndex);
+                                    re.to = entryForSlot(victimIndex);
                                     re.amount = amount;
                                     g_relicCallback(re);
                                 }
@@ -2401,8 +2449,8 @@ namespace tmb::net
                                 {
                                     RelicEffect re;
                                     re.relic = 4;
-                                    re.from = attackerIndex;
-                                    re.to = victimIndex;
+                                    re.from = entryForSlot(attackerIndex);
+                                    re.to = entryForSlot(victimIndex);
                                     re.amount = 0.0f;
                                     g_relicCallback(re);
                                 }
@@ -2460,7 +2508,7 @@ namespace tmb::net
                 {
                     g_deathApproved[car] = false; // already approved at the top of vehicleUpdate
                 }
-                else if (g_deathCallback && !g_deathCallback(car))
+                else if (g_deathCallback && !g_deathCallback(entryForSlot(car)))
                 {
                     if (flt(rdram, vehicle + kHealth) <= 0.0f)
                         setFlt(rdram, vehicle + kHealth, 1.0f);
@@ -2513,7 +2561,7 @@ namespace tmb::net
                     y = flt(rdram, cs + 0x14u);
                     z = flt(rdram, cs + 0x18u);
                 }
-                if (g_pickupCallback && !g_pickupCallback(car, pickup, kind))
+                if (g_pickupCallback && !g_pickupCallback(entryForSlot(car), pickup, kind))
                 {
                     ctx->pc = getRegU32(ctx, 31);
                     return;
@@ -3125,7 +3173,8 @@ namespace tmb::net
             g_assassinHidden[i] = false;
             g_remote[i] = false;
             g_special[i] = OnlineSpecial{};
-            g_matchEntryForSlot[i] = -1;
+            g_matchEntryForSlot[i] = i;
+            g_entryToSlot[i] = i;
             g_damageRest[i] = 0.0f;
         }
         tmb::rules::setOnline(true);
@@ -3192,7 +3241,8 @@ namespace tmb::net
             g_deathApproved[i] = false;
             g_special[i] = OnlineSpecial{};
             g_slotActive[i] = true;
-            g_matchEntryForSlot[i] = -1;
+            g_matchEntryForSlot[i] = i;
+            g_entryToSlot[i] = i;
             g_damageRest[i] = 0.0f;
             std::memset(g_testInputs[i], 0, kInputCount);
         }
@@ -3211,6 +3261,8 @@ namespace tmb::net
     bool removeCar(int car)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        const int entry = car;
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit || !g_slotActive[car])
             return false;
         const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
@@ -3225,14 +3277,48 @@ namespace tmb::net
             setByte(g_rdram, cs + 0xcu, 0u);
         if (shadow != 0u)
             setByte(g_rdram, shadow + 0xcu, 0u);
+        // Remove the vehicle from the AI list and the interactive/vehicle tables.
+        for (int i = 0; i < 10; ++i)
+        {
+            const uint32_t at = g_game + kAiVehicles + 4u * static_cast<uint32_t>(i);
+            if (word(g_rdram, at) == vehicle)
+            {
+                for (int j = i + 1; j < 10; ++j)
+                    setWord(g_rdram, g_game + kAiVehicles + 4u * static_cast<uint32_t>(j - 1),
+                            word(g_rdram, g_game + kAiVehicles + 4u * static_cast<uint32_t>(j)));
+                setWord(g_rdram, g_game + kAiVehicles + 36u, 0u);
+                uint32_t count = word(g_rdram, g_game + kAiCarListCount);
+                if (count > 0u)
+                    --count;
+                setWord(g_rdram, g_game + kAiCarListCount, count);
+                setWord(g_rdram, g_game + kAiCarListCount - 4u, count);
+                break;
+            }
+        }
+        setWord(g_rdram, g_game + kVehicleInteractiveIds + 4u * static_cast<uint32_t>(car), 0u);
+        for (int i = 0; i < kInputCount; ++i)
+            setByte(g_rdram, vehicle + kInputs + i, 0u);
+        for (auto it2 = g_weaponTags.begin(); it2 != g_weaponTags.end();)
+        {
+            if (it2->second.car == car)
+                it2 = g_weaponTags.erase(it2);
+            else
+                ++it2;
+        }
         g_remote[car] = false;
         g_slotActive[car] = false;
+        g_owner[car] = Owner::None;
         g_relic[car] = -1;
         g_relicBaseMax[car] = 0.0f;
         g_assassinHidden[car] = false;
         g_deathApproved[car] = false;
         g_special[car] = OnlineSpecial{};
         g_damageRest[car] = 0.0f;
+        if (entry >= 0 && entry < kCarLimit && g_matchCars[entry].used)
+        {
+            g_matchCars[entry].used = false;
+            g_matchCars[entry].owner = Owner::None;
+        }
         std::deque<Pending> kept;
         for (const Pending &p : g_pending)
             if (p.car != car)
@@ -3244,8 +3330,13 @@ namespace tmb::net
     bool addCar(int car, uint32_t kind, Owner owner)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
-        if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit || kind == 0u)
+        const int entry = car;
+        int slot = slotForEntry(car);
+        if (g_rdram == nullptr || g_game == 0u || entry < 0 || entry >= kCarLimit || kind == 0u)
             return false;
+        if (slot < 0)
+            return false; // no loaded vehicle record for an entry that was empty at level load
+        car = slot;
         const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
         if (vehicle == 0u)
             return false;
@@ -3272,11 +3363,27 @@ namespace tmb::net
             setWord(g_rdram, vehicle + kKind, kind);
         }
         g_owner[car] = owner;
-        g_matchCars[car] = MatchCar{true, kind, owner};
+        g_matchCars[entry] = MatchCar{true, kind, owner};
+        g_entryToSlot[entry] = car;
+        g_matchEntryForSlot[car] = entry;
         if (owner == Owner::MyBot || owner == Owner::HostBot)
         {
             g_remote[car] = false;
             setWord(g_rdram, vehicle + kState, 2u);
+            bool present = false;
+            uint32_t count = word(g_rdram, g_game + kAiCarListCount);
+            for (uint32_t i = 0; i < count && i < 10u; ++i)
+                if (word(g_rdram, g_game + kAiVehicles + 4u * i) == vehicle)
+                    present = true;
+            if (!present && count < 10u)
+            {
+                setWord(g_rdram, g_game + kAiVehicles + 4u * count, vehicle);
+                ++count;
+                setWord(g_rdram, g_game + kAiCarListCount, count);
+                setWord(g_rdram, g_game + kAiCarListCount - 4u, count);
+            }
+            setWord(g_rdram, g_game + kVehicleInteractiveIds + 4u * static_cast<uint32_t>(car),
+                    word(g_rdram, vehicle + kOwnerId));
         }
         else if (owner == Owner::Other || owner == Owner::Watching)
         {
@@ -3300,6 +3407,7 @@ namespace tmb::net
     bool startVolley(int car)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit || !g_slotActive[car])
             return false;
         const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
@@ -3316,6 +3424,7 @@ namespace tmb::net
     bool startSpecial(int car)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit || !g_slotActive[car])
             return false;
         Pending p;
@@ -3328,6 +3437,7 @@ namespace tmb::net
     bool endSpecial(int car)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit || !g_slotActive[car])
             return false;
         Pending p;
@@ -3346,6 +3456,9 @@ namespace tmb::net
     bool hurtCar(int car, int by, float damage)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
+        if (by >= 0)
+            by = slotForEntry(by);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit || !g_slotActive[car] ||
             by < -1 || by >= kCarLimit || !std::isfinite(damage))
             return false;
@@ -3373,13 +3486,14 @@ namespace tmb::net
     bool changeShot(const ShotChange &change)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
-        if (g_rdram == nullptr || g_game == 0u || change.car < 0 || change.car >= kCarLimit || change.tag <= 0 ||
+        const int changeSlot = slotForEntry(change.car);
+        if (g_rdram == nullptr || g_game == 0u || changeSlot < 0 || change.tag <= 0 ||
             (change.what != 1 && change.what != 2) || !std::isfinite(change.x) || !std::isfinite(change.y) ||
             !std::isfinite(change.z) || !std::isfinite(change.angle))
             return false;
         for (const auto &kv : g_weaponTags)
         {
-            if (kv.second.tag != change.tag || kv.second.car != change.car)
+            if (kv.second.tag != change.tag || kv.second.car != changeSlot)
                 continue;
             const uint32_t w = kv.first;
             if (word(g_rdram, w) == 0u)
@@ -3462,15 +3576,17 @@ namespace tmb::net
     bool carValid(int car)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
-        return g_rdram != nullptr && car >= 0 && car < carCount() && g_slotActive[car];
+        const int slot = slotForEntry(car);
+        return g_rdram != nullptr && slot >= 0 && slot < carCount() && g_slotActive[slot];
     }
 
     bool getCar(int car, CarState &state)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
-        if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit || !g_slotActive[car])
+        const int slot = slotForEntry(car);
+        if (g_rdram == nullptr || g_game == 0u || slot < 0 || slot >= kCarLimit || !g_slotActive[slot])
             return false;
-        const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
+        const uint32_t vehicle = carAddress(static_cast<uint32_t>(slot));
         state.x = flt(g_rdram, vehicle + kPosition);
         state.y = flt(g_rdram, vehicle + kPosition + 4u);
         state.z = flt(g_rdram, vehicle + kPosition + 8u);
@@ -3543,9 +3659,10 @@ namespace tmb::net
             !setCarState(car, state.state))
             return false;
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
-        if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
+        const int slot = slotForEntry(car);
+        if (g_rdram == nullptr || g_game == 0u || slot < 0 || slot >= kCarLimit)
             return false;
-        const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
+        const uint32_t vehicle = carAddress(static_cast<uint32_t>(slot));
         setFlt(g_rdram, vehicle + kTurningSpeed, state.turningSpeed);
         // Do not write the state bytes directly: queue the game's own action for each transition.
         const bool oldJumping = byte(g_rdram, vehicle + kJumping) != 0u;
@@ -3559,7 +3676,7 @@ namespace tmb::net
         auto queueState = [&](Pending::Type type) {
             Pending p;
             p.type = type;
-            p.car = car;
+            p.car = slot;
             g_pending.push_back(p);
         };
         if (newJumping && !oldJumping)
@@ -3591,6 +3708,7 @@ namespace tmb::net
     bool getCarPosition(int car, float &x, float &y, float &z)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
@@ -3603,6 +3721,7 @@ namespace tmb::net
     bool setCarPosition(int car, float x, float y, float z)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
@@ -3625,6 +3744,7 @@ namespace tmb::net
     bool getCarSpeed(int car, float &speed)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         speed = flt(g_rdram, carAddress(static_cast<uint32_t>(car)) + kSpeed);
@@ -3634,6 +3754,7 @@ namespace tmb::net
     bool setCarSpeed(int car, float speed)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
@@ -3645,6 +3766,7 @@ namespace tmb::net
     bool getCarHeading(int car, float &heading)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         const uint32_t cs = carCs(carAddress(static_cast<uint32_t>(car)));
@@ -3655,6 +3777,7 @@ namespace tmb::net
     bool setCarHeading(int car, float heading)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         const uint32_t cs = carCs(carAddress(static_cast<uint32_t>(car)));
@@ -3666,6 +3789,7 @@ namespace tmb::net
     bool getCarHealth(int car, float &health, float *maxHealth)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
@@ -3678,6 +3802,7 @@ namespace tmb::net
     bool setCarHealth(int car, float health)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
@@ -3689,6 +3814,7 @@ namespace tmb::net
     bool getCarInputs(int car, uint8_t out[kInputCount])
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit || out == nullptr)
             return false;
         bytes(g_rdram, carAddress(static_cast<uint32_t>(car)) + kInputs, out, kInputCount);
@@ -3698,6 +3824,7 @@ namespace tmb::net
     bool setCarInputs(int car, const uint8_t inputs[kInputCount])
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit || inputs == nullptr)
             return false;
         std::memcpy(g_testInputs[car], inputs, kInputCount);
@@ -3710,6 +3837,7 @@ namespace tmb::net
     bool getCarState(int car, uint32_t &state)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         state = word(g_rdram, carAddress(static_cast<uint32_t>(car)) + kState);
@@ -3719,6 +3847,7 @@ namespace tmb::net
     bool setCarState(int car, uint32_t state)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         setWord(g_rdram, carAddress(static_cast<uint32_t>(car)) + kState, state);
@@ -3728,6 +3857,7 @@ namespace tmb::net
     bool setCarOwner(int car, Owner owner)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         switch (owner)
@@ -3773,6 +3903,7 @@ namespace tmb::net
     Owner getCarOwner(int car)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return Owner::None;
         return g_owner[car];
@@ -3781,6 +3912,7 @@ namespace tmb::net
     bool setRelic(int car, int relic)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit || relic < -1 || relic > 11)
             return false;
         applyRelicLocked(car, relic);
@@ -3790,6 +3922,7 @@ namespace tmb::net
     int getRelic(int car)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return -1;
         return g_relic[car];
@@ -3839,6 +3972,7 @@ namespace tmb::net
     bool killCar(int car)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
@@ -3901,6 +4035,7 @@ namespace tmb::net
     bool givePickup(int car, int kind)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         return givePickupLocked(car, kind);
     }
 
@@ -3908,6 +4043,9 @@ namespace tmb::net
                     float speed, int mode, int tag)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
+        if (target >= 0)
+            target = slotForEntry(target);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit || weapon < 0 || weapon >= 0x24 ||
             target < -1 || target >= kCarLimit || !std::isfinite(fromX) || !std::isfinite(fromY) ||
             !std::isfinite(fromZ) || !std::isfinite(angle) || !std::isfinite(speed))
@@ -3933,6 +4071,7 @@ namespace tmb::net
     bool startShield(int car)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         Pending p;
@@ -3945,6 +4084,7 @@ namespace tmb::net
     bool freeze(int car)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         Pending p;
@@ -3957,6 +4097,7 @@ namespace tmb::net
     bool cloak(int car, bool on)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         Pending p;
@@ -3969,6 +4110,7 @@ namespace tmb::net
     bool jump(int car)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
             return false;
         Pending p;
@@ -3981,6 +4123,7 @@ namespace tmb::net
     bool placeCar(int car, float x, float y, float z, float angle)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        car = slotForEntry(car);
         if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit || !std::isfinite(x) ||
             !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(angle))
             return false;
@@ -4133,7 +4276,7 @@ namespace tmb::net
             else if (what == 2) { if (st.explodeReported) return; st.explodeReported = true; }
             const uint32_t model = word(rdram, weapon + kWeaponModel);
             ShotChange c;
-            c.car = car;
+            c.car = entryForSlot(car);
             c.tag = st.tag;
             c.what = what;
             if (model != 0u)
