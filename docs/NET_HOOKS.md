@@ -303,7 +303,7 @@ Review 2 (A1, B1-B6, C) and section 4's second pass were only compiled and check
 | 3 Hooks, actions, pickup control, weapon data | `ed2a78d` | No | Yes |
 | 4 Online balance extras | `a158727` | No | Yes |
 | 5 Relics | `e6b977a` | No | Yes |
-| Review 2 A1, B1-B6, C and section 4 second pass | pending | No | Yes |
+| Review 2 A1, B1-B6, C and section 4 second pass | `0e5c37b` | No | Yes |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
