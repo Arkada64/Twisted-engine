@@ -86,6 +86,8 @@ namespace tmb::net
 {
     void install(tmb::Registry &runtime);
     void onRuleStep(uint8_t *rdram, uint32_t game);
+    void onRuleStepEnd(uint8_t *rdram, uint32_t game);
+    void onGameUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 }
 
 namespace tmb::widescreen
@@ -777,6 +779,7 @@ namespace
     void substepReturn(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         Substeps &s = g_substeps;
+        tmb::net::onRuleStepEnd(rdram, s.self);
         if (++s.step < s.steps)
         {
             runSubstep(rdram, ctx, runtime);
@@ -1037,6 +1040,7 @@ namespace
             g_lastRuleClock = -1.0;
             g_ruleAccumulator = 0.0;
             traceFrameSteps(1);
+            tmb::net::onGameUpdate(rdram, ctx, runtime);
             tmb::original(Update__7TheGame_0x12fe28, rdram, ctx, runtime);
             return;
         }
@@ -1075,6 +1079,7 @@ namespace
             }
         }
         traceFrameSteps(steps);
+        tmb::net::onGameUpdate(rdram, ctx, runtime);
         s.step = 0;
         s.steps = steps;
         s.totalFields = *gpGlobal(rdram, kFieldsLastFrameGpOffset);

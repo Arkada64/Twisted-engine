@@ -52,11 +52,23 @@ struct tmb::net::CarState {
     float x, y, z;                         // position
     float speed;                           // signed speed along the drive direction
     float heading;                         // yaw in radians
+    float turningSpeed;                    // +0x208 (NetVehicle +0x18)
     float health, maxHealth;
     uint8_t inputs[18];                    // the car's pad bytes
     uint32_t state;                        // 0 unused, 1 player, 2 AI, 3 traffic
     uint32_t kind;                         // car model kind
     uint32_t player;                       // player number
+    uint16_t states;                       // MATCH.md 3: 0x07 Crazy 8, 0x08 jump, 0x10 shield,
+                                           // 0x20 frozen, 0x40 invisible, 0x80, 0x100 Axel/Shadow special
+    uint16_t weaponBits;                   // one bit per 9 weapon slots: any ammo (read only)
+    uint8_t chosenWeapon;                  // +0x2140 launcherWeapon (retail's chosen weapon)
+    uint8_t flags;                         // 01 special, 02 visible, 08 just died, 20 dead, 80 +0x218c
+    uint32_t ammo[9];                      // +0x22c4 weaponAmmo[9]
+    uint32_t weaponLevel;                  // weaponVariant[chosenWeapon], 0 if out of range
+    uint32_t specialActive, specialTimer;  // +0x23bc, +0x23c0
+    float turbo;                           // +0x410
+    float energy, maxEnergy;               // +0x2214, +0x2218
+    uint8_t dead, blowUpPending;           // +0x475, +0x476
 };
 
 bool getCar(int car, CarState &state);
@@ -99,12 +111,19 @@ enum class EventType : uint8_t { Shot, Damage, Death, Pickup };
 
 struct Event {
     EventType type;
-    int32_t car;        // Shot: shooter; Damage: victim; Death: victim; Pickup: the car
-    int32_t other;      // Shot: target car or -1; Damage: attacker or -1
-    int32_t kind;       // Shot: weapon type; Pickup: pickup kind (0..16)
-    float value;        // Damage: damage amount
-    float x, y, z;      // Shot: spawn point; Damage/Death: car position; Pickup: pickup position
-    uint64_t step;      // fixed 1/60 s rule step when it happened
+    int32_t car;          // Shot: shooter; Damage: victim; Death: victim; Pickup: the car
+    int32_t other;        // Shot: target car or -1; Damage: attacker or -1
+    int32_t kind;         // Shot: weapon type; Pickup: pickup kind (0..17)
+    float value;          // Damage: damage amount
+    float x, y, z;        // Shot: position; Damage/Death: car position; Pickup: pickup position
+    int32_t pickup;       // Pickup: pickup slot number 0..104
+    int32_t level;        // Shot: weapon level/variant
+    int32_t mode;         // Shot: dropped/mode
+    int32_t damage;       // Shot: weapon damage
+    float angle;          // Shot: heading in radians
+    float speed;          // Shot: speed (mph)
+    uint32_t targetObject; // Shot: target pointer (0 if none or a point shot)
+    uint64_t step;        // fixed 1/60 s rule step when it happened
 };
 
 void setEventCallback(std::function<void(const Event &)> callback);
@@ -114,13 +133,60 @@ void clearEvents();
 
 | Event | When | Fields |
 |---|---|---|
-| `Shot` | `TheGame::CreateWeapon` makes a weapon | `car` shooter, `other` target, `kind` weapon type, `x/y/z` spawn point |
+| `Shot` | `Weapons::CreateWeapon` made a weapon (after the record is filled) | `car` shooter, `other` target, `kind` weapon, `level`, `angle`, `speed`, `targetObject`, `mode`, `damage`, `x/y/z` position |
 | `Damage` | `Vehicle::vehicleTakeHit` lowered the car's health | `car` victim, `other` attacker, `value` health lost, `x/y/z` victim position |
 | `Death` | `Vehicle::vehicleBlowUpCar` runs | `car` victim, `x/y/z` victim position |
-| `Pickup` | `Pickups::TakeHit` took the pickup (its model is hidden) | `car` car, `kind` pickup kind, `x/y/z` pickup position |
+| `Pickup` | `Pickups::TakeHit` took the pickup (its model is hidden) | `car` car, `kind` pickup kind, `pickup` slot 0..104, `x/y/z` pickup position |
 
 The callback runs on the game thread. A function set with `setEventCallback` receives each event at once; if no
 callback is set, use `pollEvent` or `clearEvents`.
+
+## Hooks that refuse or change actions
+
+All callbacks run on the game thread.
+
+```cpp
+void setDamageCallback(std::function<bool(int victim, int attacker, float &damage)> callback);
+void setDeathCallback(std::function<bool(int car)> callback);
+void setPickupCallback(std::function<bool(int car, int pickup, int kind)> callback);
+void setShotCallback(std::function<bool(Event &shot)> callback);
+```
+
+- **Damage:** change `damage` or return `false` to refuse health loss. The game's own hit effects still run (with
+  damage 0 when refused). `attacker` is the car number or -1.
+- **Death:** return `false` to refuse the blow-up. If health was 0 or less it is kept at 1.
+- **Pickup:** return `false` to refuse the pickup; `pickup` is the slot number 0..104 and `kind` its kind.
+- **Shot:** runs in `Weapons::CreateWeapon` after the new weapon record is filled and before the next game step.
+  Change `level`, `angle`, `speed`, `mode`, `damage`, `x`, `y` or `z` and they are written back to the weapon.
+  Return `false` to cancel the shot (the pool slot is freed and its model hidden).
+
+## Actions
+
+These queue a change that runs at the next game update (on the game thread), or change pickup state at once.
+
+```cpp
+bool killCar(int car);                 // health 0 and the game's own blow-up on the next update
+bool hidePickup(int pickup);           // 0..104: model hidden, pickup state kept (no KillPickup)
+bool showPickup(int pickup);           // 0..104: clear suppressed, show model again
+bool setPickupKind(int pickup, int kind); // 0..16, or 17 full health
+bool givePickup(int car, int kind);    // 0..9, or 17 full health; gives contents directly
+bool fireWeapon(int car, int weapon, int level, float fromX, float fromY, float fromZ, float angle,
+                int target, float speed, int mode);
+bool placeCar(int car, float x, float y, float z, float angle);
+void setBeforeStepCallback(std::function<void(uint64_t step)> callback);
+void setAfterStepCallback(std::function<void(uint64_t step)> callback);
+```
+
+- `fireWeapon` makes a game weapon with `Weapons::CreateWeapon` at the given point, then sets its level, heading,
+  speed, mode and target. `target` is a car number or -1. It does not fire the shot callback or a `Shot` event.
+- `placeCar` runs `Vehicle::vehicleInit`, then `vehicleSetToPosition` 5 units above the point. It does not run the
+  game's start-point respawn.
+- `setPickupKind` uses the game's `ChangePickupType` for kinds 0..16. Kind 17 (full health) is not a retail pickup
+  type, so the slot kind is set to 17 and our `TakeHit` hook applies full health and hides the model.
+- While the rules switch is on, `Pickups::UpdatePickups` is skipped (the host runs pickup timers), `gameGetStartPoint`
+  is skipped after the first rule step, and `fodderRespawn` is skipped. The initial placements before the first step
+  still run.
+- Before and after step callbacks run around every fixed 1/60 s rule step. The step number starts at 1.
 
 ## Other online pieces
 

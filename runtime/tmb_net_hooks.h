@@ -28,17 +28,25 @@ namespace tmb::net
         Shot,   // a weapon was created: car = shooter, other = target (-1 none), kind = weapon type, position = spawn point
         Damage, // a car lost health: car = victim, other = attacker (-1 none), value = damage taken
         Death,  // a car blew up: car = victim
-        Pickup  // a car took a pickup: car = car, kind = pickup kind (0..16), position = pickup position
+        Pickup  // a car took a pickup: car = car, kind = pickup kind (0..16), pickup = slot number (0..104), position
     };
 
     struct Event
     {
         EventType type = EventType::Shot;
         int32_t car = -1;
-        int32_t other = -1;
-        int32_t kind = -1;
-        float value = 0.0f;
+        int32_t other = -1;   // Shot: target car (-1 none); Damage: attacker car (-1 none)
+        int32_t kind = -1;    // Shot: weapon kind; Pickup: pickup kind 0..16
+        float value = 0.0f;   // Damage: health lost
         float x = 0.0f, y = 0.0f, z = 0.0f;
+        // Shot (MATCH.md section 5, NetWeapon):
+        int32_t pickup = -1;      // Pickup: pickup slot number 0..104
+        int32_t level = 0;        // Shot: weapon level/variant
+        int32_t mode = 0;         // Shot: dropped/mode
+        int32_t damage = 0;       // Shot: weapon damage
+        float angle = 0.0f;       // Shot: heading (radians)
+        float speed = 0.0f;       // Shot: speed (mph)
+        uint32_t targetObject = 0; // Shot: target pointer (0 if none or a point shot)
         uint64_t step = 0; // fixed 1/60 s rule step when it happened
     };
 
@@ -47,11 +55,25 @@ namespace tmb::net
         float x = 0.0f, y = 0.0f, z = 0.0f; // position
         float speed = 0.0f;                 // signed speed along the drive direction (game units / frame)
         float heading = 0.0f;               // yaw (radians)
+        float turningSpeed = 0.0f;          // +0x208 (NetVehicle +0x18)
         float health = 0.0f, maxHealth = 0.0f;
         uint8_t inputs[18] = {};            // the car's pad bytes (+0x584..+0x595)
         uint32_t state = 0;                 // +0x580: 0 unused, 1 player, 2 AI, 3 traffic
         uint32_t kind = 0;                  // +0x20a8 model/car kind
         uint32_t player = 0;                // +0x20b4 player number
+        // MATCH.md section 3 (NetVehicle):
+        uint16_t states = 0;                // 0x07 Crazy 8, 0x08 jump, 0x10 shield, 0x20 frozen, 0x40 invisible, 0x80, 0x100 Axel/Shadow special
+        uint16_t weaponBits = 0;            // one bit per 9 weapon slots: any ammo
+        uint8_t chosenWeapon = 0;           // +0x2140 launcherWeapon (retail's chosen weapon)
+        uint8_t flags = 0;                  // 01 special, 02 visible, 08 just died, 20 dead, 40 ignore buttons, 80 +0x218c
+        uint32_t ammo[9] = {};              // +0x22c4 weaponAmmo[9]
+        uint32_t weaponLevel = 0;           // weaponVariant[chosenWeapon], 0 if out of range
+        uint32_t specialActive = 0;         // +0x23bc
+        uint32_t specialTimer = 0;          // +0x23c0
+        float turbo = 0.0f;                 // +0x410
+        float energy = 0.0f, maxEnergy = 0.0f; // +0x2214, +0x2218
+        uint8_t dead = 0;                   // +0x475
+        uint8_t blowUpPending = 0;          // +0x476
     };
 
     void install(tmb::Registry &runtime);
@@ -90,7 +112,35 @@ namespace tmb::net
     bool pollEvent(Event &event);
     void clearEvents();
 
+    // Hooks that can refuse or change the game's action. All run on the game thread.
+    // Damage: returns false or sets damage to 0 to refuse health loss; the game's effects still play with 0 damage.
+    // Death: returns false to refuse the blow-up (health is kept at 1 if it was 0 or less).
+    // Pickup: returns false to refuse the pickup; pickup is the slot number 0..104.
+    // Shot: runs once the new weapon record is filled and before the next game step; return false to cancel it.
+    //       Changes to level, angle, speed, mode, damage, x, y, z are written back to the weapon.
+    void setDamageCallback(std::function<bool(int victim, int attacker, float &damage)> callback);
+    void setDeathCallback(std::function<bool(int car)> callback);
+    void setPickupCallback(std::function<bool(int car, int pickup, int kind)> callback);
+    void setShotCallback(std::function<bool(Event &shot)> callback);
+
+    // Actions (queued and carried out at the next game update, on the game thread).
+    bool killCar(int car); // health 0 and the game's own blow-up on the next update
+    bool hidePickup(int pickup); // 0..104: hide its model, keep the pickup's state (do not KillPickup)
+    bool showPickup(int pickup); // 0..104: clear suppressed, show it again
+    bool setPickupKind(int pickup, int kind); // 0..16, 17 full health: game's ChangePickupType
+    bool givePickup(int car, int kind); // give a pickup's contents directly (0..9, 17 full health)
+    bool fireWeapon(int car, int weapon, int level, float fromX, float fromY, float fromZ, float angle, int target,
+                    float speed, int mode);
+    bool placeCar(int car, float x, float y, float z, float angle); // vehicleInit, then 5 units above the point
+
+    // Callbacks before and after every fixed 1/60 s rule step (the step number starts at 1).
+    void setBeforeStepCallback(std::function<void(uint64_t step)> callback);
+    void setAfterStepCallback(std::function<void(uint64_t step)> callback);
+
     uint64_t ruleStep(); // number of fixed 1/60 s rule steps run so far
     // Internal: called once per fixed 1/60 s rule step by runtime/tmb_overrides.cpp.
     void onRuleStep(uint8_t *rdram, uint32_t game);
+    void onRuleStepEnd(uint8_t *rdram, uint32_t game);
+    // Internal: called at the top of TheGame::Update with the live game context, for queued actions.
+    void onGameUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 }
