@@ -123,7 +123,8 @@ namespace tmb::net
                            kSweetToothArmed = 0x243cu, kFreezeTransitionAnim = 0x2a50u,
                            kMapWeaponFlag = 0x23a0u, kVehicleInteractiveIds = 0x1b3de8u,
                            kShellLevel = 0x1a354u, kShellGameMode = 0x1a35cu,
-                           kGameLevel = 0x1b3db0u, kGameMode = 0x1ae650u, kInteractivesAddress = 0x426720u; 
+                           kGameLevel = 0x1b3db0u, kGameMode = 0x1ae650u, kInteractivesAddress = 0x426720u,
+                           kAiFacedByTarget = 0x598u, kHitInfoByWeapon = 0x150568u, kMinionShield = 0x3f8u;
         constexpr uint32_t kPickupSlots = 0x44u, kPickupSlotStride = 0xcu, kPickupSlotCount = 0x2158u,
                            kPickupSlotSuppressed = 0u, kPickupSlotKind = 4u, kPickupSlotCs = 8u;
         constexpr uint32_t kWeaponPool = 0xa0u, kWeaponStride = 0x1c0u, kWeaponCount = 100u;
@@ -3013,27 +3014,62 @@ namespace tmb::net
                     }
                 }
             }
-            // REVIEW_7 part 1: a frozen car takes full damage online. Retail's vehicleTakeHit only counts the damage
-            // in +0x450 and limits/forbids the damage; TMBO counts +0x450 and sets +0x44c = 240 past 10, but leaves
-            // the damage alone. Clear the frozen byte for the original call, then put it and the counter back.
+            // REVIEW_7 part 1: a frozen car takes full damage online. Retail's vehicleTakeHit counts the damage in
+            // +0x450, limits or stops the damage past 10 and sets +0x44c = 240; TMBO counts and sets +0x44c = 240,
+            // but leaves the damage alone. Call the original with the frozen byte clear (full damage, with its own AI
+            // halving, Minion shields and tanker handling), put the frozen byte back, and count the damage the
+            // original counted at its frozen branch (after shield and AI-vs-AI rules, before its AI clamp).
             if (tmb::rules::online() && victimIndex >= 0 && victim != 0u && byte(rdram, victim + kFrozen) != 0u &&
                 word(rdram, victim + kState) != 0u)
             {
                 frozenHit = true;
                 frozenOldHits = word(rdram, victim + kFrozenHits);
-                frozenApplied = byte(rdram, victim + kShieldUp) != 0u
-                                    ? 0u
-                                    : static_cast<uint32_t>(std::max(0, static_cast<int32_t>(getRegU32(ctx, 6))));
+                uint32_t applied = static_cast<uint32_t>(std::max(0, static_cast<int32_t>(getRegU32(ctx, 6))));
+                if (byte(rdram, victim + kShieldUp) == 1u)
+                    applied = 0u;
+                else if (attackerIndex >= 0 && attackerIndex < kCarLimit && g_game != 0u)
+                {
+                    const uint32_t attackerVehicle = carAddress(static_cast<uint32_t>(attackerIndex));
+                    if (attackerVehicle != 0u && word(rdram, attackerVehicle + kState) == 2u &&
+                        word(rdram, victim + kState) == 2u)
+                    {
+                        const uint32_t ai = word(rdram, victim + kAiPointer);
+                        if ((ai != 0u && word(rdram, ai + kAiFacedByTarget) == 0u) ||
+                            word(rdram, g_game + kHitInfoByWeapon) == 0u)
+                            applied = 0u; // AI-vs-AI rule: no damage
+                        else
+                            applied = (applied + (applied >> 31)) >> 1; // AI-vs-AI rule: half damage
+                    }
+                }
+                frozenApplied = applied;
                 setByte(rdram, victim + kFrozen, 0u);
             }
             callPrior(kVehicleTakeHit, vehicleTakeHit__7VehicleP8_fvectorii_0x1ad208, rdram, ctx, runtime);
             if (frozenHit)
             {
                 setByte(rdram, victim + kFrozen, 1u);
-                const uint32_t newHits = frozenOldHits + frozenApplied;
-                setWord(rdram, victim + kFrozenHits, newHits);
-                if (newHits >= 11u)
-                    setWord(rdram, victim + kFreezeFrame, 240u);
+                bool counted = true;
+                if (g_game != 0u)
+                {
+                    const uint32_t kind = word(rdram, victim + kKind);
+                    const uint32_t level = word(rdram, g_game + kGameLevel);
+                    if (kind == 0x220u && level == 0x14u && getRegU32(ctx, 7) == 0u &&
+                        byte(rdram, victim + kDead) == 0u)
+                        counted = false; // tankerHit early exit: no frozen count, no damage
+                    else if (kind == 0x1e0u && word(rdram, victim + kState) == 2u && level == 0xeu &&
+                             (static_cast<int32_t>(word(rdram, victim + kMinionShield)) > 0 ||
+                              static_cast<int32_t>(word(rdram, victim + kMinionShield + 4u)) > 0 ||
+                              static_cast<int32_t>(word(rdram, victim + kMinionShield + 8u)) > 0 ||
+                              static_cast<int32_t>(word(rdram, victim + kMinionShield + 12u)) > 0))
+                        counted = false; // MinionTakeHit stopped the hit (a shield still has strength)
+                }
+                if (counted)
+                {
+                    const uint32_t newHits = frozenOldHits + frozenApplied;
+                    setWord(rdram, victim + kFrozenHits, newHits);
+                    if (newHits >= 11u)
+                        setWord(rdram, victim + kFreezeFrame, 240u);
+                }
             }
             if (victimIndex >= 0)
             {

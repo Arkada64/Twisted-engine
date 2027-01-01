@@ -183,7 +183,29 @@ static void priorTakeHit(uint8_t *r, R5900Context *c, Runtime *rt)
     if (f_takeHit) { f_takeHit(r, c, rt); return; }
     uint32_t vehicle = getRegU32(c, 4);
     int damage = static_cast<int>(getRegU32(c, 6));
-    if (B(vehicle + 0x484u) != 0) damage = 0;
+    if (B(vehicle + 0x484u) == 1u) damage = 0;
+    // Models of the original's pre-frozen rules used by the frozen counter tests.
+    uint32_t attackerVehicle = 0u;
+    const uint32_t attackerId = getRegU32(c, 7);
+    if (attackerId != 0u)
+        for (int i = 0; i < 8; ++i)
+            if (W(veh(i) + 0x20b0u) == attackerId) { attackerVehicle = veh(i); break; }
+    if (attackerVehicle != 0u && W(attackerVehicle + 0x580u) == 2u && W(vehicle + 0x580u) == 2u)
+    {
+        const uint32_t ai = W(vehicle + 0x2004u);
+        if ((ai != 0u && W(ai + 0x598u) == 0u) || W(GAME + 0x150568u) == 0u)
+            damage = 0;
+        else
+            damage /= 2;
+    }
+    const uint32_t kind = W(vehicle + 0x20a8u);
+    const uint32_t level = W(GAME + 0x1b3db0u);
+    if (kind == 0x1e0u && W(vehicle + 0x580u) == 2u && level == 0xeu &&
+        (static_cast<int32_t>(W(vehicle + 0x3f8u)) > 0 || static_cast<int32_t>(W(vehicle + 0x3fcu)) > 0 ||
+         static_cast<int32_t>(W(vehicle + 0x400u)) > 0 || static_cast<int32_t>(W(vehicle + 0x404u)) > 0))
+        damage = 0;
+    if (kind == 0x220u && level == 0x14u && attackerId == 0u && B(vehicle + 0x475u) == 0u)
+        damage = 0;
     priorTakeDamage[static_cast<int>((vehicle - GAME) / STRIDE)] = damage;
     float h = F(vehicle + 0x3f4u) - static_cast<float>(damage);
     if (h < 0.0f) h = 0.0f;
@@ -1793,6 +1815,67 @@ static void testR7()
         callHook(0x1ad208u, c);
         check(near(F(veh(1) + 0x3f4u), 84.0f) && W(veh(1) + 0x450u) == 16u &&
               W(veh(1) + 0x44cu) == 240u, "R7: frozen car still takes full damage past 10");
+        net::endMatch();
+    }
+
+    // Frozen counter uses the damage the original applies: AI-vs-AI half/zero, shield, Minion shields, tanker.
+    {
+        begin(2, kinds2);
+        setupCar(0, 0x20u, net::Owner::Other, 0, 0, 0, 0x1000u);
+        setupCar(1, 0x40u, net::Owner::Other, 0, 0, 0, 0x1001u);
+        SW(veh(0) + 0x580u, 2u);
+        SW(veh(1) + 0x580u, 2u);
+        SW(veh(1) + 0x2004u, 0x001e0000u);
+        SW(0x001e0000u + 0x598u, 1u);
+        SW(GAME + 0x150568u, 1u);
+        SB(veh(1) + 0x483u, 1u);
+        SW(veh(1) + 0x450u, 0u);
+        SW(veh(1) + 0x44cu, 0u);
+        R5900Context c = takeHitCtx(1, 0, 10);
+        callHook(0x1ad208u, c);
+        check(near(F(veh(1) + 0x3f4u), 95.0f), "R7: frozen AI-vs-AI hit takes half (5)");
+        check(W(veh(1) + 0x450u) == 5u && W(veh(1) + 0x44cu) == 0u,
+              "R7: frozen AI-vs-AI count is the applied 5");
+        SW(0x001e0000u + 0x598u, 0u);
+        c = takeHitCtx(1, 0, 10);
+        callHook(0x1ad208u, c);
+        check(near(F(veh(1) + 0x3f4u), 95.0f) && W(veh(1) + 0x450u) == 5u,
+              "R7: frozen AI-vs-AI not facing counts 0");
+        SW(0x001e0000u + 0x598u, 1u);
+        SB(veh(1) + 0x484u, 1u);
+        c = takeHitCtx(1, 0, 10);
+        callHook(0x1ad208u, c);
+        check(near(F(veh(1) + 0x3f4u), 95.0f) && W(veh(1) + 0x450u) == 5u,
+              "R7: frozen shield hit counts 0");
+        SB(veh(1) + 0x484u, 0u);
+
+        SW(veh(0) + 0x580u, 1u);
+        SW(veh(0) + 0x20a8u, 0x20u);
+        SW(veh(1) + 0x20a8u, 0x1e0u);
+        SW(veh(1) + 0x3f8u, 1u);
+        SW(veh(1) + 0x450u, 0u);
+        SW(veh(1) + 0x44cu, 0u);
+        SF(veh(1) + 0x3f4u, 100.0f);
+        SW(GAME + 0x1b3db0u, 0xeu);
+        c = takeHitCtx(1, 0, 10);
+        callHook(0x1ad208u, c);
+        check(near(F(veh(1) + 0x3f4u), 100.0f) && W(veh(1) + 0x450u) == 0u &&
+              W(veh(1) + 0x44cu) == 0u && B(veh(1) + 0x483u) == 1u,
+              "R7: frozen Minion with a shield up is not counted or damaged");
+        SW(veh(1) + 0x3f8u, 0u);
+        SW(GAME + 0x1b3db0u, 0x14u);
+        SW(veh(1) + 0x20a8u, 0x220u);
+        SW(veh(1) + 0x450u, 0u);
+        SW(veh(1) + 0x44cu, 0u);
+        R5900Context t = baseCtx();
+        SET_GPR_U32(&t, 4, veh(1));
+        SET_GPR_U32(&t, 5, 0x001e0000u);
+        SET_GPR_U32(&t, 6, 10u);
+        SET_GPR_U32(&t, 7, 0u);
+        callHook(0x1ad208u, t);
+        check(near(F(veh(1) + 0x3f4u), 100.0f) && W(veh(1) + 0x450u) == 0u &&
+              W(veh(1) + 0x44cu) == 0u && B(veh(1) + 0x483u) == 1u,
+              "R7: frozen tanker with no attacker is not counted or damaged");
         net::endMatch();
     }
 
