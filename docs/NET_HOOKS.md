@@ -260,4 +260,4 @@ skipped). None of it was tried in a running game; Ark starts the game, the launc
 | 2 Fixed steps, offline unchanged | `67bf360` | No (the one-minute offline step log was not run) | Yes |
 | 3 Hooks, actions, pickup control, weapon data | `7bce861` | No | Yes |
 | 4 Online balance extras | `33f16ef` | No | Yes |
-| 5 Relics | commit after `33f16ef` (see git log) | No | Yes |
+| 5 Relics | `85a0456` | No | Yes |
