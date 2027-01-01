@@ -577,6 +577,7 @@ memory block and stand-in originals for A1-A6, D, REVIEW_4 A1-A8, B1-B4 and C; t
 | Review 3 D showRelic particle visual (state/part scaling, 12-step refresh, hidden/killed states, stale/start/end cleanup, test) | `a932e1e` | No | Yes (hook test and build) |
 | Review 3 D audit fixes (drop relic particle handles on level load, ignore handle 0 which `particleKillFx` ignores, shared hide/reset helpers and named constants, expanded visual lifecycle tests, docs add preload limits) | `b53690d` | No | Yes (hook test and build) |
 | Review 4 A and B fixes and `TMB_NET_HOOKS 2` (D6 returns to ra, addCar interactive id/kind check, saved roles and shared idle controller, HostBot inputs, startMatch load and endMatch return, menu callback and swallowed ends, focus hook, setHold, Darkside second hit cause, tests) | `ef27e10` | No | Yes (hook test and build; bridge.cpp syntax-only with `TMB_NET_HOOKS 2`) |
+| Review 4 C (test match path test and Test match expected behavior, review 4 notes in NET_HOOKS.md) | `99edab0` | No | Yes (hook test and build) |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).
