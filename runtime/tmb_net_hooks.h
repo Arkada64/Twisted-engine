@@ -12,6 +12,17 @@
 
 namespace tmb::net
 {
+    // MATCH.md section 2: who a car belongs to (kept outside the game's Vehicle record).
+    enum class Owner : uint8_t
+    {
+        None = 0,
+        Mine = 1,     // my own car
+        Other = 2,    // another player's car
+        MyBot = 4,    // a bot I run (I am the host)
+        HostBot = 5,  // a bot the host runs
+        Watching = 6  // I am only watching
+    };
+
     enum class EventType : uint8_t
     {
         Shot,   // a weapon was created: car = shooter, other = target (-1 none), kind = weapon type, position = spawn point
@@ -45,7 +56,8 @@ namespace tmb::net
 
     void install(tmb::Registry &runtime);
 
-    // Test match (TMB_TEST_MATCH=1): the level's existing cars (up to 8 slots) become player car slots; slot 0 is driven locally.
+    // Test match (TMB_TEST_MATCH=1): the shell match settings load one player and seven computer cars; after
+    // InitPlayers cars 1..7 become remote player slots with their own models. Slot 0 is driven locally.
     bool testMatch();
     bool attached();
     int carCount(); // the game's vehicle count, 0..8
@@ -67,6 +79,10 @@ namespace tmb::net
     bool setCarInputs(int car, const uint8_t inputs[18]);
     bool getCarState(int car, uint32_t &state);
     bool setCarState(int car, uint32_t state);
+
+    // Owner side table (not stored in Vehicle +0x20b4, which the game uses as a 0..3 player index).
+    bool setCarOwner(int car, Owner owner);
+    Owner getCarOwner(int car); // Owner::None if car is invalid
 
     // Events. setEventCallback runs on the game thread when the event happens; pollEvent takes the oldest queued
     // event without a callback. Without a callback up to 256 events are kept, oldest dropped first.

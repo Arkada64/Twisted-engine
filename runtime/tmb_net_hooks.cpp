@@ -26,10 +26,17 @@ namespace tmb::net
         constexpr uint32_t kInitAfterDbLoad = 0x0012f258u, kPlayerUpdateInputs = 0x00156810u;
         constexpr uint32_t kCreateWeapon = 0x001515b8u, kVehicleTakeHit = 0x001ad208u,
                            kVehicleBlowUp = 0x001ae2f0u, kPickupsTakeHit = 0x00155c10u;
+        constexpr uint32_t kSelectAICars = 0x0015ea48u, kInitPlayers = 0x0015eeb0u;
+        constexpr uint32_t kVehicleCheckForCombos = 0x001af4c0u, kVehicleUpdateFrozen = 0x001a90b8u;
+        constexpr uint32_t kShellPointer = 0x004fad28u;
+        constexpr uint32_t kShellPlayerCar = 0x0019da4u, kShellAiCar = 0x0019db4u, kShellNumPlayers = 0x001a360u,
+                           kShellNumAiCars = 0x001a368u;
         constexpr uint32_t kVehicleStride = 0x2d00u, kVehicleCount = 0x001b3db4u;
+        constexpr uint32_t kPlayerVehicles = 0x001b28b0u, kAiVehicles = 0x001b28c0u, kAiCarListCount = 0x001b3dc4u;
         constexpr uint32_t kPosition = 0x1d0u, kTestPosition = 0x260u, kVelocity = 0x1e0u, kSpeed = 0x2c4u, kAbsSpeed = 0x2d4u,
                            kMaxHealth = 0x3f0u, kHealth = 0x3f4u, kState = 0x580u, kInputs = 0x584u, kInputCount = 18u,
-                           kCs = 0x2018u, kKind = 0x20a8u, kPlayer = 0x20b4u, kCarSlot = 0x20b8u, kCsPosition = 0x10u,
+                           kAiPointer = 0x2004u, kController = 0x2000u, kCs = 0x2018u, kKind = 0x20a8u, kPlayer = 0x20b4u,
+                           kCarSlot = 0x20b8u, kHasCamera = 0x20bcu, kViewIndex = 0x20c0u, kCsPosition = 0x10u,
                            kCsYaw = 0x68u;
         constexpr uint32_t kPickupSlots = 0x44u, kPickupSlotStride = 0xcu, kPickupSlotCount = 0x2158u,
                            kPickupSlotKind = 4u, kPickupSlotCs = 8u;
@@ -42,6 +49,8 @@ namespace tmb::net
         bool g_testEnabled = false;
         uint64_t g_ruleStep = 0;
         uint8_t g_testInputs[kCarLimit][kInputCount] = {};
+        bool g_remote[kCarLimit] = {}; // test match slots 1..7 converted from AI cars
+        Owner g_owner[kCarLimit] = {};
         std::deque<Event> g_events;
         std::function<void(const Event &)> g_callback;
 
@@ -122,33 +131,81 @@ namespace tmb::net
             return -1;
         }
 
-        // The test match: the cars the level already has (up to the game's 8 vehicle slots) become player car slots;
-        // slot 0 keeps the local pad, slots 1..7 take the inputs from setCarInputs(). No Vehicle record is copied
-        // (that would share model and interactive pointers), so a level with fewer cars has fewer active slots.
-        void setupTestMatch(uint8_t *rdram, uint32_t game)
+        // Test match, part 1: before LoadCarsDB reads the shell's match settings, select one player car and seven
+        // computer cars of different kinds. The game then loads eight real Vehicle records with their own models.
+        void selectAICarsOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
-            if (game == 0u)
+            tmb::original(SelectAICars__5Shell_0x15ea48, rdram, ctx, runtime);
+            if (!g_testEnabled)
                 return;
-            const int count = std::clamp(static_cast<int>(word(rdram, game + kVehicleCount)), 0, kCarLimit);
-            if (count <= 0)
+            std::lock_guard<std::recursive_mutex> lock(g_mutex);
+            g_rdram = rdram;
+            const uint32_t shell = word(rdram, kShellPointer);
+            if (shell != 0u)
             {
-                std::fprintf(stderr, "[tmb:net] test match: the level has no car slots\n");
-                return;
-            }
-            for (int i = 0; i < count; ++i)
-            {
-                const uint32_t car = game + static_cast<uint32_t>(i) * kVehicleStride;
-                setWord(rdram, car + kState, 1u); // player
-                setWord(rdram, car + kPlayer, static_cast<uint32_t>(i));
-                setWord(rdram, car + kCarSlot, static_cast<uint32_t>(i));
-                std::memset(g_testInputs[i], 0, kInputCount);
-                if (i > 0)
-                    for (uint32_t b = 0; b < kInputCount; ++b)
-                        setByte(rdram, car + kInputs + b, 0u);
+                static constexpr uint32_t kTestCars[kCarLimit] = {0x20u, 0x40u, 0x60u, 0x80u, 0xa0u, 0xc0u, 0xe0u, 0x100u};
+                setWord(rdram, shell + kShellNumPlayers, 1u);
+                setWord(rdram, shell + kShellNumAiCars, 7u);
+                for (int i = 0; i < 4; ++i)
+                    setWord(rdram, shell + kShellPlayerCar + 4u * static_cast<uint32_t>(i), i == 0 ? kTestCars[0] : 0u);
+                for (int i = 0; i < 10; ++i)
+                    setWord(rdram, shell + kShellAiCar + 4u * static_cast<uint32_t>(i), i < 7 ? kTestCars[i + 1] : 0u);
             }
             g_testMatch = true;
-            tmb::rules::setOnline(true);
-            std::fprintf(stderr, "[tmb:net] test match: %d player car slots, slot 0 local\n", count);
+            tmb::rules::setOnline(true); // also makes online map loading and balance active for this match
+            std::fprintf(stderr, "[tmb:net] test match: shell set to 1 player and 7 computer cars\n");
+        }
+
+        // Test match, part 2: after Shell::InitPlayers bound the eight loaded cars, turn cars 1..7 into remote
+        // player slots. They keep their own models but get no camera, no HUD and no pad; the owner table says Other.
+        void initPlayersOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            tmb::original(InitPlayers__5Shell_0x15eeb0, rdram, ctx, runtime);
+            if (!g_testEnabled)
+                return;
+            std::lock_guard<std::recursive_mutex> lock(g_mutex);
+            g_rdram = rdram;
+            if (g_game == 0u)
+                return;
+            const uint32_t game = g_game;
+            for (int i = 0; i < kCarLimit; ++i)
+            {
+                g_remote[i] = false;
+                g_owner[i] = Owner::None;
+                std::memset(g_testInputs[i], 0, kInputCount);
+            }
+            const uint32_t playerVehicle = word(rdram, game + kPlayerVehicles);
+            const int playerSlot = carIndex(rdram, game, playerVehicle);
+            if (playerSlot >= 0)
+            {
+                g_owner[playerSlot] = Owner::Mine;
+                setWord(rdram, playerVehicle + kState, 1u);
+            }
+            int remoteCount = 0;
+            for (int i = 0; i < kCarLimit - 1; ++i)
+            {
+                const uint32_t vehicle = word(rdram, game + kAiVehicles + 4u * static_cast<uint32_t>(i));
+                const int slot = carIndex(rdram, game, vehicle);
+                if (slot < 0 || slot == playerSlot)
+                    continue;
+                g_remote[slot] = true;
+                g_owner[slot] = Owner::Other;
+                setWord(rdram, vehicle + kState, 1u);       // player-update path, not AI
+                setWord(rdram, vehicle + kPlayer, 0u);      // keep the game's 0..3 player index valid
+                setWord(rdram, vehicle + kHasCamera, 0u);   // remote cars have no camera
+                setWord(rdram, vehicle + kViewIndex, 0u);   // and no HUD/message view
+                setWord(rdram, vehicle + kAiPointer, 0u);
+                for (uint32_t b = 0; b < kInputCount; ++b)
+                    setByte(rdram, vehicle + kInputs + b, 0u);
+                ++remoteCount;
+            }
+            // The cars are no longer in the AI list; only the local player stays in playerCount/playerVehicles.
+            for (int i = 0; i < 10; ++i)
+                setWord(rdram, game + kAiVehicles + 4u * static_cast<uint32_t>(i), 0u);
+            setWord(rdram, game + kAiCarListCount, 0u);
+            setWord(rdram, game + kAiCarListCount - 4u, 0u); // aiCarCount +0x1b3dc0
+            g_testMatch = true;
+            std::fprintf(stderr, "[tmb:net] test match: %d remote car slots, slot 0 local\n", remoteCount);
         }
 
         void initAfterDbLoadOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
@@ -159,9 +216,36 @@ namespace tmb::net
                 std::lock_guard<std::recursive_mutex> lock(g_mutex);
                 g_rdram = rdram;
                 g_game = game;
-                if (g_testEnabled)
-                    setupTestMatch(rdram, game);
+                for (int i = 0; i < kCarLimit; ++i)
+                {
+                    g_remote[i] = false;
+                    g_owner[i] = Owner::None;
+                    std::memset(g_testInputs[i], 0, kInputCount);
+                }
             }
+        }
+
+        // Remote player cars have no controller/Combo record; skip the combo and frozen-pad paths for them.
+        void vehicleCheckForCombosOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            const int slot = carIndex(rdram, g_game, getRegU32(ctx, 4));
+            if (g_testMatch && slot >= 0 && g_remote[slot])
+            {
+                ctx->pc = getRegU32(ctx, 31);
+                return;
+            }
+            tmb::original(vehicleCheckForCombos__7Vehicle_0x1af4c0, rdram, ctx, runtime);
+        }
+
+        void vehicleUpdateFrozenOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            const int slot = carIndex(rdram, g_game, getRegU32(ctx, 4));
+            if (g_testMatch && slot >= 0 && g_remote[slot])
+            {
+                ctx->pc = getRegU32(ctx, 31);
+                return;
+            }
+            tmb::original(vehicleUpdateFrozenPlayer__7Vehicle_0x1a90b8, rdram, ctx, runtime);
         }
 
         // Local player input: the original reads the pad. In the test match slots 1..7 get the set inputs instead.
@@ -171,7 +255,7 @@ namespace tmb::net
             g_rdram = rdram;
             const uint32_t vehicle = getRegU32(ctx, 4);
             const int slot = carIndex(rdram, g_game, vehicle);
-            if (g_testMatch && slot > 0)
+            if (g_testMatch && slot >= 0 && g_remote[slot])
             {
                 for (uint32_t b = 0; b < kInputCount; ++b)
                     setByte(rdram, vehicle + kInputs + b, g_testInputs[slot][b]);
@@ -500,6 +584,33 @@ namespace tmb::net
         return true;
     }
 
+    bool setCarOwner(int car, Owner owner)
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
+            return false;
+        switch (owner)
+        {
+        case Owner::None:
+        case Owner::Mine:
+        case Owner::Other:
+        case Owner::MyBot:
+        case Owner::HostBot:
+        case Owner::Watching:
+            g_owner[car] = owner;
+            return true;
+        }
+        return false;
+    }
+
+    Owner getCarOwner(int car)
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
+            return Owner::None;
+        return g_owner[car];
+    }
+
     void setEventCallback(std::function<void(const Event &)> callback)
     {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
@@ -532,7 +643,11 @@ namespace tmb::net
     {
         const char *env = std::getenv("TMB_TEST_MATCH");
         g_testEnabled = env && *env && std::strcmp(env, "0") != 0;
+        runtime.registerFunction(kSelectAICars, &selectAICarsOverride);
         runtime.registerFunction(kInitAfterDbLoad, &initAfterDbLoadOverride);
+        runtime.registerFunction(kInitPlayers, &initPlayersOverride);
+        runtime.registerFunction(kVehicleCheckForCombos, &vehicleCheckForCombosOverride);
+        runtime.registerFunction(kVehicleUpdateFrozen, &vehicleUpdateFrozenOverride);
         runtime.registerFunction(kPlayerUpdateInputs, &playerUpdateInputsOverride);
         runtime.registerFunction(kCreateWeapon, &createWeaponOverride);
         runtime.registerFunction(kVehicleTakeHit, &vehicleTakeHitOverride);

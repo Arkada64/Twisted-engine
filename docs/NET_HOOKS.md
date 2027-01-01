@@ -9,14 +9,31 @@ change the rules. `tmb::net::ruleStep()` is the number of fixed steps run so far
 
 ## Test match
 
-Start the game with `TMB_TEST_MATCH=1` and enter a match. Up to eight cars present in the level become player car slots
-(the game's `vehicleCount`):
+Start the game with `TMB_TEST_MATCH=1` and enter a match. The shell's match settings select one player car (Roadkill)
+and seven computer cars of different kinds (Yellow Jacket, Outlaw, Spectre, Crazy 8, Sweet Tooth, Brimstone, Junkyard
+Dog). The game loads eight real `Vehicle` records with their own models. After `Shell::InitPlayers` binds them:
 
-- car 0 is driven by the local pad;
-- cars 1 to 7 use the 18 input bytes written with `setCarInputs`.
+- car 0 (the player car) is driven by the local pad;
+- cars 1 to 7 become player-state remote slots, use the 18 input bytes written with `setCarInputs`, and have no camera,
+  no HUD and no pad. Their `playerIndex` (+0x20b4) and `viewIndex` (+0x20c0) stay 0, `hasCamera` (+0x20bc) is 0, and
+  the combo and frozen-pad handlers are skipped for them;
+- they are removed from the AI list (`aiVehicles`, `aiCarCount`, `aiListCount`).
 
-The test match switches the balance rules on (`tmb::rules::setOnline(true)`). Its HUD and cameras stay the game's own;
-it is for testing the hooks and the network code, not a finished game mode.
+The test match switches the balance rules on (`tmb::rules::setOnline(true)`) before the level loads, so online map
+files and balance values are used. The local HUD and camera stay the game's own; it is for testing the hooks and the
+network code, not a finished game mode.
+
+## Owner
+
+The owner is kept outside the game's record. The values match MATCH.md section 2:
+
+```cpp
+enum class Owner : uint8_t { None = 0, Mine = 1, Other = 2, MyBot = 4, HostBot = 5, Watching = 6 };
+bool setCarOwner(int car, Owner owner);
+Owner getCarOwner(int car); // Owner::None if car is invalid
+```
+
+In the test match car 0 is `Mine` and cars 1 to 7 are `Other`.
 
 ## Car access
 
