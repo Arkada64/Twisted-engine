@@ -18,8 +18,10 @@ Dog). The game loads eight real `Vehicle` records with their own models. After `
 
 - car 0 (the player car) is driven by the local pad;
 - cars 1 to 7 become player-state remote slots, use the 18 input bytes written with `setCarInputs`, and have no camera,
-  no HUD and no pad. Their `playerIndex` (+0x20b4) and `viewIndex` (+0x20c0) stay 0, `hasCamera` (+0x20bc) is 0, and
-  the combo and frozen-pad handlers are skipped for them;
+  no HUD and no pad. Their `playerIndex` (+0x20b4) and `viewIndex` (+0x20c0) are 3 (the game's arrays have 4 slots;
+  slot 3 has no local player), `hasCamera` (+0x20bc) is 0, each has its own zeroed controller record in unused AI
+  record memory with pad port -1 (+0x7b4), and the combo and frozen-pad handlers are skipped for them. `AddMessage`
+  calls with view 3 and `playUniversalYouDidGoodSound` calls for slot 3 or a remote car are dropped;
 - they are removed from the AI list (`aiVehicles`, `aiCarCount`, `aiListCount`).
 
 The test match switches the balance rules on (`tmb::rules::setOnline(true)`) before the level loads, so online map
@@ -118,7 +120,7 @@ struct Event {
     float x, y, z;        // Shot: position; Damage/Death: car position; Pickup: pickup position
     int32_t pickup;       // Pickup: pickup slot number 0..104
     int32_t level;        // Shot: weapon level/variant
-    int32_t mode;         // Shot: dropped/mode
+    int32_t mode;         // Shot: dropped flag (+0x1c)
     int32_t damage;       // Shot: weapon damage
     float angle;          // Shot: heading in radians
     float speed;          // Shot: speed (mph)
@@ -133,7 +135,7 @@ void clearEvents();
 
 | Event | When | Fields |
 |---|---|---|
-| `Shot` | `Weapons::CreateWeapon` made a weapon (after the record is filled) | `car` shooter, `other` target, `kind` weapon, `level`, `angle`, `speed`, `targetObject`, `mode`, `damage`, `x/y/z` position |
+| `Shot` | `Weapons::CreateWeapon` made a weapon (after the record is filled) | `car` shooter, `other` target, `kind` weapon, `level`, `angle`, `speed`, `targetObject`, `mode`, `damage`, `x/y/z` position (from the model +0x10) |
 | `Damage` | `Vehicle::vehicleTakeHit` lowered the car's health | `car` victim, `other` attacker, `value` health lost, `x/y/z` victim position |
 | `Death` | `Vehicle::vehicleBlowUpCar` runs | `car` victim, `x/y/z` victim position |
 | `Pickup` | `Pickups::TakeHit` took the pickup (its model is hidden) | `car` car, `kind` pickup kind, `pickup` slot 0..104, `x/y/z` pickup position |
@@ -154,11 +156,16 @@ void setShotCallback(std::function<bool(Event &shot)> callback);
 
 - **Damage:** change `damage` or return `false` to refuse health loss. The game's own hit effects still run (with
   damage 0 when refused). `attacker` is the car number or -1.
-- **Death:** return `false` to refuse the blow-up. If health was 0 or less it is kept at 1.
-- **Pickup:** return `false` to refuse the pickup; `pickup` is the slot number 0..104 and `kind` its kind.
+- **Death:** return `false` to refuse the blow-up. If health was 0 or less it is kept at 1. Online the callback is
+  asked at the top of `Vehicle::vehicleUpdate` when a blow-up is pending and the car is not airborne; an approval is
+  remembered so `vehicleBlowUpCar` does not ask a second time.
+- **Pickup:** return `false` to refuse the pickup; `pickup` is the slot number 0..104 and `kind` its kind. A hidden
+  pickup (model draw byte +0xc is 0) is refused before the callback unless the game passed force.
 - **Shot:** runs in `Weapons::CreateWeapon` after the new weapon record is filled and before the next game step.
-  Change `level`, `angle`, `speed`, `mode`, `damage`, `x`, `y` or `z` and they are written back to the weapon.
-  Return `false` to cancel the shot (the pool slot is freed and its model hidden).
+  `angle` is heading from the weapon's own +0xc8 when +0x3c is set, else the model's yaw +0x68. Only fields the
+  callback changes are written back: level/mode/damage/speed as changed; heading to +0xc8 or the model yaw; position
+  to the model +0x10 and weapon +0x80. With no callback, or offline, nothing is written back. Return `false` to
+  cancel the shot (the pool slot is freed and its model hidden).
 
 ## Actions
 
@@ -173,19 +180,35 @@ bool givePickup(int car, int kind);    // 0..9, or 17 full health; gives content
 bool fireWeapon(int car, int weapon, int level, float fromX, float fromY, float fromZ, float angle,
                 int target, float speed, int mode);
 bool placeCar(int car, float x, float y, float z, float angle);
+bool startShield(int car);
+bool freeze(int car);
+bool cloak(int car, bool on);
+bool jump(int car);
 void setBeforeStepCallback(std::function<void(uint64_t step)> callback);
 void setAfterStepCallback(std::function<void(uint64_t step)> callback);
 ```
 
-- `fireWeapon` makes a game weapon with `Weapons::CreateWeapon` at the given point, then sets its level, heading,
-  speed, mode and target. `target` is a car number or -1. It does not fire the shot callback or a `Shot` event.
-- `placeCar` runs `Vehicle::vehicleInit`, then `vehicleSetToPosition` 5 units above the point. It does not run the
-  game's start-point respawn.
-- `setPickupKind` uses the game's `ChangePickupType` for kinds 0..16. Kind 17 (full health) is not a retail pickup
-  type, so the slot kind is set to 17 and our `TakeHit` hook applies full health and hides the model.
+- `fireWeapon` makes a game weapon with `Weapons::CreateWeapon` at the given point. Before the call it puts the
+  point into the car's muzzle +0x2760, `level` into car +0x2238[weapon], `mode` (0 front, non-zero rear) into car
+  +0x2144 and `angle` into the model angles, then restores the four. It passes target as argument 4 and 0 as the
+  target point (argument 5), and sets the weapon speed afterwards. `target` is a car number or -1. It does not fire
+  the shot callback or a `Shot` event.
+- `placeCar` runs `Vehicle::vehicleInit`, then `vehicleSetToPosition` at z + 5, then the rest of the game's
+  `gameGetStartPoint` placement: `collisInitFirstFrame`, test positions +0x260 (z + 2) and +0x270 (z + 5),
+  `playerPos`, zero speeds/vectors, matrices from the model, reparented cs and the camera reset when the car has a
+  camera.
+- `setPickupKind` uses the game's `ChangePickupType` for kinds 0..16. Kind 17 (full health) is kept in a side table
+  and leaves the slot's real kind word untouched; `pickupKind`/the callback report 17. Our `TakeHit` hook applies
+  full health and hides the model.
+- `startShield`, `freeze`, `cloak` and `jump` queue the game's own effects/animations/sounds (shield switches and
+  timer; freeze flags, switch and animations; cloak draw flags, shadow off, cloak fx and sound; can-jump flag and
+  `vehicleInitJump`). They do not change energy; the synced car record carries it. `setCar` no longer writes the
+  jumping, shield, frozen, cloaked or +0x49e bytes directly: it queues the matching action on each state change.
 - While the rules switch is on, `Pickups::UpdatePickups` is skipped (the host runs pickup timers), `gameGetStartPoint`
-  is skipped after the first rule step, and `fodderRespawn` is skipped. The initial placements before the first step
-  still run.
+  is skipped once the match has started (first rule step; the flag is cleared on match load), and `fodderRespawn` is
+  skipped. The initial placements before the first step still run.
+- **Shockwave note:** `CreateWeapon` for the axle shockwave (kind 0x1B) calls `DetonateWeapon` inside `InitWeapon`
+  before the weapon is returned, so it blasts before the `Shot` callback runs; only the damage callback can stop it.
 - Before and after step callbacks run around every fixed 1/60 s rule step. The step number starts at 1.
 
 ## Other online pieces
@@ -213,16 +236,30 @@ All of these run only when `tmb::rules::online()` is true; offline modes keep re
   `specialTimer` at the online length while the special runs.
 - **Crazy 8:** lock-on cone 45 -> 55 in `GetLockOn`; the first shock is 16 and later shocks are allowed once every
   12 rule steps (aimed 3 damage stays as the game makes it). Reach 500 and length 180 come from the rules switch.
-- **Darkside:** ram hits (damage 10) also send a 15 damage blast at the hit point; Axel takes x0.25 and Darkside
-  x0.5 damage while their special is active (`vehicleTakeHit`).
+- **Darkside:** ram hits (damage 10) also send a 15 damage blast within 87 of the hit car, throwing the cars in
+  range up (vehicleInitJump type 3); Axel takes x0.25 and Darkside x0.5 damage while their special is active
+  (`vehicleTakeHit`).
 - **Warthog:** flame length 180 steps, flame damage 1 only on about one in four hits, and a fireball (weapon 0x1F)
   every 40 steps aimed at the special target.
 - **Minion:** length 240 steps and the first fireball delay is rolled in 20..65 steps.
+- **Second pass:** online only, retail values stay offline:
+  - **Shadow:** the blast leaves Shadow himself out (his car is skipped during `DetonateWeapon`).
+  - **Manslaughter's rocks:** damage 8 + age / 30 per rock, up to 5 rocks of a throw do damage, bounce capped
+    at 0.4; a rock also damages a live car within 40 (Manhattan distance) and is then killed. Known limit: the
+    break-over-slope test still uses retail's 45 degrees (0.707 normal z); 55 degrees is not patched.
+  - **Brimstone:** HAL does 12 damage when it lands on a car and 25 when it blows up (25 from HAL_DAMAGE).
+  - **Yellow Jacket:** every spike that hits a car does damage (the salvo hit counter no longer blocks later spikes).
+  - **Axel:** rings touching a car do 45 (computer 22).
+  - **Fire ball (Warthog, Minion):** 5 damage.
+  - **Zoomie launched as kind 1 (+0x18 == 1):** 5 damage.
+  - **Sweet Tooth zoomy bonus:** online the salvo hit counter is tested for 10 before the hit is added, so his
+    10-missile special does not give the bonus; retail still adds then tests.
+  - **Wrecking ball and satellite:** cars in the blast are thrown up (vehicleInitJump type 3).
 - **Known limits (compiled only):** Warthog's flame reach is still retail's 250 (the limit is a constant inside the
-  game's special routine and was not patched); Darkside's blast uses the game's normal hit size, does not set an
-  explicit 87 radius and does not throw the other car up; Darkside's blast is triggered from `DispatchHit` only;
-  Minion's "also without a target" is not added (the retail arena-point fallback still applies). Outlaw's cancelled
-  shots free the new weapon at once and the weapon slot 1 ammo is given back at the next rule step.
+  game's special routine and was not patched); Minion's "also without a target" is not added (the retail arena-point
+  fallback still applies); Blitzkrieg's blast range 200 is not changed; rocks still break on retail's 45-degree
+  slope. Outlaw's cancelled shots free the new weapon at once and the weapon slot 1 ammo is given back at the next
+  rule step.
 - **Test match note:** `TMB_TEST_MATCH=1` turns the rules switch on for the whole process and never turns it off
   again (there is no match-end hook yet). Run a test match in a separate process from offline matches.
 
@@ -256,8 +293,8 @@ Evade and Assassin clear the target cell and the lock-on point cell from `GetLoc
 
 ## State
 
-Every game behaviour in sections 1 to 5 was only compiled and checked with the Python unit tests (35 tests, 1
-skipped). None of it was tried in a running game; Ark starts the game, the launcher and the emulators.
+Review 2 (A1, B1-B6, C) and section 4's second pass were only compiled and checked with the Python unit tests
+(35 tests, 1 skipped). None of it was tried in a running game; Ark starts the game, the launcher and the emulators.
 
 | Part | Commit | Tested in running game | Only compiled / unit-tested |
 |---|---|---|---|
@@ -266,6 +303,7 @@ skipped). None of it was tried in a running game; Ark starts the game, the launc
 | 3 Hooks, actions, pickup control, weapon data | `ed2a78d` | No | Yes |
 | 4 Online balance extras | `a158727` | No | Yes |
 | 5 Relics | `e6b977a` | No | Yes |
+| Review 2 A1, B1-B6, C and section 4 second pass | pending | No | Yes |
 
 Audit fix commit: `0e6da81` (saved hook arguments, Assassin visibility re-applied every step, Outlaw ammo returned
 next step, Evade/Assassin lock point cleared, `setCar` special state unified).

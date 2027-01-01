@@ -33,7 +33,22 @@ namespace tmb::net
                            kFodderRespawn = 0x0012b418u, kVehicleInit = 0x001a3ef8u,
                            kVehicleSetToPosition = 0x001a3c68u, kDispatchHit = 0x00142d98u,
                            kGetLockOn = 0x0014ba40u, kUpdateSpecial = 0x0014dae0u,
-                           kVehicleResetStrength = 0x001aee40u, kSetCarOnFire = 0x001b0560u;
+                           kVehicleResetStrength = 0x001aee40u, kSetCarOnFire = 0x001b0560u,
+                           kVehicleUpdate = 0x001a83a8u, kAddMessage = 0x00112358u,
+                           kPlayUniversalYouDidGoodSound = 0x001867c0u, kCollisInitFirstFrame = 0x00115b48u,
+                           kHdReparentCsGrid = 0x001c89e8u, kHierSetCameraVehiclePos = 0x001d5028u,
+                           kMathfCopyVector = 0x001daf88u, kMathfCopyMatrix = 0x001daff8u,
+                           kMathfUnitMatrix = 0x001db098u, kMathfSetFVector = 0x001dc008u,
+                           kHierSetSwitch = 0x001d4ff8u, kShadow2ndOnOff = 0x0015e598u,
+                           kPlayCloakingSound = 0x0016cc70u, kParticleCreateFx = 0x001e67d0u,
+                           kParticleKillFx = 0x001e70b0u, kVehicleInitJump = 0x001abd80u,
+                           kAnimationGetHandle = 0x001bdc20u, kAnimationStart = 0x001bde30u,
+                           kDetonateWeapon = 0x001b9b68u, kHalHD = 0x001b65e0u, kRockHD = 0x001b6bf0u,
+                           kUpdateRockTrans = 0x001b3e28u, kSpikeHD = 0x001b6388u, kSkillHD = 0x001b5678u,
+                           kKillWeapon = 0x001b9550u;
+        constexpr uint32_t kPlayerPos = 0x004fc430u, kCameraViewFlags = 0x001504d4u, kHudsBase = 0x001abe50u,
+                           kHudStride = 0xa00u, kGoodSoundOffset = 0x7e4u, kAiRecordsBase = 0x00142990u,
+                           kComboStride = 0x7e4u, kRemoteViewIndex = 3u; 
         constexpr uint32_t kShellPointer = 0x004fad28u;
         constexpr uint32_t kShellPlayerCar = 0x0019da4u, kShellAiCar = 0x0019db4u, kShellNumPlayers = 0x001a360u,
                            kShellNumAiCars = 0x001a368u;
@@ -47,18 +62,31 @@ namespace tmb::net
                            kShieldUp = 0x484u, kCloaked = 0x487u, kState = 0x580u, kInputs = 0x584u, kInputCount = 18u,
                            kAiPointer = 0x2004u, kController = 0x2000u, kCs = 0x2018u, kKind = 0x20a8u, kPlayer = 0x20b4u,
                            kCarSlot = 0x20b8u, kHasCamera = 0x20bcu, kViewIndex = 0x20c0u, kCsPosition = 0x10u,
-                           kCsYaw = 0x68u, kLauncherWeapon = 0x2140u, kFlag218c = 0x218cu, kEnergy = 0x2214u,
+                           kCsYaw = 0x68u, kCsPitch = 0x60u, kCsRoll = 0x64u, kLauncherWeapon = 0x2140u, kFlag218c = 0x218cu,
+                           kLauncherBackward = 0x2144u, kMuzzle = 0x2760u, kEnergy = 0x2214u,
                            kEnergyMax = 0x2218u, kWeaponVariant = 0x2238u, kWeaponAmmo = 0x22c4u, kSpecialActive = 0x23bcu,
                            kSpecialTimer = 0x23c0u, kSpecialShotDelay = 0x21d8u, kSpecialTarget = 0x2434u,
                            kSpecialRechargeTimer = 0x23b4u, kSpecialRechargeMax = 0x23b8u,
                            kChargerCharge = 0x220cu, kChargerChargeMax = 0x2210u, kMegaGuns = 0x2234u,
-                           kShadowCs = 0x201cu, kFlag49e = 0x49eu;
+                           kShadowCs = 0x201cu, kFlag49e = 0x49eu, kShieldTime = 0x454u, kCloakTime = 0x458u,
+                           kUncloakCountdown = 0x45cu, kFrozenTime = 0x448u, kFreezeFrame = 0x44cu,
+                           kFrozenHits = 0x450u, kDriftSlipLimit = 0x424u, kIceChopArmed = 0x486u,
+                           kShieldSwitch = 0x204cu, kShieldSwitch2 = 0x2050u, kFreezeSwitch = 0x2044u,
+                           kFreezeSwitch2 = 0x2048u, kFlags488Byte3 = 0x48bu, kSpecialFx = 0x27fcu,
+                           kSpecialHitFx = 0x2800u, kCloakFx = 0x2b10u, kCarId = 0x20a4u, kCarAge = 0x20a0u,
+                           kTestPosition2 = 0x270u, kMatrixD0 = 0xd0u, kMatrix50 = 0x50u, kMatrix90 = 0x90u,
+                           kMatrix190 = 0x190u, kVec1e0 = 0x1e0u, kVec1f0 = 0x1f0u, kVec220 = 0x220u,
+                           kVec280 = 0x280u, kAirborne = 0x1ef8u, kSalvoStamp = 0x2504u, kSalvoHits = 0x2508u,
+                           kCanJump = 0x47fu; 
         constexpr uint32_t kPickupSlots = 0x44u, kPickupSlotStride = 0xcu, kPickupSlotCount = 0x2158u,
                            kPickupSlotSuppressed = 0u, kPickupSlotKind = 4u, kPickupSlotCs = 8u;
         constexpr uint32_t kWeaponPool = 0xa0u, kWeaponStride = 0x1c0u, kWeaponCount = 100u;
         constexpr uint32_t kWeaponDamage = 0x8u, kWeaponKind = 0x14u, kWeaponLevel = 0x18u, kWeaponMode = 0x1cu,
-                           kWeaponMph = 0x70u, kWeaponHeading = 0xc8u, kWeaponOwner = 0x110u, kWeaponTarget = 0x114u,
-                           kWeaponPosition = 0x120u, kWeaponModel = 0x130u;
+                           kWeaponOwnAngles = 0x3cu, kWeaponOwnerId = 0x44u, kWeaponMph = 0x70u, kWeaponHitStart = 0x80u,
+                           kWeaponVelocityZ = 0x98u, kWeaponHeading = 0xc8u, kWeaponOwner = 0x110u,
+                           kWeaponTarget = 0x114u, kWeaponPosition = 0x120u, kWeaponModel = 0x130u;
+        constexpr uint32_t kWeaponAge = 4u, kWeaponKindOffset = 0x14u, kWeaponDropped = 0x1cu, kWeaponStateKind = 0x20u;
+        constexpr int kPickupFullHealthCount = 105;
         constexpr int kCarLimit = 8;
 
         std::recursive_mutex g_mutex;
@@ -67,6 +95,10 @@ namespace tmb::net
         bool g_testMatch = false;
         bool g_testEnabled = false;
         uint64_t g_ruleStep = 0;
+        std::atomic<bool> g_matchStarted{false};
+        bool g_deathApproved[kCarLimit] = {};
+        uint8_t g_pickupFullHealth[kPickupFullHealthCount] = {};
+        uint8_t g_halLanded[kWeaponCount] = {};
         uint8_t g_testInputs[kCarLimit][kInputCount] = {};
         bool g_remote[kCarLimit] = {}; // test match slots 1..7 converted from AI cars
         Owner g_owner[kCarLimit] = {};
@@ -100,7 +132,7 @@ namespace tmb::net
 
         struct Pending
         {
-            enum class Type : uint8_t { Fire, Place, PickupKind } type = Type::Fire;
+            enum class Type : uint8_t { Fire, Place, PickupKind, Jump, ShieldOn, ShieldOff, FreezeOn, FreezeOff, CloakOn, CloakOff } type = Type::Fire;
             int32_t car = -1, weapon = 0, level = 0, target = -1, mode = 0, pickup = -1, kind = 0;
             float x = 0.0f, y = 0.0f, z = 0.0f, angle = 0.0f, speed = 0.0f;
         };
@@ -135,6 +167,49 @@ namespace tmb::net
         void bytes(uint8_t *rdram, uint32_t address, void *out, size_t count)
         {
             std::memcpy(out, tmb::blocks::guestAt(rdram, address & 0x1FFFFFFu, static_cast<uint32_t>(count)), count);
+        }
+
+        void invokeAt(uint8_t *rdram, PS2Runtime *runtime, const R5900Context *base, uint32_t sp, RecompiledFunction fn,
+                      uint32_t a0, uint32_t a1 = 0u, uint32_t a2 = 0u, uint32_t a3 = 0u, uint32_t t0 = 0u, uint32_t t1 = 0u,
+                      float f12 = 0.0f, float f13 = 0.0f, float f14 = 0.0f)
+        {
+            R5900Context call = *base;
+            SET_GPR_U32(&call, 29, sp);
+            SET_GPR_U32(&call, 4, a0);
+            SET_GPR_U32(&call, 5, a1);
+            SET_GPR_U32(&call, 6, a2);
+            SET_GPR_U32(&call, 7, a3);
+            SET_GPR_U32(&call, 8, t0);
+            SET_GPR_U32(&call, 9, t1);
+            call.f[12] = f12;
+            call.f[13] = f13;
+            call.f[14] = f14;
+            tmb::original(fn, rdram, &call, runtime);
+        }
+
+        float manhattanDist(const uint8_t *rdram, uint32_t a, uint32_t b)
+        {
+            float v[3] = {std::fabs(flt(rdram, a) - flt(rdram, b)),
+                          std::fabs(flt(rdram, a + 4u) - flt(rdram, b + 4u)),
+                          std::fabs(flt(rdram, a + 8u) - flt(rdram, b + 8u))};
+            if (v[0] < v[1]) std::swap(v[0], v[1]);
+            if (v[0] < v[2]) std::swap(v[0], v[2]);
+            if (v[1] < v[2]) std::swap(v[1], v[2]);
+            return v[0] + v[1] * (11.0f / 32.0f) + v[2] * 0.25f;
+        }
+
+        int weaponIndex(uint32_t weapon)
+        {
+            if (g_game == 0u || weapon == 0u)
+                return -1;
+            const uint32_t base = g_game + kWeaponsBase + kWeaponPool;
+            if (weapon < base || weapon >= base + kWeaponCount * kWeaponStride)
+                return -1;
+            const uint32_t off = weapon - base;
+            if (off % kWeaponStride != 0u)
+                return -1;
+            const uint32_t i = off / kWeaponStride;
+            return i < kWeaponCount ? static_cast<int>(i) : -1;
         }
 
         int carIndex(const uint8_t *rdram, uint32_t game, uint32_t vehicle)
@@ -188,6 +263,8 @@ namespace tmb::net
             const int number = pickupNumber(pickups, cs);
             if (number < 0)
                 return -1;
+            if (g_pickupFullHealth[number] != 0u)
+                return 17;
             const uint32_t slot = pickups + kPickupSlots + static_cast<uint32_t>(number) * kPickupSlotStride;
             return static_cast<int>(word(g_rdram, slot + kPickupSlotKind));
         }
@@ -276,9 +353,12 @@ namespace tmb::net
                 g_relic[i] = -1;
                 g_relicBaseMax[i] = 0.0f;
                 g_assassinHidden[i] = false;
+                g_deathApproved[i] = false;
                 g_special[i] = OnlineSpecial{};
                 std::memset(g_testInputs[i], 0, kInputCount);
             }
+            std::memset(g_pickupFullHealth, 0, sizeof(g_pickupFullHealth));
+            std::memset(g_halLanded, 0, sizeof(g_halLanded));
             const uint32_t playerVehicle = word(rdram, game + kPlayerVehicles);
             const int playerSlot = carIndex(rdram, game, playerVehicle);
             if (playerSlot >= 0)
@@ -296,10 +376,15 @@ namespace tmb::net
                 g_remote[slot] = true;
                 g_owner[slot] = Owner::Other;
                 setWord(rdram, vehicle + kState, 1u);       // player-update path, not AI
-                setWord(rdram, vehicle + kPlayer, 0u);      // keep the game's 0..3 player index valid
+                setWord(rdram, vehicle + kPlayer, kRemoteViewIndex); // sentinel: arrays are 0..3, slot 3 has no local player
                 setWord(rdram, vehicle + kHasCamera, 0u);   // remote cars have no camera
-                setWord(rdram, vehicle + kViewIndex, 0u);   // and no HUD/message view
+                setWord(rdram, vehicle + kViewIndex, kRemoteViewIndex); // sentinel; AddMessage/good sound drop it
                 setWord(rdram, vehicle + kAiPointer, 0u);
+                const uint32_t record = game + kAiRecordsBase + static_cast<uint32_t>(slot) * kComboStride;
+                for (uint32_t off = 0; off < kComboStride; off += 4u)
+                    setWord(rdram, record + off, 0u);
+                setWord(rdram, record + 0x7b4u, 0xffffffffu); // padPort = -1 (unused AI record memory)
+                setWord(rdram, vehicle + kController, record);
                 for (uint32_t b = 0; b < kInputCount; ++b)
                     setByte(rdram, vehicle + kInputs + b, 0u);
                 ++remoteCount;
@@ -328,10 +413,46 @@ namespace tmb::net
                     g_relic[i] = -1;
                     g_relicBaseMax[i] = 0.0f;
                     g_assassinHidden[i] = false;
+                    g_deathApproved[i] = false;
                     g_special[i] = OnlineSpecial{};
                     std::memset(g_testInputs[i], 0, kInputCount);
                 }
+                std::memset(g_pickupFullHealth, 0, sizeof(g_pickupFullHealth));
+                std::memset(g_halLanded, 0, sizeof(g_halLanded));
+                g_ruleStep = 0;
+                g_matchStarted.store(false);
+                g_pending.clear();
+                g_events.clear();
             }
+        }
+
+        // The blow-up can be pending at the top of vehicleUpdate. Ask the death callback there, before the update
+        // clears the pending byte and calls VehicleBlowUpCar; an approval is remembered so the blow-up hook does not
+        // ask a second time for the same death.
+        void vehicleUpdateOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (tmb::rules::online())
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                const uint32_t vehicle = getRegU32(ctx, 4);
+                const int car = carIndex(rdram, g_game, vehicle);
+                if (car >= 0 && g_deathCallback && byte(rdram, vehicle + kBlowUpPending) != 0u &&
+                    word(rdram, vehicle + kAirborne) == 0u)
+                {
+                    if (!g_deathCallback(car))
+                    {
+                        setByte(rdram, vehicle + kBlowUpPending, 0u);
+                        if (flt(rdram, vehicle + kHealth) <= 0.0f)
+                            setFlt(rdram, vehicle + kHealth, 1.0f);
+                    }
+                    else
+                    {
+                        g_deathApproved[car] = true;
+                    }
+                }
+            }
+            tmb::original(vehicleUpdate__7Vehicle_0x1a83a8, rdram, ctx, runtime);
         }
 
         // Remote player cars have no controller/Combo record; skip the combo and frozen-pad paths for them.
@@ -394,29 +515,80 @@ namespace tmb::net
             }
         }
 
-        // Make one weapon with Weapons::CreateWeapon at a point (used by Warthog's online fireballs).
-        bool spawnWeaponLocked(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int car, int kind, int targetCar,
-                               float x, float y, float z)
+        // Create a weapon through the game's Weapons::CreateWeapon. Level and mode are put in the car fields
+        // CreateWeapon/InitWeapon read (+0x2238[kind] and +0x2144 backward), heading in the car model's angles, and
+        // the muzzle point in +0x2760; the four are put back afterwards. The game then sets the weapon's model,
+        // position, +0x80, matrices and level itself. Only speed is set afterwards. The 5th argument (targetPoint)
+        // is always 0: target is the 4th argument.
+        bool createWeaponLocked(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int car, int kind, int level,
+                                int targetCar, int mode, float x, float y, float z, float angle, float speed,
+                                bool setSpeed)
         {
             const uint32_t vehicle = carAddress(car);
             if (vehicle == 0u || kind < 0 || kind >= 0x24)
                 return false;
+            const uint32_t cs = carCs(vehicle);
+            const uint32_t muzzle = vehicle + kMuzzle;
+            const float oldMx = flt(rdram, muzzle), oldMy = flt(rdram, muzzle + 4u), oldMz = flt(rdram, muzzle + 8u);
+            const uint32_t variantAddr = vehicle + kWeaponVariant + 4u * static_cast<uint32_t>(kind);
+            const uint32_t oldVariant = word(rdram, variantAddr);
+            const uint32_t oldBackward = word(rdram, vehicle + kLauncherBackward);
+            const float oldPitch = cs != 0u ? flt(rdram, cs + kCsPitch) : 0.0f;
+            const float oldRoll = cs != 0u ? flt(rdram, cs + kCsRoll) : 0.0f;
+            const float oldYaw = cs != 0u ? flt(rdram, cs + kCsYaw) : 0.0f;
+            setFlt(rdram, muzzle, x);
+            setFlt(rdram, muzzle + 4u, y);
+            setFlt(rdram, muzzle + 8u, z);
+            setWord(rdram, variantAddr, static_cast<uint32_t>(std::max(0, level)));
+            setWord(rdram, vehicle + kLauncherBackward, mode != 0 ? 1u : 0u);
+            if (cs != 0u)
+            {
+                setFlt(rdram, cs + kCsPitch, 0.0f);
+                setFlt(rdram, cs + kCsRoll, 0.0f);
+                setFlt(rdram, cs + kCsYaw, angle);
+            }
             const uint32_t weapons = g_game + kWeaponsBase;
-            const uint32_t sp = (getRegU32(ctx, 29) - 0x40u) & ~0x0Fu;
-            const uint32_t vec = sp + 0x10u;
-            setFlt(rdram, vec, x);
-            setFlt(rdram, vec + 4u, y);
-            setFlt(rdram, vec + 8u, z);
-            setFlt(rdram, vec + 12u, 1.0f);
+            bool before[kWeaponCount] = {};
+            for (int i = 0; i < static_cast<int>(kWeaponCount); ++i)
+                before[i] = word(rdram, weaponSlotAddress(weapons, i)) != 0u;
+            const uint32_t sp = (getRegU32(ctx, 29) - 0x60u) & ~0x0Fu;
             R5900Context call = *ctx;
             SET_GPR_U32(&call, 29, sp);
             SET_GPR_U32(&call, 4, weapons);
             SET_GPR_U32(&call, 5, static_cast<uint32_t>(kind));
             SET_GPR_U32(&call, 6, vehicle);
             SET_GPR_U32(&call, 7, targetCar >= 0 ? carAddress(targetCar) : 0u);
-            SET_GPR_U32(&call, 8, vec);
+            SET_GPR_U32(&call, 8, 0u); // targetPoint: 0 (target is arg a3)
             tmb::original(CreateWeapon__7WeaponsiP7VehicleT2P8_fvector_0x1b72f0, rdram, &call, runtime);
+            setFlt(rdram, muzzle, oldMx);
+            setFlt(rdram, muzzle + 4u, oldMy);
+            setFlt(rdram, muzzle + 8u, oldMz);
+            setWord(rdram, variantAddr, oldVariant);
+            setWord(rdram, vehicle + kLauncherBackward, oldBackward);
+            if (cs != 0u)
+            {
+                setFlt(rdram, cs + kCsPitch, oldPitch);
+                setFlt(rdram, cs + kCsRoll, oldRoll);
+                setFlt(rdram, cs + kCsYaw, oldYaw);
+            }
+            const int slot = findNewWeapon(weapons, before);
+            if (slot < 0)
+                return false;
+            if (setSpeed)
+                setFlt(rdram, weaponSlotAddress(weapons, slot) + kWeaponMph, speed);
             return true;
+        }
+
+        // Make one weapon with Weapons::CreateWeapon (used by Warthog's online fireballs).
+        bool spawnWeaponLocked(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, int car, int kind, int targetCar,
+                               float x, float y, float z)
+        {
+            const uint32_t vehicle = carAddress(car);
+            if (vehicle == 0u)
+                return false;
+            const uint32_t cs = carCs(vehicle);
+            const float angle = cs != 0u ? flt(rdram, cs + kCsYaw) : 0.0f;
+            return createWeaponLocked(rdram, ctx, runtime, car, kind, 0, targetCar, 0, x, y, z, angle, 0.0f, false);
         }
 
         int maxMachineGunAmmo(int car);
@@ -430,6 +602,16 @@ namespace tmb::net
             const uint32_t vehicle = carAddress(static_cast<uint32_t>(e.car));
             if (vehicle == 0u)
                 return true;
+            if (e.kind == 0x1f) // fire ball (Warthog, Minion): 5 online
+            {
+                e.damage = 5;
+                setWord(rdram, w + kWeaponDamage, 5u);
+            }
+            else if (e.kind == 0x0d && e.level == 1) // zoomie launched as kind 1: 5 online
+            {
+                e.damage = 5;
+                setWord(rdram, w + kWeaponDamage, 5u);
+            }
             OnlineSpecial &s = g_special[e.car];
             const uint32_t kind = word(rdram, vehicle + kKind);
             const bool active = word(rdram, vehicle + kSpecialActive) != 0u;
@@ -699,8 +881,12 @@ namespace tmb::net
             }
         }
 
+        void jumpVehicleLocked(uint8_t *rdram, const R5900Context *base, PS2Runtime *runtime, uint32_t vehicle,
+                               uint32_t type);
+        void vehicleTakeHitOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+
         // Crazy 8's first shock is 16 online instead of 5; Warthog's flame damage is by chance; Darkside's ram hit
-        // sends a 15 damage blast at the same point.
+        // sends a 15 damage blast around 87 that throws cars up (type 3); Axel's rings do 45 / 22.
         void dispatchHitOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             if (tmb::rules::online())
@@ -715,7 +901,11 @@ namespace tmb::net
                     const uint32_t kind = word(rdram, vehicle + kKind);
                     const bool active = word(rdram, vehicle + kSpecialActive) != 0u;
                     OnlineSpecial &s = g_special[attacker];
-                    if (active && kind == 0xa0u && damage <= 5)
+                    if (kind == 0x160u && (damage == 35 || damage == 17)) // Axel rings: 45 / computer 22
+                    {
+                        SET_GPR_U32(ctx, 6, damage == 35 ? 45u : 22u);
+                    }
+                    else if (active && kind == 0xa0u && damage <= 5)
                     {
                         if (!s.active && !s.started)
                         {
@@ -750,9 +940,41 @@ namespace tmb::net
                     else if (active && kind == 0x1a0u && damage == 10 && s.blastStep != g_ruleStep)
                     {
                         s.blastStep = g_ruleStep;
-                        R5900Context blast = *ctx;
-                        SET_GPR_U32(&blast, 6, 15u);
-                        tmb::original(DispatchHit__12InteractivesP8_fvectoriii_0x142d98, rdram, &blast, runtime);
+                        const uint32_t ownerId = getRegU32(ctx, 7);
+                        const uint32_t hitHandle = getRegU32(ctx, 8);
+                        uint32_t sp = (getRegU32(ctx, 29) - 0x180u) & ~0x0Fu;
+                        const uint32_t vec = sp + 0x40u;
+                        uint32_t centerCar = vehicle;
+                        for (int i = 0; i < kCarLimit; ++i)
+                        {
+                            const uint32_t c = carAddress(i);
+                            if (c != 0u && word(rdram, c + kOwnerId) == hitHandle)
+                            {
+                                centerCar = c;
+                                break;
+                            }
+                        }
+                        setFlt(rdram, vec, flt(rdram, centerCar + kPosition));
+                        setFlt(rdram, vec + 4u, flt(rdram, centerCar + kPosition + 4u));
+                        setFlt(rdram, vec + 8u, flt(rdram, centerCar + kPosition + 8u));
+                        for (int i = 0; i < kCarLimit; ++i)
+                        {
+                            const uint32_t target = carAddress(i);
+                            if (target == 0u || i == attacker || word(rdram, target + kState) == 0u ||
+                                byte(rdram, target + kDead) != 0u)
+                                continue;
+                            if (manhattanDist(rdram, vec, target + kPosition) > 87.0f)
+                                continue;
+                            R5900Context hit = *ctx;
+                            SET_GPR_U32(&hit, 29, sp);
+                            SET_GPR_U32(&hit, 4, target);
+                            SET_GPR_U32(&hit, 5, vec);
+                            SET_GPR_U32(&hit, 6, 15u);
+                            SET_GPR_U32(&hit, 7, ownerId);
+                            vehicleTakeHitOverride(rdram, &hit, runtime);
+                            if (byte(rdram, target + kDead) == 0u)
+                                jumpVehicleLocked(rdram, ctx, runtime, target, 3u);
+                        }
                     }
                 }
             }
@@ -857,6 +1079,8 @@ namespace tmb::net
             const int slot = findNewWeapon(weapons, before);
             if (slot < 0)
                 return;
+            if (slot < static_cast<int>(kWeaponCount))
+                g_halLanded[slot] = 0;
             const uint32_t w = weaponSlotAddress(weapons, slot);
             const uint32_t model = word(rdram, w + kWeaponModel);
             Event e;
@@ -869,36 +1093,55 @@ namespace tmb::net
             e.level = static_cast<int32_t>(word(rdram, w + kWeaponLevel));
             e.mode = static_cast<int32_t>(word(rdram, w + kWeaponMode));
             e.damage = static_cast<int32_t>(word(rdram, w + kWeaponDamage));
-            e.x = flt(rdram, w + kWeaponPosition);
-            e.y = flt(rdram, w + kWeaponPosition + 4u);
-            e.z = flt(rdram, w + kWeaponPosition + 8u);
+            e.x = model != 0u ? flt(rdram, model + kCsPosition) : flt(rdram, w + kWeaponPosition);
+            e.y = model != 0u ? flt(rdram, model + kCsPosition + 4u) : flt(rdram, w + kWeaponPosition + 4u);
+            e.z = model != 0u ? flt(rdram, model + kCsPosition + 8u) : flt(rdram, w + kWeaponPosition + 8u);
             e.speed = flt(rdram, w + kWeaponMph);
-            e.angle = flt(rdram, w + kWeaponHeading);
-            if (e.angle == 0.0f && model != 0u)
-                e.angle = flt(rdram, model + kCsYaw);
+            const bool ownAngles = word(rdram, w + kWeaponOwnAngles) != 0u;
+            e.angle = ownAngles ? flt(rdram, w + kWeaponHeading)
+                                : (model != 0u ? flt(rdram, model + kCsYaw) : flt(rdram, w + kWeaponHeading));
             if (tmb::rules::online() && !adjustShotOnlineLocked(rdram, w, e))
                 return;
-            if (g_shotCallback && !g_shotCallback(e))
+            if (g_shotCallback)
             {
-                if (model != 0u)
-                    setByte(rdram, model + 0xcu, 0u); // hide its model
-                setWord(rdram, w, 0u); // free the pool slot
-                return;
-            }
-            setWord(rdram, w + kWeaponLevel, static_cast<uint32_t>(e.level));
-            setWord(rdram, w + kWeaponMode, static_cast<uint32_t>(e.mode));
-            setWord(rdram, w + kWeaponDamage, static_cast<uint32_t>(std::max(0, e.damage)));
-            setFlt(rdram, w + kWeaponMph, e.speed);
-            setFlt(rdram, w + kWeaponHeading, e.angle);
-            setFlt(rdram, w + kWeaponPosition, e.x);
-            setFlt(rdram, w + kWeaponPosition + 4u, e.y);
-            setFlt(rdram, w + kWeaponPosition + 8u, e.z);
-            if (model != 0u)
-            {
-                setFlt(rdram, model + kCsPosition, e.x);
-                setFlt(rdram, model + kCsPosition + 4u, e.y);
-                setFlt(rdram, model + kCsPosition + 8u, e.z);
-                setFlt(rdram, model + kCsYaw, e.angle);
+                // Snapshot the event after online balance, before the callback; only fields the callback changes
+                // are written back. No callback (or offline with no changes) leaves the weapon untouched.
+                const int32_t beforeLevel = e.level, beforeMode = e.mode, beforeDamage = e.damage;
+                const float beforeX = e.x, beforeY = e.y, beforeZ = e.z, beforeAngle = e.angle, beforeSpeed = e.speed;
+                if (!g_shotCallback(e))
+                {
+                    if (model != 0u)
+                        setByte(rdram, model + 0xcu, 0u); // hide its model
+                    setWord(rdram, w, 0u); // free the pool slot
+                    return;
+                }
+                if (e.level != beforeLevel)
+                    setWord(rdram, w + kWeaponLevel, static_cast<uint32_t>(std::max(0, e.level)));
+                if (e.mode != beforeMode)
+                    setWord(rdram, w + kWeaponMode, static_cast<uint32_t>(std::max(0, e.mode)));
+                if (e.damage != beforeDamage)
+                    setWord(rdram, w + kWeaponDamage, static_cast<uint32_t>(std::max(0, e.damage)));
+                if (e.speed != beforeSpeed)
+                    setFlt(rdram, w + kWeaponMph, e.speed);
+                if (e.angle != beforeAngle)
+                {
+                    if (ownAngles)
+                        setFlt(rdram, w + kWeaponHeading, e.angle);
+                    else if (model != 0u)
+                        setFlt(rdram, model + kCsYaw, e.angle);
+                }
+                if (e.x != beforeX || e.y != beforeY || e.z != beforeZ)
+                {
+                    if (model != 0u)
+                    {
+                        setFlt(rdram, model + kCsPosition, e.x);
+                        setFlt(rdram, model + kCsPosition + 4u, e.y);
+                        setFlt(rdram, model + kCsPosition + 8u, e.z);
+                    }
+                    setFlt(rdram, w + kWeaponHitStart, e.x);
+                    setFlt(rdram, w + kWeaponHitStart + 4u, e.y);
+                    setFlt(rdram, w + kWeaponHitStart + 8u, e.z);
+                }
             }
             emitLocked(e);
         }
@@ -1034,7 +1277,11 @@ namespace tmb::net
                 x = flt(rdram, vehicle + kPosition);
                 y = flt(rdram, vehicle + kPosition + 4u);
                 z = flt(rdram, vehicle + kPosition + 8u);
-                if (g_deathCallback && !g_deathCallback(car))
+                if (g_deathApproved[car])
+                {
+                    g_deathApproved[car] = false; // already approved at the top of vehicleUpdate
+                }
+                else if (g_deathCallback && !g_deathCallback(car))
                 {
                     if (flt(rdram, vehicle + kHealth) <= 0.0f)
                         setFlt(rdram, vehicle + kHealth, 1.0f);
@@ -1069,8 +1316,16 @@ namespace tmb::net
             const uint32_t pickups = getRegU32(ctx, 4);
             car = carIndex(rdram, g_game, getRegU32(ctx, 5));
             cs = getRegU32(ctx, 6);
+            const bool force = getRegU32(ctx, 7) != 0u;
             if (car >= 0)
             {
+                // The original refuses a hidden pickup first (unless forced); check before the callback so a hidden
+                // pickup (including full health) does not ask net/ at every step.
+                if (cs != 0u && byte(rdram, cs + 0xcu) == 0u && !force)
+                {
+                    ctx->pc = getRegU32(ctx, 31);
+                    return;
+                }
                 pickup = pickupNumber(pickups, cs);
                 kind = pickupKind(pickups, cs);
                 if (cs != 0u)
@@ -1087,7 +1342,11 @@ namespace tmb::net
                 if (kind == 17)
                 {
                     // Full health (TMBO) is not a retail pickup type: apply it here and hide the pickup.
-                    givePickupLocked(car, 17);
+                    if (!givePickupLocked(car, 17))
+                    {
+                        ctx->pc = getRegU32(ctx, 31);
+                        return;
+                    }
                     if (cs != 0u)
                         setByte(rdram, cs + 0xcu, 0u);
                     Event e;
@@ -1135,7 +1394,7 @@ namespace tmb::net
         // Online respawns are placed by the host with placeCar(); the game's own placement is off after the match starts.
         void gameGetStartPointOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
-            if (tmb::rules::online() && ruleStep() > 0u)
+            if (tmb::rules::online() && g_matchStarted.load())
             {
                 ctx->pc = getRegU32(ctx, 31);
                 return;
@@ -1213,7 +1472,7 @@ namespace tmb::net
             if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
                 return false;
             const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
-            if (word(g_rdram, vehicle + kDead) != 0u)
+            if (byte(g_rdram, vehicle + kDead) != 0u)
                 return false;
             const int amount = pickupCountFor(g_rdram, kind) *
                                ((g_relic[car] == 5 && kind != 17 && tmb::rules::online()) ? 2 : 1);
@@ -1275,6 +1534,161 @@ namespace tmb::net
             }
         }
 
+        // The tail of gameGetStartPoint for a car with its own start point: collision, the tested/260/270 positions,
+        // playerPos, zeroed speeds/vectors, matrices from the cs, reparented cs and the camera reset.
+        void placeCarTailLocked(uint8_t *rdram, const R5900Context *base, PS2Runtime *runtime, uint32_t vehicle)
+        {
+            const uint32_t sp = (getRegU32(base, 29) - 0x500u) & ~0x0Fu;
+            const uint32_t cs = carCs(vehicle);
+            invokeAt(rdram, runtime, base, sp, collisInitFirstFrame__7Vehicle_0x115b48, vehicle);
+            invokeAt(rdram, runtime, base, sp, mathfCopyVector__FP8_fvectorT0_0x1daf88, vehicle + kTestPosition,
+                     vehicle + kPosition);
+            setFlt(rdram, vehicle + kTestPosition + 8u, flt(rdram, vehicle + kPosition + 8u) + 2.0f);
+            invokeAt(rdram, runtime, base, sp, mathfCopyVector__FP8_fvectorT0_0x1daf88, vehicle + kTestPosition2,
+                     vehicle + kPosition);
+            setFlt(rdram, vehicle + kTestPosition + 8u, flt(rdram, vehicle + kPosition + 8u) + 5.0f);
+            invokeAt(rdram, runtime, base, sp, mathfCopyVector__FP8_fvectorT0_0x1daf88, kPlayerPos, vehicle + kPosition);
+            setFlt(rdram, vehicle + kSpeed, 0.0f);
+            setFlt(rdram, vehicle + kAbsSpeed, 0.0f);
+            invokeAt(rdram, runtime, base, sp, mathfSetFVector__FP8_fvectorfff_0x1dc008, vehicle + kVec1f0);
+            invokeAt(rdram, runtime, base, sp, mathfSetFVector__FP8_fvectorfff_0x1dc008, vehicle + kVec1e0);
+            if (cs != 0u)
+                invokeAt(rdram, runtime, base, sp, mathfCopyMatrix__FPA3_fT0_0x1daff8, vehicle + kMatrixD0, cs + 0x20u);
+            invokeAt(rdram, runtime, base, sp, mathfCopyMatrix__FPA3_fT0_0x1daff8, vehicle + kMatrix50, vehicle + kMatrixD0);
+            invokeAt(rdram, runtime, base, sp, mathfCopyMatrix__FPA3_fT0_0x1daff8, vehicle + kMatrix90, vehicle + kMatrixD0);
+            invokeAt(rdram, runtime, base, sp, mathfSetFVector__FP8_fvectorfff_0x1dc008, vehicle + kVec220);
+            invokeAt(rdram, runtime, base, sp, mathfUnitMatrix__FPA3_f_0x1db098, vehicle + kMatrix190);
+            invokeAt(rdram, runtime, base, sp, mathfSetFVector__FP8_fvectorfff_0x1dc008, vehicle + kVec280, 0u, 0u, 0u,
+                     0u, 0u, 0.0f, 1.0f, 0.0f);
+            if (cs != 0u)
+            {
+                invokeAt(rdram, runtime, base, sp, mathfCopyVector__FP8_fvectorT0_0x1daf88, cs + 0x10u, vehicle + kPosition);
+                invokeAt(rdram, runtime, base, sp, mathfCopyMatrix__FPA3_fT0_0x1daff8, cs + 0x20u, vehicle + kMatrixD0);
+                invokeAt(rdram, runtime, base, sp, hdReparentCsGrid__FP3_cs_0x1c89e8, cs);
+            }
+            if (g_game != 0u && word(rdram, vehicle + kHasCamera) != 0u)
+            {
+                const uint32_t view = word(rdram, vehicle + kViewIndex);
+                if (view < 4u)
+                {
+                    setWord(rdram, g_game + kCameraViewFlags + 4u * view, 1u);
+                    invokeAt(rdram, runtime, base, sp, hierSetCameraVehiclePos__FP8_fvectori_0x1d5028,
+                             vehicle + kPosition, view, 1u);
+                }
+            }
+        }
+
+        void applyShieldOnLocked(uint8_t *rdram, const R5900Context *base, PS2Runtime *runtime, uint32_t vehicle)
+        {
+            if (byte(rdram, vehicle + kShieldUp) != 0u)
+                return;
+            const uint32_t sp = (getRegU32(base, 29) - 0x200u) & ~0x0Fu;
+            const uint32_t sw = word(rdram, vehicle + kShieldSwitch);
+            const uint32_t sw2 = word(rdram, vehicle + kShieldSwitch2);
+            if (sw != 0u)
+                invokeAt(rdram, runtime, base, sp, hierSetSwitch__FP11_hierswitchi_0x1d4ff8, sw, 1u);
+            if (sw2 != 0u)
+                invokeAt(rdram, runtime, base, sp, hierSetSwitch__FP11_hierswitchi_0x1d4ff8, sw2, 1u);
+            setByte(rdram, vehicle + kFlags488Byte3, 0u);
+            setByte(rdram, vehicle + kShieldUp, 1u);
+            setWord(rdram, vehicle + kShieldTime, 0u);
+        }
+
+        void applyFreezeOnLocked(uint8_t *rdram, const R5900Context *base, PS2Runtime *runtime, uint32_t vehicle)
+        {
+            if (byte(rdram, vehicle + kFrozen) != 0u || byte(rdram, vehicle + kShieldUp) != 0u ||
+                byte(rdram, vehicle + kDead) != 0u)
+                return;
+            setByte(rdram, vehicle + kFrozen, 1u);
+            setByte(rdram, vehicle + kIceChopArmed, 1u);
+            setWord(rdram, vehicle + kFrozenHits, 0u);
+            setWord(rdram, vehicle + kFreezeFrame, 0u);
+            setWord(rdram, vehicle + kFrozenTime, 0u);
+            setFlt(rdram, vehicle + kDriftSlipLimit, 0.0f);
+            const uint32_t sp = (getRegU32(base, 29) - 0x300u) & ~0x0Fu;
+            const uint32_t handle = sp + 0x100u;
+            const uint32_t cs = carCs(vehicle);
+            const uint32_t shadow = word(rdram, vehicle + kShadowCs);
+            const uint32_t kind = word(rdram, vehicle + kKind) + 0xeu;
+            const uint32_t carId = word(rdram, vehicle + kCarId);
+            const uint32_t fsw = word(rdram, vehicle + kFreezeSwitch);
+            const uint32_t fsw2 = word(rdram, vehicle + kFreezeSwitch2);
+            if (cs != 0u)
+                invokeAt(rdram, runtime, base, sp, hierSetSwitch__FP11_hierswitchi_0x1d4ff8, cs, 1u);
+            if (fsw != 0u)
+                invokeAt(rdram, runtime, base, sp, hierSetSwitch__FP11_hierswitchi_0x1d4ff8, fsw, 1u);
+            if (fsw2 != 0u)
+                invokeAt(rdram, runtime, base, sp, hierSetSwitch__FP11_hierswitchi_0x1d4ff8, fsw2, 1u);
+            invokeAt(rdram, runtime, base, sp, animationGetHandle__FP11_animHandleUiUiUi_0x1bdc20, handle, kind, carId, 0u);
+            invokeAt(rdram, runtime, base, sp, animationStart__FR11_animHandleb_0x1bde30, handle, 1u);
+            if (shadow != 0u)
+            {
+                invokeAt(rdram, runtime, base, sp, hierSetSwitch__FP11_hierswitchi_0x1d4ff8, shadow, 1u);
+                invokeAt(rdram, runtime, base, sp, animationGetHandle__FP11_animHandleUiUiUi_0x1bdc20, handle, kind,
+                         word(rdram, vehicle + kCarAge), 1u);
+                invokeAt(rdram, runtime, base, sp, animationStart__FR11_animHandleb_0x1bde30, handle, 1u);
+            }
+            if (word(rdram, vehicle + kSpecialActive) != 0u)
+            {
+                setWord(rdram, vehicle + kSpecialTimer, 1u);
+                setWord(rdram, vehicle + kChargerCharge, 0u);
+                const uint32_t fx1 = word(rdram, vehicle + kSpecialFx);
+                const uint32_t fx2 = word(rdram, vehicle + kSpecialHitFx);
+                invokeAt(rdram, runtime, base, sp, particleKillFx__Fi_0x1e70b0, fx1);
+                invokeAt(rdram, runtime, base, sp, particleKillFx__Fi_0x1e70b0, fx2);
+                setWord(rdram, vehicle + kSpecialFx, 0xffffffffu);
+                setWord(rdram, vehicle + kSpecialHitFx, 0xffffffffu);
+            }
+        }
+
+        void applyCloakOnLocked(uint8_t *rdram, const R5900Context *base, PS2Runtime *runtime, uint32_t vehicle)
+        {
+            if (byte(rdram, vehicle + kCloaked) != 0u)
+                return;
+            const uint32_t sp = (getRegU32(base, 29) - 0x300u) & ~0x0Fu;
+            const uint32_t cs = carCs(vehicle);
+            const uint32_t shadow = word(rdram, vehicle + kShadowCs);
+            setByte(rdram, vehicle + kCloaked, 1u);
+            setWord(rdram, vehicle + kUncloakCountdown, 60u);
+            setWord(rdram, vehicle + kCloakTime, 0u);
+            if (cs != 0u)
+                setByte(rdram, cs + 0xcu, 0u);
+            if (shadow != 0u)
+                setByte(rdram, shadow + 0xcu, 0u);
+            invokeAt(rdram, runtime, base, sp, shadow2ndOnOff__7Vehiclei_0x15e598, vehicle, 0u);
+            uint32_t fx = 0xffffffffu;
+            if (cs != 0u)
+            {
+                R5900Context call = *base;
+                SET_GPR_U32(&call, 29, sp);
+                SET_GPR_U32(&call, 4, vehicle + kPosition);
+                SET_GPR_U32(&call, 5, cs + 0x20u);
+                SET_GPR_U32(&call, 6, 0x4bu);
+                SET_GPR_U32(&call, 7, 0u);
+                SET_GPR_U32(&call, 8, 0u);
+                SET_GPR_U32(&call, 9, 0u);
+                call.f[12] = 1.0f;
+                call.f[13] = 0.0f;
+                tmb::original(particleCreateFx__FP8_fvectorPA3_fifT0T1bf_0x1e67d0, rdram, &call, runtime);
+                fx = getRegU32(&call, 2);
+            }
+            setWord(rdram, vehicle + kCloakFx, fx);
+            invokeAt(rdram, runtime, base, sp, playCloakingSound__12VehicleSound_0x16cc70, vehicle + 0x2b20u);
+        }
+
+        void jumpVehicleLocked(uint8_t *rdram, const R5900Context *base, PS2Runtime *runtime, uint32_t vehicle,
+                               uint32_t type)
+        {
+            setByte(rdram, vehicle + kCanJump, 1u);
+            const uint32_t sp = (getRegU32(base, 29) - 0x200u) & ~0x0Fu;
+            invokeAt(rdram, runtime, base, sp, vehicleInitJump__7Vehicle9_jumpType_0x1abd80, vehicle, type);
+        }
+
+        void applyJumpLocked(uint8_t *rdram, const R5900Context *base, PS2Runtime *runtime, uint32_t vehicle)
+        {
+            jumpVehicleLocked(rdram, base, runtime, vehicle, 1u);
+        }
+
         void processPendingLocked(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             while (!g_pending.empty())
@@ -1285,47 +1699,8 @@ namespace tmb::net
                 {
                 case Pending::Type::Fire:
                 {
-                    const uint32_t vehicle = carAddress(p.car);
-                    if (vehicle == 0u || p.weapon < 0 || p.weapon >= 0x24)
-                        break;
-                    const uint32_t weapons = g_game + kWeaponsBase;
-                    bool before[kWeaponCount] = {};
-                    for (int i = 0; i < static_cast<int>(kWeaponCount); ++i)
-                        before[i] = word(rdram, weaponSlotAddress(weapons, i)) != 0u;
-                    const uint32_t sp = (getRegU32(ctx, 29) - 0x40u) & ~0x0Fu;
-                    const uint32_t vec = sp + 0x10u;
-                    setFlt(rdram, vec, p.x);
-                    setFlt(rdram, vec + 4u, p.y);
-                    setFlt(rdram, vec + 8u, p.z);
-                    setFlt(rdram, vec + 12u, 1.0f);
-                    R5900Context call = *ctx;
-                    SET_GPR_U32(&call, 29, sp);
-                    SET_GPR_U32(&call, 4, weapons);
-                    SET_GPR_U32(&call, 5, static_cast<uint32_t>(p.weapon));
-                    SET_GPR_U32(&call, 6, vehicle);
-                    SET_GPR_U32(&call, 7, p.target >= 0 ? carAddress(p.target) : 0u);
-                    SET_GPR_U32(&call, 8, vec);
-                    tmb::original(CreateWeapon__7WeaponsiP7VehicleT2P8_fvector_0x1b72f0, rdram, &call, runtime);
-                    const int slot = findNewWeapon(weapons, before);
-                    if (slot >= 0)
-                    {
-                        const uint32_t w = weaponSlotAddress(weapons, slot);
-                        setWord(rdram, w + kWeaponLevel, static_cast<uint32_t>(std::max(0, p.level)));
-                        setWord(rdram, w + kWeaponMode, static_cast<uint32_t>(std::max(0, p.mode)));
-                        setFlt(rdram, w + kWeaponMph, p.speed);
-                        setFlt(rdram, w + kWeaponHeading, p.angle);
-                        setFlt(rdram, w + kWeaponPosition, p.x);
-                        setFlt(rdram, w + kWeaponPosition + 4u, p.y);
-                        setFlt(rdram, w + kWeaponPosition + 8u, p.z);
-                        const uint32_t model = word(rdram, w + kWeaponModel);
-                        if (model != 0u)
-                        {
-                            setFlt(rdram, model + kCsPosition, p.x);
-                            setFlt(rdram, model + kCsPosition + 4u, p.y);
-                            setFlt(rdram, model + kCsPosition + 8u, p.z);
-                            setFlt(rdram, model + kCsYaw, p.angle);
-                        }
-                    }
+                    createWeaponLocked(rdram, ctx, runtime, p.car, p.weapon, p.level, p.target, p.mode, p.x, p.y, p.z,
+                                       p.angle, p.speed, true);
                     break;
                 }
                 case Pending::Type::Place:
@@ -1340,8 +1715,8 @@ namespace tmb::net
                     tmb::original(vehicleInit__7Vehicle_0x1a3ef8, rdram, &init, runtime);
                     const uint32_t vec = sp + 0x10u;
                     setFlt(rdram, vec, p.x);
-                    setFlt(rdram, vec + 4u, p.y + 5.0f);
-                    setFlt(rdram, vec + 8u, p.z);
+                    setFlt(rdram, vec + 4u, p.y);
+                    setFlt(rdram, vec + 8u, p.z + 5.0f);
                     setFlt(rdram, vec + 12u, 1.0f);
                     R5900Context call = *ctx;
                     SET_GPR_U32(&call, 29, sp);
@@ -1349,6 +1724,7 @@ namespace tmb::net
                     SET_GPR_U32(&call, 5, vec);
                     call.f[12] = p.angle;
                     tmb::original(vehicleSetToPosition__7VehicleP8_fvectorf_0x1a3c68, rdram, &call, runtime);
+                    placeCarTailLocked(rdram, ctx, runtime, vehicle);
                     break;
                 }
                 case Pending::Type::PickupKind:
@@ -1358,6 +1734,55 @@ namespace tmb::net
                     SET_GPR_U32(&call, 5, static_cast<uint32_t>(p.pickup));
                     SET_GPR_U32(&call, 6, static_cast<uint32_t>(p.kind));
                     tmb::original(ChangePickupType__7Pickupsii_0x155a68, rdram, &call, runtime);
+                    break;
+                }
+                case Pending::Type::ShieldOn:
+                {
+                    const uint32_t vehicle = carAddress(p.car);
+                    if (vehicle != 0u)
+                        applyShieldOnLocked(rdram, ctx, runtime, vehicle);
+                    break;
+                }
+                case Pending::Type::ShieldOff:
+                {
+                    const uint32_t vehicle = carAddress(p.car);
+                    if (vehicle != 0u && byte(rdram, vehicle + kShieldUp) != 0u)
+                        setWord(rdram, vehicle + kShieldTime, 181u);
+                    break;
+                }
+                case Pending::Type::FreezeOn:
+                {
+                    const uint32_t vehicle = carAddress(p.car);
+                    if (vehicle != 0u)
+                        applyFreezeOnLocked(rdram, ctx, runtime, vehicle);
+                    break;
+                }
+                case Pending::Type::FreezeOff:
+                {
+                    const uint32_t vehicle = carAddress(p.car);
+                    if (vehicle != 0u && byte(rdram, vehicle + kFrozen) != 0u)
+                        setWord(rdram, vehicle + kFreezeFrame, 241u);
+                    break;
+                }
+                case Pending::Type::CloakOn:
+                {
+                    const uint32_t vehicle = carAddress(p.car);
+                    if (vehicle != 0u)
+                        applyCloakOnLocked(rdram, ctx, runtime, vehicle);
+                    break;
+                }
+                case Pending::Type::CloakOff:
+                {
+                    const uint32_t vehicle = carAddress(p.car);
+                    if (vehicle != 0u && byte(rdram, vehicle + kCloaked) != 0u)
+                        setWord(rdram, vehicle + kCloakTime, 421u);
+                    break;
+                }
+                case Pending::Type::Jump:
+                {
+                    const uint32_t vehicle = carAddress(p.car);
+                    if (vehicle != 0u)
+                        applyJumpLocked(rdram, ctx, runtime, vehicle);
                     break;
                 }
                 }
@@ -1465,11 +1890,29 @@ namespace tmb::net
             return false;
         const uint32_t vehicle = carAddress(static_cast<uint32_t>(car));
         setFlt(g_rdram, vehicle + kTurningSpeed, state.turningSpeed);
-        setByte(g_rdram, vehicle + kJumping, (state.states & 0x0008u) ? 1u : 0u);
-        setByte(g_rdram, vehicle + kShieldUp, (state.states & 0x0010u) ? 1u : 0u);
-        setByte(g_rdram, vehicle + kFrozen, (state.states & 0x0020u) ? 1u : 0u);
-        setByte(g_rdram, vehicle + kCloaked, (state.states & 0x0040u) ? 1u : 0u);
-        setByte(g_rdram, vehicle + kFlag49e, (state.states & 0x0080u) ? 1u : 0u);
+        // Do not write the state bytes directly: queue the game's own action for each transition.
+        const bool oldJumping = byte(g_rdram, vehicle + kJumping) != 0u;
+        const bool oldShield = byte(g_rdram, vehicle + kShieldUp) != 0u;
+        const bool oldFrozen = byte(g_rdram, vehicle + kFrozen) != 0u;
+        const bool oldCloaked = byte(g_rdram, vehicle + kCloaked) != 0u;
+        const bool newJumping = (state.states & 0x0008u) != 0u;
+        const bool newShield = (state.states & 0x0010u) != 0u;
+        const bool newFrozen = (state.states & 0x0020u) != 0u;
+        const bool newCloaked = (state.states & 0x0040u) != 0u;
+        auto queueState = [&](Pending::Type type) {
+            Pending p;
+            p.type = type;
+            p.car = car;
+            g_pending.push_back(p);
+        };
+        if (newJumping && !oldJumping)
+            queueState(Pending::Type::Jump);
+        if (newShield != oldShield)
+            queueState(newShield ? Pending::Type::ShieldOn : Pending::Type::ShieldOff);
+        if (newFrozen != oldFrozen)
+            queueState(newFrozen ? Pending::Type::FreezeOn : Pending::Type::FreezeOff);
+        if (newCloaked != oldCloaked)
+            queueState(newCloaked ? Pending::Type::CloakOn : Pending::Type::CloakOff);
         for (int i = 0; i < 9; ++i)
             setWord(g_rdram, vehicle + kWeaponAmmo + 4u * static_cast<uint32_t>(i), state.ammo[i]);
         setWord(g_rdram, vehicle + kLauncherWeapon, state.chosenWeapon);
@@ -1758,10 +2201,12 @@ namespace tmb::net
             return false;
         if (kind == 17)
         {
-            // Full health is not a retail pickup type: keep the visual node and mark the slot 17 for our TakeHit.
-            setWord(g_rdram, slot + kPickupSlotKind, 17u);
+            // Full health is not a retail pickup type: keep the slot's real kind (the game's word stays untouched)
+            // and remember 17 in our side table; pickupKind() reports 17.
+            g_pickupFullHealth[pickup] = 1u;
             return true;
         }
+        g_pickupFullHealth[pickup] = 0u;
         Pending p;
         p.type = Pending::Type::PickupKind;
         p.pickup = pickup;
@@ -1796,6 +2241,54 @@ namespace tmb::net
         p.target = target;
         p.speed = speed;
         p.mode = mode;
+        g_pending.push_back(p);
+        return true;
+    }
+
+    bool startShield(int car)
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
+            return false;
+        Pending p;
+        p.type = Pending::Type::ShieldOn;
+        p.car = car;
+        g_pending.push_back(p);
+        return true;
+    }
+
+    bool freeze(int car)
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
+            return false;
+        Pending p;
+        p.type = Pending::Type::FreezeOn;
+        p.car = car;
+        g_pending.push_back(p);
+        return true;
+    }
+
+    bool cloak(int car, bool on)
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
+            return false;
+        Pending p;
+        p.type = on ? Pending::Type::CloakOn : Pending::Type::CloakOff;
+        p.car = car;
+        g_pending.push_back(p);
+        return true;
+    }
+
+    bool jump(int car)
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        if (g_rdram == nullptr || g_game == 0u || car < 0 || car >= kCarLimit)
+            return false;
+        Pending p;
+        p.type = Pending::Type::Jump;
+        p.car = car;
         g_pending.push_back(p);
         return true;
     }
@@ -1881,6 +2374,283 @@ namespace tmb::net
         tmb::original(SetCarOnFire__7Vehicle_0x1b0560, rdram, ctx, runtime);
     }
 
+        void hitVehicleAtLocked(uint8_t *rdram, const R5900Context *base, PS2Runtime *runtime, uint32_t vehicle,
+                                float x, float y, float z, uint32_t damage, uint32_t attackerOwnerId)
+        {
+            const uint32_t sp = (getRegU32(base, 29) - 0x140u) & ~0x0Fu;
+            const uint32_t vec = sp + 0x40u;
+            setFlt(rdram, vec, x);
+            setFlt(rdram, vec + 4u, y);
+            setFlt(rdram, vec + 8u, z);
+            R5900Context hit = *base;
+            SET_GPR_U32(&hit, 29, sp);
+            SET_GPR_U32(&hit, 4, vehicle);
+            SET_GPR_U32(&hit, 5, vec);
+            SET_GPR_U32(&hit, 6, damage);
+            SET_GPR_U32(&hit, 7, attackerOwnerId);
+            vehicleTakeHitOverride(rdram, &hit, runtime);
+        }
+
+        // Online (TMBO) second-pass blast rules: Shadow's blast leaves Shadow out; Wrecking ball and satellite
+        // blasts throw the cars in range up (vehicleInitJump type 3).
+        void detonateWeaponOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            std::lock_guard<std::recursive_mutex> lock(g_mutex);
+            g_rdram = rdram;
+            const uint32_t weapon = getRegU32(ctx, 5);
+            const bool online = tmb::rules::online();
+            uint32_t kind = 0u, ownerVehicle = 0u, savedState = 0u;
+            bool hideOwner = false;
+            uint32_t jumpCars[kCarLimit] = {};
+            int jumpCount = 0;
+            if (online && g_game != 0u && weapon != 0u)
+            {
+                kind = word(rdram, weapon + kWeaponKindOffset);
+                ownerVehicle = word(rdram, weapon + kWeaponOwner);
+                if (kind == 0x19u && ownerVehicle != 0u && word(rdram, ownerVehicle + kState) != 0u)
+                {
+                    savedState = word(rdram, ownerVehicle + kState);
+                    setWord(rdram, ownerVehicle + kState, 0u); // skip Shadow himself in the blast
+                    hideOwner = true;
+                }
+                if (kind == 0x18u || kind == 0x0cu)
+                {
+                    const uint32_t model = word(rdram, weapon + kWeaponModel);
+                    const uint32_t src = model != 0u ? model + 0x10u : weapon + kWeaponPosition;
+                    float range = ctx->f[12];
+                    if (word(rdram, g_game + 0x1b3db0u) == 0x14u)
+                    {
+                        const uint32_t mode = word(rdram, g_game + 0x1ae650u);
+                        if (mode == 1u || mode == 4u)
+                            range *= 2.0f;
+                    }
+                    for (int i = 0; i < kCarLimit; ++i)
+                    {
+                        const uint32_t target = carAddress(i);
+                        if (target == 0u || target == ownerVehicle || word(rdram, target + kState) == 0u ||
+                            byte(rdram, target + kDead) != 0u)
+                            continue;
+                        if (manhattanDist(rdram, src, target + kPosition) <= range)
+                            jumpCars[jumpCount++] = target;
+                    }
+                }
+            }
+            tmb::original(DetonateWeapon__7WeaponsP6Weaponf_0x1b9b68, rdram, ctx, runtime);
+            if (hideOwner)
+                setWord(rdram, ownerVehicle + kState, savedState);
+            if (online)
+            {
+                for (int i = 0; i < jumpCount; ++i)
+                {
+                    const uint32_t target = jumpCars[i];
+                    if (word(rdram, target + kState) != 0u && byte(rdram, target + kDead) == 0u)
+                        jumpVehicleLocked(rdram, ctx, runtime, target, 3u);
+                }
+            }
+        }
+
+        // Brimstone's HAL: 12 damage when it lands on a car; the 25 blow-up stays in UpdateHalTrans.
+        void halHdOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            std::lock_guard<std::recursive_mutex> lock(g_mutex);
+            g_rdram = rdram;
+            const uint32_t weapon = getRegU32(ctx, 4);
+            tmb::original(HalHD__6Weapon_0x1b65e0, rdram, ctx, runtime);
+            if (!tmb::rules::online() || g_game == 0u || weapon == 0u ||
+                word(rdram, weapon + kWeaponKindOffset) != 0x17u || word(rdram, weapon + kWeaponStateKind) != 1u)
+                return;
+            const int slot = weaponIndex(weapon);
+            if (slot < 0 || g_halLanded[slot])
+                return;
+            const uint32_t target = word(rdram, weapon + kWeaponTarget);
+            if (target == 0u || carIndex(rdram, g_game, target) < 0 || word(rdram, target + kState) == 0u ||
+                byte(rdram, target + kDead) != 0u)
+                return;
+            g_halLanded[slot] = 1u;
+            const uint32_t model = word(rdram, weapon + kWeaponModel);
+            const float x = model != 0u ? flt(rdram, model + 0x10u) : flt(rdram, target + kPosition);
+            const float y = model != 0u ? flt(rdram, model + 0x14u) : flt(rdram, target + kPosition + 4u);
+            const float z = model != 0u ? flt(rdram, model + 0x18u) : flt(rdram, target + kPosition + 8u);
+            hitVehicleAtLocked(rdram, ctx, runtime, target, x, y, z, 12u, word(rdram, weapon + kWeaponOwnerId));
+        }
+
+        // Yellow Jacket: every spike that hits a car does damage online (retail only the first one).
+        void spikeHdOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            std::lock_guard<std::recursive_mutex> lock(g_mutex);
+            g_rdram = rdram;
+            const uint32_t weapon = getRegU32(ctx, 4);
+            uint32_t owner = 0u, saved = 0u;
+            bool tweak = false;
+            if (tmb::rules::online() && g_game != 0u && weapon != 0u &&
+                word(rdram, weapon + kWeaponKindOffset) == 0x12u)
+            {
+                owner = word(rdram, weapon + kWeaponOwner);
+                if (carIndex(rdram, g_game, owner) >= 0)
+                {
+                    saved = word(rdram, owner + kSalvoHits);
+                    if (saved != 0u)
+                    {
+                        tweak = true;
+                        setWord(rdram, owner + kSalvoHits, 0u);
+                    }
+                }
+            }
+            tmb::original(SpikeHD__6Weapon_0x1b6388, rdram, ctx, runtime);
+            if (tweak)
+            {
+                const uint32_t post = word(rdram, owner + kSalvoHits);
+                setWord(rdram, owner + kSalvoHits, post != 0u ? saved + 1u : saved);
+            }
+        }
+
+        // Sweet Tooth's zoomie bonus: online the hit counter is tested for 10 before the hit is added (retail adds
+        // then tests), so his 10-missile special does not give the bonus.
+        void skillHdOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            std::lock_guard<std::recursive_mutex> lock(g_mutex);
+            g_rdram = rdram;
+            const uint32_t weapon = getRegU32(ctx, 4);
+            uint32_t owner = 0u, saved = 0u;
+            bool tweak = false;
+            if (tmb::rules::online() && g_game != 0u && weapon != 0u &&
+                word(rdram, weapon + kWeaponKindOffset) == 0x0du)
+            {
+                owner = word(rdram, weapon + kWeaponOwner);
+                if (carIndex(rdram, g_game, owner) >= 0)
+                {
+                    saved = word(rdram, owner + kSalvoHits);
+                    if (saved >= 1u)
+                    {
+                        tweak = true;
+                        setWord(rdram, owner + kSalvoHits, saved - 1u);
+                    }
+                }
+            }
+            tmb::original(SkillHD__6Weapon_0x1b5678, rdram, ctx, runtime);
+            if (tweak)
+            {
+                const uint32_t post = word(rdram, owner + kSalvoHits);
+                setWord(rdram, owner + kSalvoHits, post == saved ? saved + 1u : saved);
+            }
+        }
+
+        // Manslaughter's rocks: damage 8 + age / 30; up to 5 rocks of a throw do damage (retail 3); bounce capped at
+        // 0.4; also damage a car within 40 (UpdateRockTrans). Mountain slope break stays retail's 45 degrees.
+        void rockHdOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            std::lock_guard<std::recursive_mutex> lock(g_mutex);
+            g_rdram = rdram;
+            const uint32_t weapon = getRegU32(ctx, 4);
+            const bool online = tmb::rules::online();
+            uint32_t owner = 0u, saved = 0u, pre = 0u;
+            bool tweak = false;
+            if (online && g_game != 0u && weapon != 0u &&
+                word(rdram, weapon + kWeaponKindOffset) == 0x1cu)
+            {
+                setWord(rdram, weapon + kWeaponDamage, 8u + word(rdram, weapon + kWeaponAge) / 30u);
+                owner = word(rdram, weapon + kWeaponOwner);
+                if (carIndex(rdram, g_game, owner) >= 0 && word(rdram, owner + kSalvoStamp) != 0u)
+                {
+                    saved = word(rdram, owner + kSalvoHits);
+                    if (saved >= 3u) // retail stops at 4 hits in the counter; online at 6
+                    {
+                        tweak = true;
+                        pre = saved - 2u;
+                        setWord(rdram, owner + kSalvoHits, pre);
+                    }
+                }
+            }
+            tmb::original(RockHD__6Weapon_0x1b6bf0, rdram, ctx, runtime);
+            if (tweak)
+            {
+                const uint32_t post = word(rdram, owner + kSalvoHits);
+                setWord(rdram, owner + kSalvoHits, post == pre + 1u ? saved + 1u : saved);
+            }
+            if (online && g_game != 0u && weapon != 0u &&
+                word(rdram, weapon + kWeaponKindOffset) == 0x1cu && word(rdram, weapon + kWeaponDropped) == 0u &&
+                std::fabs(flt(rdram, weapon + kWeaponMph) - 150.0f) < 0.01f &&
+                flt(rdram, weapon + kWeaponVelocityZ) > 0.4f)
+                setFlt(rdram, weapon + kWeaponVelocityZ, 0.4f);
+        }
+
+        void updateRockTransOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            std::lock_guard<std::recursive_mutex> lock(g_mutex);
+            g_rdram = rdram;
+            const uint32_t weapon = getRegU32(ctx, 4);
+            tmb::original(UpdateRockTrans__6Weapon_0x1b3e28, rdram, ctx, runtime);
+            if (!tmb::rules::online() || g_game == 0u || weapon == 0u || word(rdram, weapon) == 0u ||
+                word(rdram, weapon + kWeaponKindOffset) != 0x1cu)
+                return;
+            if (word(rdram, weapon + kWeaponDropped) == 0u &&
+                std::fabs(flt(rdram, weapon + kWeaponMph) - 150.0f) < 0.01f &&
+                flt(rdram, weapon + kWeaponVelocityZ) > 0.4f)
+                setFlt(rdram, weapon + kWeaponVelocityZ, 0.4f);
+            const uint32_t model = word(rdram, weapon + kWeaponModel);
+            if (model == 0u)
+                return;
+            const uint32_t pos = model + 0x10u;
+            const uint32_t owner = word(rdram, weapon + kWeaponOwner);
+            for (int i = 0; i < kCarLimit; ++i)
+            {
+                const uint32_t target = carAddress(i);
+                if (target == 0u || target == owner || word(rdram, target + kState) == 0u ||
+                    byte(rdram, target + kDead) != 0u)
+                    continue;
+                if (manhattanDist(rdram, pos, target + kPosition) > 40.0f)
+                    continue;
+                const uint32_t damage = 8u + word(rdram, weapon + kWeaponAge) / 30u;
+                hitVehicleAtLocked(rdram, ctx, runtime, target, flt(rdram, pos), flt(rdram, pos + 4u),
+                                   flt(rdram, pos + 8u), damage, word(rdram, weapon + kWeaponOwnerId));
+                const uint32_t sp = (getRegU32(ctx, 29) - 0x200u) & ~0x0Fu;
+                invokeAt(rdram, runtime, ctx, sp, KillWeapon__6Weapon_0x1b9550, weapon);
+                break;
+            }
+        }
+
+        // Remote cars use viewIndex 3 (the game's arrays have 4 slots; 3 has no local player). Drop their messages
+        // and their "you did good" sound instead of touching HUD/player slot 3.
+        void addMessageOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (tmb::rules::online() && getRegU32(ctx, 7) == kRemoteViewIndex)
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                for (int i = 0; i < kCarLimit; ++i)
+                {
+                    if (g_remote[i])
+                    {
+                        ctx->pc = getRegU32(ctx, 31);
+                        return;
+                    }
+                }
+            }
+            tmb::original(AddMessage__7TheGameiiii_0x112358, rdram, ctx, runtime);
+        }
+
+        void playUniversalYouDidGoodSoundOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (tmb::rules::online())
+            {
+                std::lock_guard<std::recursive_mutex> lock(g_mutex);
+                g_rdram = rdram;
+                const uint32_t hud = getRegU32(ctx, 4);
+                const uint32_t vehicle = getRegU32(ctx, 5);
+                bool drop = g_game != 0u &&
+                            hud == g_game + kHudsBase + kRemoteViewIndex * kHudStride + kGoodSoundOffset;
+                const int slot = carIndex(rdram, g_game, vehicle);
+                if (slot >= 0 && g_remote[slot])
+                    drop = true;
+                if (drop)
+                {
+                    ctx->pc = getRegU32(ctx, 31);
+                    return;
+                }
+            }
+            tmb::original(playUniversalYouDidGoodSound__8HudSoundP7Vehicle_0x1867c0, rdram, ctx, runtime);
+        }
+
     void install(tmb::Registry &runtime)
     {
         const char *env = std::getenv("TMB_TEST_MATCH");
@@ -1890,6 +2660,9 @@ namespace tmb::net
         runtime.registerFunction(kInitPlayers, &initPlayersOverride);
         runtime.registerFunction(kVehicleCheckForCombos, &vehicleCheckForCombosOverride);
         runtime.registerFunction(kVehicleUpdateFrozen, &vehicleUpdateFrozenOverride);
+        runtime.registerFunction(kVehicleUpdate, &vehicleUpdateOverride);
+        runtime.registerFunction(kAddMessage, &addMessageOverride);
+        runtime.registerFunction(kPlayUniversalYouDidGoodSound, &playUniversalYouDidGoodSoundOverride);
         runtime.registerFunction(kPlayerUpdateInputs, &playerUpdateInputsOverride);
         runtime.registerFunction(kWeaponsCreateWeapon, &weaponsCreateWeaponOverride);
         runtime.registerFunction(kVehicleTakeHit, &vehicleTakeHitOverride);
@@ -1903,6 +2676,12 @@ namespace tmb::net
         runtime.registerFunction(kGetLockOn, &getLockOnOverride);
         runtime.registerFunction(kVehicleResetStrength, &vehicleResetStrengthOverride);
         runtime.registerFunction(kSetCarOnFire, &setCarOnFireOverride);
+        runtime.registerFunction(kDetonateWeapon, &detonateWeaponOverride);
+        runtime.registerFunction(kHalHD, &halHdOverride);
+        runtime.registerFunction(kSpikeHD, &spikeHdOverride);
+        runtime.registerFunction(kSkillHD, &skillHdOverride);
+        runtime.registerFunction(kRockHD, &rockHdOverride);
+        runtime.registerFunction(kUpdateRockTrans, &updateRockTransOverride);
     }
 
     void onRuleStep(uint8_t *rdram, uint32_t game)
@@ -1912,6 +2691,7 @@ namespace tmb::net
         if (game != 0u)
             g_game = game;
         ++g_ruleStep;
+        g_matchStarted.store(true);
         if (tmb::rules::online())
         {
             enforceOnlineAmmoCapsLocked();

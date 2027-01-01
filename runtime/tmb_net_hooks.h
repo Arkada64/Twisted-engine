@@ -121,7 +121,8 @@ namespace tmb::net
     // Death: returns false to refuse the blow-up (health is kept at 1 if it was 0 or less).
     // Pickup: returns false to refuse the pickup; pickup is the slot number 0..104.
     // Shot: runs once the new weapon record is filled and before the next game step; return false to cancel it.
-    //       Changes to level, angle, speed, mode, damage, x, y, z are written back to the weapon.
+    //       Only fields the callback changed are written back (position also to weapon +0x80; heading to +0xc8 when
+    //       own angles are used, else the model's yaw). With no callback, or offline, nothing is written back.
     void setDamageCallback(std::function<bool(int victim, int attacker, float &damage)> callback);
     void setDeathCallback(std::function<bool(int car)> callback);
     void setPickupCallback(std::function<bool(int car, int pickup, int kind)> callback);
@@ -131,11 +132,17 @@ namespace tmb::net
     bool killCar(int car); // health 0 and the game's own blow-up on the next update
     bool hidePickup(int pickup); // 0..104: hide its model, keep the pickup's state (do not KillPickup)
     bool showPickup(int pickup); // 0..104: clear suppressed, show it again
-    bool setPickupKind(int pickup, int kind); // 0..16, 17 full health: game's ChangePickupType
+    bool setPickupKind(int pickup, int kind); // 0..16, 17 full health: side table; ordinary kinds use ChangePickupType
     bool givePickup(int car, int kind); // give a pickup's contents directly (0..9, 17 full health)
     bool fireWeapon(int car, int weapon, int level, float fromX, float fromY, float fromZ, float angle, int target,
                     float speed, int mode);
-    bool placeCar(int car, float x, float y, float z, float angle); // vehicleInit, then 5 units above the point
+    bool placeCar(int car, float x, float y, float z, float angle); // vehicleInit, then 5 units above the point, full start-point tail
+    // State actions (queued like the others). They use the game's own effects/animations/sounds and do not change
+    // energy; the synced car record carries the energy the owner spent.
+    bool startShield(int car);
+    bool freeze(int car);
+    bool cloak(int car, bool on);
+    bool jump(int car);
 
     // Callbacks before and after every fixed 1/60 s rule step (the step number starts at 1).
     void setBeforeStepCallback(std::function<void(uint64_t step)> callback);
