@@ -20,7 +20,7 @@ namespace plat
     std::filesystem::path path(const std::string &utf8);
     std::string str(const std::filesystem::path &p);
 
-    // Windows: the process loads only the system DLLs (SetDefaultDllDirectories, SECURITY_REVIEW S7). No-op on Linux.
+    // Windows: the process loads only the system DLLs (SetDllDirectoryW, SECURITY_REVIEW S7). No-op on Linux.
     void hardenDllSearch();
     std::string exeDirectory();
     // The command line's arguments (without the program), UTF-8.

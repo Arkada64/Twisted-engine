@@ -532,7 +532,9 @@ int main(int argc, char **argv)
 #ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
 #define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800u
 #endif
-    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    // Never from the current folder. Not SetDefaultDllDirectories(SYSTEM32): graphics drivers (AMD, Intel) live in the
+    // driver store and load their own parts from beside themselves, which that could stop.
+    SetDllDirectoryW(L"");
 #endif
 #if TMB_HAS_NET
     // The launcher's pass for this run (TMB_PASS): read once here, then out of the environment at once, before the

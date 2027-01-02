@@ -240,13 +240,13 @@ class LogAndStartTests(unittest.TestCase):
         self.assertIn('_putenv_s("TMB_SERVER", "")', self.main)
 
     def test_s7_dll_search_path_hardened(self):
-        self.assertIn("SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)", self.window)
-        first = self.main.index("SetDefaultDllDirectories")
+        self.assertIn("SetDllDirectoryW(L\"\")", self.window)
+        first = self.main.index("SetDllDirectoryW(")
         self.assertLess(first, self.main.index('std::getenv("TMB_PASS")'))
         plat_h = (ROOT / "launcher" / "src" / "platform.h").read_text(encoding="utf-8", errors="replace")
         self.assertIn("void hardenDllSearch();", plat_h)
         plat_win = (ROOT / "launcher" / "src" / "platform_win.cpp").read_text(encoding="utf-8", errors="replace")
-        self.assertIn("SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)", plat_win)
+        self.assertIn("SetDllDirectoryW(L\"\")", plat_win)
         plat_linux = (ROOT / "launcher" / "src" / "platform_linux.cpp").read_text(encoding="utf-8", errors="replace")
         self.assertIn("void hardenDllSearch()", plat_linux)
         launcher = (ROOT / "launcher" / "src" / "main.cpp").read_text(encoding="utf-8", errors="replace")
