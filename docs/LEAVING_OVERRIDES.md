@@ -18,9 +18,10 @@ Repairs in this round:
   is cleared by the frame end / next draw instead of being cleared early.
 
 The regression test `tests/test_leaving_overrides.py` scans every function in `runtime/*.cpp` (except
-the two files Ark's agent owns this round) for `tmb::original(..., ctx, ...)` with code after the call
-that does not return immediately. A function must then either be in the table below or check
-`ctx->leaving` after the call. New overrides are therefore caught.
+the two files Ark's agent owns this round) for `tmb::original(...)` calls on a live context (ctx or an
+alias; a local `R5900Context copy = *ctx` context is ignored) with code after the call that does not
+return immediately. A function must then either be in the table below or check `ctx->leaving` after
+the call. New overrides are therefore caught.
 
 | Function (file) | Original | Can it leave? Why | What was done |
 |---|---|---|---|

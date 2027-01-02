@@ -110,17 +110,33 @@ namespace tmb::scene
         Basis &group(Frame &f,unsigned g)
         {return g==0?f.rotation:g==1?f.outer:g==2?f.inner:f.directions;}
         // REVIEW_8 part 1C: every 5 s, lights in use (of the game's 30 pLights), the closest set returned by
-        // plightClosestPts and whether it changed, and how many objects selectLights lit or left dark.
-        // views counts the view setups (separate pictures, one per player and rear view), players the match's
-        // player count: online it is 1 (the local player's view) and remote cars still add their lights.
+        // plightClosestPts and whether it changed, and how many objects selectLights point-lit or left dark.
+        // plightClosestPts runs once per view (hier__Fi/hier2p); selectLights (the VU0 0x808 lighting) runs once
+        // per object with that view's list. View setups are keyed by the world pointer they pass hierCacheForAsm,
+        // so a change between views (split screen, rear view) is not counted as a closest-set change: each view's
+        // list is compared with that same view's list last time. players is the match's player count: online it is
+        // 1 (the local player's view) and remote cars still add their lights.
+        // Interpolation: present_gl.cpp draws an extra picture with the newer game frame's batches and vertices
+        // (their colours are already lit with that frame's selected lights) and only blends matrices and tracked
+        // corners between the two game frames; no present chooses or uploads lights. An extra picture therefore uses
+        // the newest game frame's single light set for its view, not a second one.
+        struct ClosestSet { uint32_t count=0, light[8]={}; };
+        bool sameSet(const ClosestSet &a,const ClosestSet &b)
+        {
+            if(a.count!=b.count)return false;
+            for(uint32_t i=0;i<a.count;++i)if(a.light[i]!=b.light[i])return false;
+            return true;
+        }
+        struct ViewClosest { uint32_t world=0; bool valid=false; ClosestSet last{}; };
         struct LightDiagnostics
         {
             bool started=false;
             std::chrono::steady_clock::time_point last{};
-            uint32_t chosen[8]={}, previous[8]={}, chosenCount=0, previousCount=0, maxCount=0;
-            uint32_t maxInUse=0;
-            uint64_t selections=0, changed=0, lit=0, dark=0, views=0, checks=0;
-            bool havePrevious=false;
+            ClosestSet pending{}, chosen{}; // pending: plightClosestPts result; chosen: the current view's list
+            bool pendingClosest=false;
+            ViewClosest viewClosest[8]; // one per view (world pointer): same-view comparisons only
+            uint32_t maxCount=0, maxInUse=0;
+            uint64_t selections=0, lit=0, dark=0, views=0, comparisons=0, setChanges=0;
         } g_lightDiagnostics;
         uint32_t pointLightsInUse(Runtime *rt)
         {
@@ -128,30 +144,37 @@ namespace tmb::scene
             for(uint32_t i=0;i<30u;++i){uint32_t word=0;std::memcpy(&word,span(rt,0x004c99d0u+i*0x40u+0x30u,4),4);if(word!=0)++inUse;}
             return inUse;
         }
-        void lightSelectionDone(Runtime *rt,const Scene &s)
+        void viewStarted(Runtime *rt,uint32_t world)
         {
             auto &d=g_lightDiagnostics;
-            bool different=d.havePrevious && d.chosenCount!=d.previousCount;
-            for(uint32_t i=0;!different && i<d.chosenCount;++i) different=d.chosen[i]!=d.previous[i];
-            if(different) ++d.changed;
-            d.havePrevious=true;
-            d.previousCount=d.chosenCount;
-            std::memcpy(d.previous,d.chosen,sizeof(d.chosen));
-            d.maxCount=std::max(d.maxCount,d.chosenCount);
-            ++d.selections;
-            if(s.lighting.enabled) ++d.lit; else ++d.dark;
+            d.chosen=d.pendingClosest?d.pending:ClosestSet{};
+            d.pendingClosest=false;
+            d.maxCount=std::max(d.maxCount,d.chosen.count);
+            ViewClosest *slot=nullptr;
+            for(auto &v:d.viewClosest)if(v.world==world){slot=&v;break;}
+            if(!slot)for(auto &v:d.viewClosest)if(v.world==0u){slot=&v;v.world=world;break;}
+            if(slot)
+            {
+                if(slot->valid)
+                {
+                    ++d.comparisons;
+                    if(!sameSet(slot->last,d.chosen))++d.setChanges;
+                }
+                slot->valid=true;slot->last=d.chosen;
+            }
+            ++d.views;
             const auto now=std::chrono::steady_clock::now();
             if(!d.started){d.started=true;d.last=now;return;}
             if(now-d.last< std::chrono::seconds(5))return;
             const uint32_t inUse=pointLightsInUse(rt);
             d.maxInUse=std::max(d.maxInUse,inUse);
-            std::fprintf(stderr,"[tmb:lights] players %d views %llu; pLights %u/30 in use (max %u); closest last %u (max %u), set changes %llu of %llu selections; objects lit %llu dark %llu; last closest:",
-                         tmb::cheats::matchPlayers(),(unsigned long long)d.views,inUse,d.maxInUse,d.chosenCount,d.maxCount,
-                         (unsigned long long)d.changed,(unsigned long long)d.selections,
-                         (unsigned long long)d.lit,(unsigned long long)d.dark);
-            for(uint32_t i=0;i<d.previousCount && i<8u;++i)std::fprintf(stderr," %u",d.previous[i]);
+            std::fprintf(stderr,"[tmb:lights] players %d; views %llu; pLights %u/30 in use (max %u); closest last %u (max %u), set changes %llu of %llu view comparisons; objects checked %llu (point-lit %llu, dark %llu); last closest:",
+                         tmb::cheats::matchPlayers(),(unsigned long long)d.views,inUse,d.maxInUse,d.chosen.count,d.maxCount,
+                         (unsigned long long)d.setChanges,(unsigned long long)d.comparisons,
+                         (unsigned long long)d.selections,(unsigned long long)d.lit,(unsigned long long)d.dark);
+            for(uint32_t i=0;i<d.chosen.count && i<8u;++i)std::fprintf(stderr," %u",d.chosen.light[i]);
             std::fprintf(stderr,"\n");
-            d.last=now;d.selections=d.changed=d.lit=d.dark=d.views=0;d.maxCount=0;d.maxInUse=inUse;d.havePrevious=false;
+            d.last=now;d.views=d.selections=d.lit=d.dark=d.comparisons=d.setChanges=0;d.maxCount=0;d.maxInUse=inUse;
         }
         struct Statistics
         {
@@ -178,19 +201,23 @@ namespace tmb::scene
             s.viewPosition=read(rt,arg(4)+0x20);s.viewOuter=basis(rt,arg(4)+0x70);s.viewInner=basis(rt,arg(4)+0xb0);
             s.viewDirections=basis(rt,arg(5));s.nearMargin=ctx->fu[12];
             for(auto &f:s.frames){f.valid=false;f.groups=0;}
-            ++statistics.views;++g_lightDiagnostics.views;return true;
+            ++statistics.views;
+            viewStarted(rt,arg(4)); // a0: the view's world record (worldCtx + 0xf0 * view)
+            return true;
         }
         if(pc==0x1ec0b8)
         {
-            g_lightDiagnostics.chosenCount=0; // no lights: plightClosestPts clears VU +0x90/+0x94
-            g_lightDiagnostics.maxInUse=std::max(g_lightDiagnostics.maxInUse,pointLightsInUse(rt));
+            auto &d=g_lightDiagnostics;
+            d.pending=ClosestSet{};d.pendingClosest=true; // no lights: plightClosestPts clears VU +0x90/+0x94
+            d.maxInUse=std::max(d.maxInUse,pointLightsInUse(rt));
             s.pointCount=s.pointWrites=s.ambientMask=0;return true;
         }
         if(pc==0x1ec1f0){s.ambientMask=arg(19);return true;}
         if(pc==0x1ec200)
         {
-            g_lightDiagnostics.chosenCount=0; // new plightClosestPts list (normal path reaches here, not 0x1ec0b8)
-            g_lightDiagnostics.maxInUse=std::max(g_lightDiagnostics.maxInUse,pointLightsInUse(rt));
+            auto &d=g_lightDiagnostics;
+            d.pending=ClosestSet{};d.pendingClosest=true; // new plightClosestPts list (normal path reaches here, not 0x1ec0b8)
+            d.maxInUse=std::max(d.maxInUse,pointLightsInUse(rt));
             s.pointCount=arg(30);s.pointWrites=0;return true;
         }
         if(pc==0x1ec234)
@@ -198,8 +225,8 @@ namespace tmb::scene
             if(s.pointWrites>=s.points.size())throw std::runtime_error("native point-light list overflow");
             s.points[s.pointWrites++]={read(rt,arg(3)),read(rt,arg(3)+16),read(rt,arg(3)+32)};
             auto &d=g_lightDiagnostics;
-            if(d.chosenCount<8u && arg(3)>=0x004c99d0u && arg(3)<0x004c99d0u+30u*0x40u)
-                d.chosen[d.chosenCount++]=(arg(3)-0x004c99d0u)/0x40u;
+            if(d.pending.count<8u && arg(3)>=0x004c99d0u && arg(3)<0x004c99d0u+30u*0x40u)
+                d.pending.light[d.pending.count++]=(arg(3)-0x004c99d0u)/0x40u;
             return true;
         }
         if(pc==0x1d2c30||pc==0x1d31c4){s.root();++statistics.roots;return true;}
@@ -217,7 +244,13 @@ namespace tmb::scene
             return true;
         }
         if(pc==0x1d5578||pc==0x1d56b0){s.lighting.enabled=false;return true;}
-        if(pc==0x1d558c||pc==0x1d56c4){s.selectLights();++statistics.lights;lightSelectionDone(rt,s);return true;}
+        if(pc==0x1d558c||pc==0x1d56c4)
+        {
+            s.selectLights();++statistics.lights;
+            ++g_lightDiagnostics.selections;
+            if(s.lighting.enabled)++g_lightDiagnostics.lit; else ++g_lightDiagnostics.dark;
+            return true;
+        }
         if(pc==0x1d5810){s.scaledDistance(read(rt,arg(21)+0x10),read(rt,arg(16)+0x60).bits[1]);++statistics.lod;return true;}
         if(pc==0x1d5928){s.translate(read(rt,arg(21)+0x10),true);return true;}
         if(pc==0x1d50a4){s.translate(read(rt,arg(4)),true);return true;}

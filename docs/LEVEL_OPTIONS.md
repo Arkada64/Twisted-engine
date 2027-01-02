@@ -1,7 +1,8 @@
 # Level options: pedestrians, traffic, destroyed things (REVIEW_8 part 5)
 
-Research only. Addresses are from the USA executable and `decomp/src`; `game` is `sdata->game`
-(the `TheGame` object at `0x1b0000` of the game block as used in the decomp records).
+Research only. Addresses are from the USA executable and `decomp/src`; `game` is `sdata->game`,
+the `TheGame` base (`GameData::theGame` at `GameData + 0x22e50`; `game + 0x1b0000` is the high
+block inside `TheGame` that the decomp records call `gameHigh`).
 
 ## 1. Pedestrians
 
@@ -152,8 +153,8 @@ before the level is loaded, and every PC must be told and take the same branch:
   (`0x142d70`) replaces an entry; `DispatchHit` (`0x142d98`) routes damage by type (1 vehicle,
   2 fodder/AttractPed, 3 object virtual, 4..7 helicopter/envheli/junkjet/blimp, 8 Destructible,
   9 none, 10 GasTank, 11 LoopTank, 12 FinalBoss). `GetInteractive` is `0x142d88`.
-- `Destructibles` (`GameData::shellDestructibles`, the game block around `game + 0x150560` /
-  `0x1f5a40` in `GameData`; record `decomp/src/records/Destructibles.h`): up to 1500
+- `Destructibles` (`GameData::shellDestructibles` at `GameData + 0x1f5a40`, i.e.
+  `game + 0x1d2bf0`; symbol `0x42a740`; record `decomp/src/records/Destructibles.h`): up to 1500
   `Destructible` entries of `0x40` bytes, count at `+0x1bd54`, plus `initCleared` `+0x1bd58`.
   One `Destructible` entry holds: health `+4`, startHealth `+8`, damageTaken `+0xc`, node
   `+0x10` (hierarchy node: opcode 31 staged or opcode 6), interactive index `+0x18`, hit point

@@ -1320,11 +1320,13 @@ namespace tmb::meshes
             const uint32_t boneLists = skinned && inst != 0u ? ee.u32(inst + 0x14u) : 0u;
             uint32_t bones = boneLists != 0u ? ee.u32(boneLists + 4u * ee.u32(obj + 0x68u)) : 0u;
             // A skinned object under a coordinate system of its own (a weapon model's effect node) has no
-            // animCharInstance: the middleware's skeleton_traverse then gets a null instance and writes no bone
-            // matrices. Draw the mesh's stored positions, the bind pose, instead of leaving the object out
-            // (Shadow's special core, REVIEW_8 part 1B). The bind matrices at skeleton+4 are inverse-bind data,
-            // not a pose: applying them alone moves the quad off its centre.
-            const bool restPose = skinned && bones == 0u;
+            // animCharInstance (inst == 0): the middleware's skeleton_traverse then gets a null instance and
+            // writes no bone matrices. Draw the mesh's stored positions, the bind pose, instead of leaving the
+            // object out (Shadow's special core, REVIEW_8 part 1B). The bind matrices at skeleton+4 are
+            // inverse-bind data, not a pose: applying them alone moves the quad off its centre. Objects that do
+            // have an instance but no bone matrices yet still take the old path (not drawn) rather than pop in
+            // at rest.
+            const bool restPose = skinned && inst == 0u;
             const uint32_t pc = setupFor(fp, s6, pointLights, skinned);
             // An opaque object this path does not draw: a resume after it is left to the stream too.
             const Previous previous = g_previous;
