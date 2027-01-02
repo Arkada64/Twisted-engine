@@ -27,11 +27,14 @@
 //   and the two gates at their end pose (animationSetToEnd, paused); dockSwitchNode, doorSwitchNodes and
 //   aiCarsSwitchNode on; HealthStands::prisonShipHasDocked (0x1375e8); healthStandCount = 0 and
 //   Pickups::hidePickupsOutsideOfBoat(..., true); prisonUpdateTransitionPoints (0x158a00); the AI car slots 4+ as that
-//   branch sets them (in a configured online match aiCarCount is 0, so nothing is changed there). No TakeHit, DoEffect,
-//   sound, particle or score path is run.
+//   branch sets them, but not in an online/LAN match (tmb_net_hooks owns the cars there, bots included). At the end of
+//   TheGame::InitAfterDbLoad (hierSetTraversalCallback, 0x1d4f40), after InitLevelObjectSound has reset it, the
+//   docked sound flag sdata->gShipHasDocked is set (wind and fires) and Blimp::active is set (the docked state's
+//   blimp). No TakeHit, DoEffect, sound, particle or score path is run.
 #include "tmb_level_options.h"
 #include "tmb_native_blocks.h"
 #include "tmb_original.h"
+#include "tmb_rules.h"
 
 #include <atomic>
 #include <cstdint>
@@ -49,6 +52,7 @@ namespace tmb::level
         constexpr uint32_t kVehicleKind = 0x20a8u, kVehicleCarId = 0x20a4u;
         constexpr uint32_t kFodderCount = 0x001b3dc8u, kFirstFodderCar = 0x001b28e8u;
         constexpr uint32_t kSdataMaxNumFodder = 0x004fbd80u, kSdataNewNumFodder = 0x004fbd84u, kSdataNumHighwayFodder = 0x004fbd88u;
+        constexpr uint32_t kSdataGame = 0x004fad1cu, kSdataShipHasDocked = 0x004fae68u, kBlimpActive = 0x001aab14u;
         constexpr uint32_t kTrafficDirector = 0x00154e30u, kHighways = 0x0015057cu;
         constexpr uint32_t kPrisonOffset = 0x00162ee0u, kPrisonIsland = 0x0u, kPrisonIslandHeight = 0x14u;
         constexpr uint32_t kPrisonState = 0xf8u, kPrisonIslandSpeed = 0xfcu;
@@ -332,8 +336,8 @@ namespace tmb::level
             // The level's paths for the docked state (with no AI cars in play this returns at once).
             g.call(&prisonUpdateTransitionPoints__6Prison_0x158a00, 0x158a00u, {prison});
             // The AI car slots 4+ as the docking branch sets them, only when the game mode uses AI cars and some are
-            // in play (a configured online match has aiCarCount 0).
-            if (word(rdram, game + kGameMode) != 0u)
+            // in play, and not in an online/LAN match: there tmb_net_hooks sets up the cars (bots included).
+            if (word(rdram, game + kGameMode) != 0u && !tmb::rules::online())
             {
                 const uint32_t aiCount = word(rdram, game + kAiCarCount);
                 if (aiCount == 4u)
@@ -393,6 +397,28 @@ namespace tmb::level
             applyPrisonDocked(rdram, ctx, runtime, prison);
             returnToCaller(ctx);
         }
+
+        // TheGame::InitAfterDbLoad ends with a tail jump to hierSetTraversalCallback (0x1d4f40), after
+        // InitLevelObjectSound ran and reset gShipHasDocked. For the docked PRISON start, set the docked level sound
+        // flag (wind and fires) and the blimp as the state the intro leaves behind.
+        void hierSetTraversalCallbackOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            R5900Context copy = *ctx;
+            copy.pc = 0x1d4f40u;
+            copy.leaving = 0;
+            copy.cycleLimit = ~0ull;
+            tmb::original(hierSetTraversalCallback__FPFP3_csP11_hierobjectPA3_fP8_fvector_v_0x1d4f40, rdram, &copy, runtime);
+            if (g_onlineStart.load(std::memory_order_relaxed))
+            {
+                const uint32_t game = word(rdram, kSdataGame);
+                if (game != 0u && word(rdram, game + kGameLevel) == 3u)
+                {
+                    setWord(rdram, kSdataShipHasDocked, 1u);
+                    setWord(rdram, game + kBlimpActive, 1u);
+                }
+            }
+            returnToCaller(ctx);
+        }
     }
 
     void install(tmb::Registry &runtime)
@@ -405,6 +431,7 @@ namespace tmb::level
         runtime.registerFunction(0x001592f0u, &electrocutionUpdateOverride);  // ElectrocutionPeds::update
         runtime.registerFunction(0x00131600u, &initializeFodderCarsOverride); // TheGame::InitializeFodderCars
         runtime.registerFunction(0x00157c58u, &prisonInitAfterOverride);      // Prison::prisonInitAfter
+        runtime.registerFunction(0x001d4f40u, &hierSetTraversalCallbackOverride); // hierSetTraversalCallback (end of InitAfterDbLoad)
     }
 
     void setPedestrians(bool on) { g_pedestrians.store(on, std::memory_order_relaxed); }

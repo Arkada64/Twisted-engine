@@ -120,6 +120,7 @@ TMB_ROUTINE(0x1d4f40, "hierSetTraversalCallback__FPFP3_csP11_hierobjectPA3_fP8_f
 {
     sdata->gTraversalCallback = static_cast<int32_t>(call.arg(0));
 }
+TMB_PORT_ORIGINAL(0x1d4f40);
 
 // int hierSetCameraVehiclePos(_fvector *position, int view)
 TMB_ROUTINE(0x1d5028, "hierSetCameraVehiclePos__FP8_fvectori", leaf, v0)
