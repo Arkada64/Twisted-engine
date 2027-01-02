@@ -164,7 +164,7 @@ namespace tmb::rules
         void vehicleInitDynamicsOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             const uint32_t vehicle = getRegU32(ctx, 4);
-            tmb::original(vehicleInitDynamics__7Vehicle_0x1a4238, rdram, ctx, runtime);
+            tmb::originalWhole(vehicleInitDynamics__7Vehicle_0x1a4238, rdram, ctx, runtime);
             if (g_online.load(std::memory_order_relaxed) && vehicle != 0u)
             {
                 applyCar(rdram, vehicle);

@@ -351,8 +351,10 @@ def zip_dir(folder, zip_path, top, date_time, compress=True):
                 continue
             info.compress_type = method
             if compress:  # a hand-made ZipInfo has no level: the ZipFile's is not applied to it
-                info.compress_level = 9
-                info._compresslevel = 9
+                if hasattr(info, "compress_level"):  # Python 3.13+
+                    info.compress_level = 9
+                else:  # Python 3.12 and older: the slot only
+                    info._compresslevel = 9
             info.external_attr = 0x20  # archive bit
             with open(path, 'rb') as src, zf.open(info, 'w', force_zip64=True) as dst:
                 shutil.copyfileobj(src, dst, 1 << 20)

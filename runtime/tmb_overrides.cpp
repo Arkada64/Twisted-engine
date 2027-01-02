@@ -92,6 +92,7 @@ namespace tmb::widescreen
 {
     void update(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, bool match);
     void dialogFrame();
+    void endFrameFlags(); // clears the HUD text-shift scopes a leaving call could not clear (REVIEW_8 part 2)
     void install(tmb::Registry &runtime);
 }
 
@@ -267,6 +268,8 @@ namespace
         const auto readGuest = [&](uint32_t addr) { return *reinterpret_cast<const int32_t *>(tmb::blocks::guestAt(rdram, addr & 0x1FFFFFFu, sizeof(int32_t))); };
         const int ids[2] = {readGuest(gp + -0x34EC), readGuest(gp + -0x34E8)};
         tmb::original(termAll__Fv_0x1df738, rdram, ctx, runtime);
+        if (ctx->leaving) // waits: the resumed original finishes; skip the diagnostic walk
+            return;
         for (int id : ids)
         {
             const bozo::ee::Thread *t = bozo::port::kernel(runtime).thread(id);
@@ -397,6 +400,8 @@ namespace
         const auto rd = [&](uint32_t off) { return static_cast<int32_t>(guestU32(rdram, ad + off)); };
         const int32_t stateBefore = rd(0x0);
         tmb::original(audioDecSendToIOP__FP8AudioDec_0x200e80, rdram, ctx, runtime);
+        if (ctx->leaving) // waits: the resumed original finishes; the trace below would read half-updated fields
+            return;
         if (g_traceMovie && (g_sendCalls++ % 50u) == 0u)
         {
             std::cerr << "[tmb:audio] send#" << g_sendCalls << " state " << stateBefore << "->" << rd(0x0)
@@ -438,6 +443,8 @@ namespace
         timelineEvent('H');
         tmb::ownpass::beforeHier(rdram, ctx, runtime); // online: this PC's own view, as one player's (tmb_own_pass.cpp)
         tmb::original(hier__Fi_0x1d2ea0, rdram, ctx, runtime);
+        if (ctx->leaving) // waits: the resumed original finishes; the timing below is skipped for this call
+            return;
         timelineEvent('h');
         if (g_traceFrames)
             g_hierMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -462,6 +469,8 @@ namespace
         const int32_t state = rd32(gp + -0x3034), count = rd32(gp + -0x3038), base = rd32(gp + -0x302C);
         const int32_t tagIdx = rd32(gp + -0x3030), prims = static_cast<int32_t>(rd32(gp + -0x303C) & 0xFFFF);
         tmb::original(fontDmaFontData__Fv_0x1c3fb8, rdram, ctx, runtime);
+        if (ctx->leaving) // waits: keep the trace off a half-finished packet
+            return;
         const uint32_t n = g_fontCalls++;
         if (n < 6u || (n % 200u) == 0u || (state == 2 && n < 400u && (n % 20u) == 0u))
         {
@@ -502,6 +511,8 @@ namespace
         }
         std::cerr << std::dec << std::endl;
         tmb::original(snd_SendIOPCommandAndWait_0x1bbfc0, rdram, ctx, runtime);
+        if (ctx->leaving) // waits: skip the diagnostic result line
+            return;
         std::cerr << "[tmb:snd] #" << n << " -> 0x" << std::hex << getRegU32(ctx, 2) << std::dec << std::endl;
     }
 
@@ -515,6 +526,8 @@ namespace
         const auto rd = [&](uint32_t addr) { return *reinterpret_cast<const uint32_t *>(tmb::blocks::guestAt(rdram, addr & 0x1FFFFFFu, sizeof(uint32_t))); };
         const uint32_t before0 = rd(0x004FB8A8u), before1 = rd(0x004FB8ACu);
         tmb::original(hierDmaHandler__Fi_0x1d5190, rdram, ctx, runtime);
+        if (ctx->leaving) // waits: skip the diagnostic walk
+            return;
         const uint32_t n = g_hierDmaCalls.fetch_add(1);
         if (n < 20u || (n % 500u) == 0u)
             std::cerr << "[tmb:hier] dma handler #" << n << " ch=" << channel << " flags " << before0 << "," << before1
@@ -540,8 +553,9 @@ namespace
         const uint32_t gp = getRegU32(ctx, 28);
         tmb::widescreen::update(rdram, ctx, runtime, true); // widescreen: the match's views (runtime/tmb_widescreen.cpp)
         tmb::net::onFrameDraw(rdram, ctx, runtime); // online overlay text, last over the HUD
+        tmb::widescreen::endFrameFlags(); // clear HUD text shifts whose original left before its override could
         tmb::native::onFrameEnd(); // TMB_NATIVE: publish the frame's native draws
-        tmb::original(timerEndOfRealTimeProcessing__Fv_0x1f67f0, rdram, ctx, runtime);
+        tmb::originalWhole(timerEndOfRealTimeProcessing__Fv_0x1f67f0, rdram, ctx, runtime);
         int32_t *frameTicks =
             reinterpret_cast<int32_t *>(tmb::blocks::guestAt(rdram, (gp + kFrameTicksGpOffset) & 0x1FFFFFFu, 4));
         if (*frameTicks > g_maxFrameTicks)

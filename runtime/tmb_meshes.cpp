@@ -41,9 +41,9 @@
 // the objects in that order: the traversal's GS context block when the header brings one (a node's: its writes from the
 // pack, recorded offline from the NGP files; the game's default one, ctxGetDefaultGSCtx: from EE memory), then the
 // strips' register blocks. The skid marks' object (skidBuffer, which SkidMarks::draw fills each frame) is drawn from the
-// marks themselves (skidSnapshot). Not drawn: hierObjectNode's C path (pktAddVu1Obj: not called in the arenas and
-// menus seen), skinned objects without bones and resumes the pack path does not follow; their context blocks still
-// count for the state.
+// marks themselves (skidSnapshot). A skinned object without bones (an effect node with no animCharInstance) is drawn
+// at its stored rest positions and normals. Not drawn: hierObjectNode's C path (pktAddVu1Obj: not called in the
+// arenas and menus seen) and resumes the pack path does not follow; their context blocks still count for the state.
 //
 // The generic parts are the fork's (PS2Recomp/docs/native_packs.md): the pack's container, loader and object store
 // (runtime/native/native_mesh_pack.h: MeshPack, LoadedImages), the draws, the view's order, the GS state, the clip and
@@ -638,8 +638,10 @@ namespace tmb::meshes
         // The object's strips from the pack, shaded as the setup's strip program shades them.
         // screen: the setup's matrix before the depth factor when it is not this object's (a resume), else null.
         // bones: a skinned object's bone matrices in EE memory (16 floats each), else 0.
+        // restPose: no bone matrices were written (an effect node with no animCharInstance): draw the mesh positions and
+        // normals as stored, the bind pose.
         void buildStrips(const tmb::shading::Parameters &parameters, const Ee &ee, uint32_t obj, uint32_t fileBase, const MeshObject &object, uint32_t pc, Drawn &out,
-                         const float *screen = nullptr, uint32_t bones = 0u)
+                         const float *screen = nullptr, uint32_t bones = 0u, bool restPose = false)
         {
             const tmb::shading::Shading mode = pc == 0x0ce8u || pc == 0x0d48u ? tmb::shading::Shading::Directional
                                          : pc == 0x1700u ? tmb::shading::Shading::Point
@@ -714,12 +716,18 @@ namespace tmb::meshes
             const MeshSection *skinList = object.section(kSkin);
             const uint32_t skinCount = skinList ? skinList->size / 20u : 0u;
             static thread_local std::vector<float> s_skinNormals;
-            if (bones != 0u && skinCount == positionCount)
+            if ((bones != 0u || restPose) && skinCount == positionCount)
             {
                 s_skinNormals.assign(static_cast<size_t>(positionCount) * 3u, 0.0f);
                 for (uint32_t i = 0; i < skinCount; ++i)
                 {
                     const uint8_t *v = skinList->data + static_cast<size_t>(i) * 20u;
+                    const float n[3] = {1.0f - static_cast<float>(v[1]) / 128.0f, 1.0f - static_cast<float>(v[2]) / 128.0f, 1.0f - static_cast<float>(v[3]) / 128.0f};
+                    if (restPose)
+                    {
+                        std::memcpy(&s_skinNormals[static_cast<size_t>(i) * 3u], n, 12);
+                        continue;
+                    }
                     const int count = std::min<int>(v[0], 3);
                     int32_t raw[3];
                     std::memcpy(raw, v + 8, 12);
@@ -728,13 +736,12 @@ namespace tmb::meshes
                     const float *matrices[3] = {matrix[0], matrix[1], matrix[2]};
                     for (int b = 0; b < 3; ++b)
                         std::memcpy(matrix[b], ee.at(bones + 64u * v[4 + b], 64), 64);
-                    const float n[3] = {1.0f - static_cast<float>(v[1]) / 128.0f, 1.0f - static_cast<float>(v[2]) / 128.0f, 1.0f - static_cast<float>(v[3]) / 128.0f};
                     float *pos = &s_positions[static_cast<size_t>(i) * 4u];
                     const float bind[3] = {pos[0], pos[1], pos[2]};
                     tmb::shading::skinVertex(count, matrices, weight, bind, n, pos, &s_skinNormals[static_cast<size_t>(i) * 3u]);
                 }
             }
-            const bool skin = bones != 0u && skinCount == positionCount;
+            const bool skin = (bones != 0u || restPose) && skinCount == positionCount;
             // The strips (the fork's StripHeader and StripVertex, 16 bytes each).
             p = object.strips;
             const uint32_t strips = object.stripCount;
@@ -1162,7 +1169,7 @@ namespace tmb::meshes
             // Its arguments as the caller set them (it walks s4 through the extra qwords it copies).
             const uint32_t obj = getRegU32(ctx, 21), inst = getRegU32(ctx, 23), spr = getRegU32(ctx, 16);
             const uint32_t a3 = getRegU32(ctx, 7), extra = getRegU32(ctx, 20), s6 = getRegU32(ctx, 22);
-            tmb::original(pktAddVu1ObjAsm_0x1eaae8, rdram, ctx, runtime);
+            tmb::originalWhole(pktAddVu1ObjAsm_0x1eaae8, rdram, ctx, runtime); // never waits; the draw below needs it complete
             if (!active())
                 return;
             ++g_stats.calls;
@@ -1308,10 +1315,17 @@ namespace tmb::meshes
             // no extra header qwords.
             // A skinned object (a skeleton at obj+0x64, and its instance): its bones' matrices where skeletonTraverse
             // wrote them, (*(inst + 0x14))[obj + 0x68] (the per-instance chain the header CALLs sends them to TOP).
-            const bool skinned = ee.u32(obj + 0x64u) != 0u;
+            const uint32_t skeleton = ee.u32(obj + 0x64u);
+            const bool skinned = skeleton != 0u;
             const uint32_t boneLists = skinned && inst != 0u ? ee.u32(inst + 0x14u) : 0u;
-            const uint32_t bones = boneLists != 0u ? ee.u32(boneLists + 4u * ee.u32(obj + 0x68u)) : 0u;
-            const uint32_t pc = skinned && bones == 0u ? 0u : setupFor(fp, s6, pointLights, skinned);
+            uint32_t bones = boneLists != 0u ? ee.u32(boneLists + 4u * ee.u32(obj + 0x68u)) : 0u;
+            // A skinned object under a coordinate system of its own (a weapon model's effect node) has no
+            // animCharInstance: the middleware's skeleton_traverse then gets a null instance and writes no bone
+            // matrices. Draw the mesh's stored positions, the bind pose, instead of leaving the object out
+            // (Shadow's special core, REVIEW_8 part 1B). The bind matrices at skeleton+4 are inverse-bind data,
+            // not a pose: applying them alone moves the quad off its centre.
+            const bool restPose = skinned && bones == 0u;
+            const uint32_t pc = setupFor(fp, s6, pointLights, skinned);
             // An opaque object this path does not draw: a resume after it is left to the stream too.
             const Previous previous = g_previous;
             if (opaque)
@@ -1475,7 +1489,7 @@ namespace tmb::meshes
                     for (int j = 0; j < 4; ++j)
                         clip[j * 4] /= widening;
             }
-            buildStrips(parameters, ee, obj, fileBase, *it, drawPc, drawn, screen, it->kind == 4u ? bones : 0u);
+            buildStrips(parameters, ee, obj, fileBase, *it, drawPc, drawn, screen, it->kind == 4u ? bones : 0u, it->kind == 4u && restPose);
             std::memcpy(drawn.clip, clip, sizeof(clip));
             drawn.hasClip = !drawn.screenSpace && it->kind != 4u; // (the skinned programs: not modelled)
             // For interpolation (Renderer::setParts): the matrix as camera (VU 9-12, the view's projection, its z row

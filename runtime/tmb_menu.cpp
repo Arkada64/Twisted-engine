@@ -822,7 +822,11 @@ namespace tmb::menu
                 g_menu.page = Page::Closed;
             const bool pages = g_menu.page != Page::Closed;
             if (!pages)
+            {
                 tmb::original(uiOptions__Fv_0x1911f0, rdram, ctx, runtime); // returns with pc its return address (or where it left)
+                if (ctx->leaving) // waits: the resumed screen finishes; the line is drawn on its next call
+                    return;
+            }
             if (active(runtime) && optionsPageIdle(rdram))
             {
                 Guest g(rdram, ctx, runtime);

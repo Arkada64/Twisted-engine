@@ -3,12 +3,17 @@
 #include "tmb_port.h"
 #include "tmb_host.h"
 #include "bozo/libs/libraries.h"
+#include <tmb/decomp/routine.h>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <stdexcept>
 
 namespace tmb::particles { void install(tmb::Registry &); }
+extern const BozoFunctionEntry tmb_function_table[];
+extern const size_t tmb_function_count;
+extern const BozoResumeEntry tmb_resume_table[];
+extern const size_t tmb_resume_count;
 namespace
 {
     void require(bool okay, const char *message) { if (!okay) throw std::runtime_error(message); }
@@ -45,7 +50,9 @@ int main()
     tmb::host::setEnvDefault("TMB_NATIVE", "1");
     auto rt = std::make_unique<Runtime>(); Host host; Services services;
     rt->port = &host; rt->services = &services;
-    tmb::Registry registry; tmb::particles::install(registry);
+    const bozo::port::Port *port = bozo::port::port();
+    require(port && port->install, "no TMB port");
+    tmb::Registry registry; port->install(registry);
     const auto test = registry.find(0x1dfe00), render = registry.find(0x1e01c8);
     require(test && render, "flare overrides missing");
     auto *ram = rt->memory.flat();
@@ -107,4 +114,25 @@ int main()
         ++cases;
     }
     std::printf("native particles: %u flare test/render continuations without a live particleDraw scope or frame marker; four views, culling/projection/depth/visibility, VU/clocks and untouched packet output pass\n", cases);
+    // particleGetParticle (0x1e7088) is `bgtz a0` in the program: no effect for -1 and 0, the effect at fx + index * 0x2e80 for 1.
+    // Run the decompiled routine bound by the production install.
+    tmb::host::setEnvDefault("TMB_DECOMP", "on");
+    tmb::host::setEnvDefault("TMB_DECOMP_SHARED", "0");
+    rt->functions.setGenerated(tmb_function_table, tmb_function_count);
+    rt->functions.setResume(tmb_resume_table, tmb_resume_count);
+    tmb::Registry decomp = registry;
+    tmb::decomp::install(*rt, decomp, "");
+    const auto getParticle = rt->functions.override(0x1e7088);
+    require(getParticle, "particleGetParticle is not bound by the decomp");
+    const uint32_t inputs[] = {0xffffffffu, 0u, 1u};
+    const uint64_t expected[] = {0u, 0u, 0x687f00ull + 0x2e80ull};
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        R5900Context call;
+        setRegU32(&call, 4, inputs[i]); setRegU32(&call, 29, 0x30000); setRegU32(&call, 31, 0xbad0000); call.pc = 0x1e7088;
+        getParticle(ram, &call, rt.get());
+        require(call.r[2].ud[0] == expected[i], "particleGetParticle result");
+        require(call.pc == 0xbad0000, "particleGetParticle return");
+    }
+    std::printf("native particles: particleGetParticle gives 0 for -1 and 0 and fx + 0x2e80 for 1 (decompiled routine)\n");
 }

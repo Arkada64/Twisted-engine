@@ -221,6 +221,8 @@ namespace tmb::cheats
             const uint32_t gp = getRegU32(ctx, 28);
             applyUnlocks(rdram, gp);
             tmb::original(Screen, rdram, ctx, runtime);
+            if (ctx->leaving) // waits: the resumed screen finishes; this test-only rewrite applies on its next call
+                return;
             // TMB_TEST_LEVEL=<n> (testing; every PC of an online session the same): the level replaced by level n (the
             // level table's index, kLevelNames) before the game loads it: the level select's choice, as it leaves it,
             // and for 2P co-op, which has no level select, the story's first level (the Junkyard, nothing won yet)

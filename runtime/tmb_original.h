@@ -19,4 +19,24 @@ namespace tmb
         if (!g_runLifted || !g_runLifted(generated, ram, ctx, rt))
             generated(ram, ctx, rt);
     }
+
+    // The original run whole on a context of our own: it never leaves at a checkpoint (BozoEngine kernel.md 3b).
+    // Only for short functions that never wait for another thread or interrupt (see docs/LEAVING_OVERRIDES.md).
+    inline void originalWhole(RecompiledFunction generated, uint8_t *ram, R5900Context *ctx, Runtime *rt)
+    {
+        R5900Context copy(*ctx);
+        copy.cycleLimit = ~0ull;
+        copy.leaving = 0;
+        original(generated, ram, &copy, rt);
+        const uint64_t limit = ctx->cycleLimit;
+        const uint32_t outcall = ctx->outcall, noStop = ctx->noStop, inPlace = ctx->inPlace, stopDue = ctx->stopDue,
+                       leaving = ctx->leaving;
+        *ctx = copy;
+        ctx->cycleLimit = limit;
+        ctx->outcall = outcall;
+        ctx->noStop = noStop;
+        ctx->inPlace = inPlace;
+        ctx->stopDue = stopDue;
+        ctx->leaving = leaving;
+    }
 }
