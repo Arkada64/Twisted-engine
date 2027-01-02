@@ -40,7 +40,7 @@ The launcher shows an **Online** line under the player name.
 
 ## The server line
 
-The download holds no server address. You get one line in our Discord. In the launcher open **Settings**, paste it under **Server** and click **Use this line**. Do not pass the line on.
+The download holds no server address. You get one line in our Discord. In the launcher open **Settings**, paste it under **Server** and click **Use this line**. Do not pass the line on. A line for another server forgets your log-in (`login.bin`), so you log in again. The launcher shows only "your own line", never the address.
 
 ## Updates
 
@@ -63,7 +63,6 @@ Known problems:
 - Street lights, trees and fires can flicker.
 - Two players who both have strict routers without UPnP may not reach each other when nobody else is in the match.
 
-If our server address changes, you can paste the new line in the launcher's **Settings**, under **Server**. The launcher checks it, keeps it for you as "your own line", and uses it before the line in the zip. **Use the package's line** goes back to the line in the zip. The launcher shows only "from the package" or "your own line", never the address. A line for another server forgets your log-in (`login.bin`), so you log in again.
 
 Linux: ONLINE needs Windows for now (the Discord log-in is Windows only). LAN works.
 

@@ -51,3 +51,4 @@ __pycache__/
 
 # The server's address: at home it is somebody's own address, never commit
 /online/server.txt
+/online/server.own
