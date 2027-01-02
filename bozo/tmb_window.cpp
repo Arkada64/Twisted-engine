@@ -737,8 +737,8 @@ int main(int argc, char **argv)
     // (BozoEngine's) shows the data folder as %APPDATA%\\TwistedEngine.
     std::fprintf(stderr, "tmb: memory cards in %s, pads from %s\n", opt.cardDir.empty() ? "the user folder" : opt.cardDir.c_str(),
                  scripted ? "the scripts" : "the PC's devices (input.ini)");
-    std::fprintf(stderr, "tmb: %s, %zu overrides, ELF %s, disc %s\n", port->title, registry.functions().size(), opt.elf.c_str(),
-                 opt.iso.c_str());
+    std::fprintf(stderr, "tmb: %s, %zu overrides, ELF %s, disc %s\n", port->title, registry.functions().size(),
+                 bozo::app::displayPath(opt.elf).c_str(), bozo::app::displayPath(opt.iso).c_str());
 
     // The sound: what the mixer makes at each frame's end, to the device (and the WAV file).
     bozo::app::AudioDevice device(audio);

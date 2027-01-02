@@ -42,6 +42,12 @@ The launcher shows an **Online** line under the player name.
 
 In the game, open **MULTIPLAYER**, then **ONLINE**. Choose a mode, level, car and start the match. The online server lets nobody in without the Discord log-in. **LAN** works without a log-in.
 
+Online matches run between the players' PCs: our server keeps only the list and the log-in. Before you play online:
+
+- Switch **UPnP** on in your router if it is off. The game then asks the router to open the port it needs.
+- When **Windows Firewall** asks, allow the game in the network it asks for. If you click "Cancel", other players may not reach you.
+- Players of one match can find out each other's IP address, because the game sends its data directly between the PCs. Play only with people you trust.
+
 Linux: ONLINE needs Windows for now (the Discord log-in is Windows only). LAN works.
 
 ## Where the logs are
