@@ -194,9 +194,8 @@ namespace tw::net
         if (stage_ == Stage::Loading)
         {
             const auto &o = state_.match.setup.options;
-            const auto on = [&](const char *name) { const auto x = o.find(name); return x == o.end() || x->second != "0"; };
             Match::Start s;
-            s.self = state_.match.slot, s.cars = loaded_, s.botCars = garage_->bots, s.seed = id_, s.late = late_, s.relics = on("relics"), s.way = options_.way, s.rules = ScoreRules::of(o);
+            s.self = state_.match.slot, s.cars = loaded_, s.botCars = garage_->bots, s.seed = id_, s.late = late_, s.relics = o.count("relics") && o.at("relics") == "1", s.way = options_.way, s.rules = ScoreRules::of(o);
             match_ = std::make_unique<Match>(*session_, game_, std::move(*map_), s, in_, now);
             map_.reset(), stage_ = Stage::Playing;
             for (const auto &i : early_) match_->take(i, now);

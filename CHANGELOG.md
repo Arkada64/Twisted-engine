@@ -29,7 +29,7 @@ The first playtest of Twisted Engine, a fork of The Bozos' TMB_Recomp 0.14.0.
 - Street lights, trees and cars can still flicker when lights near them change.
 - The middle part of Shadow's special is not drawn.
 - A computer car can stand still for some seconds after the start.
-- Relics are marked with a small jet of water for now.
+- There are no relics yet.
 
 ## [0.14.0] - 2026-12-31
 
