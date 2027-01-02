@@ -474,7 +474,8 @@ class Build:
                                tree_stamp(os.path.join(ROOT, 'net'), SOURCE_EXTS),
                                tree_stamp(os.path.join(ENGINE, 'runtime'), SOURCE_EXTS))
         if step == 'stage':
-            return fingerprint(prev('compile'), self.game, tree_stamp(os.path.join(ROOT, 'online', 'maps')))
+            return fingerprint(prev('compile'), self.game, tree_stamp(os.path.join(ROOT, 'online', 'maps')),
+                               file_stamp(os.path.join(ROOT, 'online', 'server.txt')))
         raise AssertionError(step)
 
     def step_verify(self):
@@ -798,6 +799,14 @@ class Build:
             if os.path.isdir(maps_dst):
                 shutil.rmtree(maps_dst)
             shutil.copytree(maps_src, maps_dst)
+        # online/server.txt (the launcher's log-in server line): only when the release or the source tree has one.
+        server_src = os.path.join(ROOT, 'online', 'server.txt')
+        server_dst = os.path.join(self.game, 'online', 'server.txt')
+        if os.path.isfile(server_src):
+            os.makedirs(os.path.dirname(server_dst), exist_ok=True)
+            shutil.copy2(server_src, server_dst)
+        elif os.path.isfile(server_dst):
+            os.remove(server_dst)
         # A fork build's game folder (ps2EntryRunner.exe and its DLLs): nothing of it is used any more.
         for old in ('ps2EntryRunner.exe', 'libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll'):
             p = os.path.join(self.game, old)

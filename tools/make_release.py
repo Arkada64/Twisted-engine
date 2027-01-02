@@ -91,11 +91,37 @@ DISC_NAME_RE = re.compile(r'(^|/)(SCUS|SLUS|SCES|SLES)[_-][0-9]{3}\.?[0-9]{2}(\.
 # The folders the build makes (generated code, the disc's files, the game): never in the code or at the top. The
 # kit's third-party sources have folders of their own called "generated" (rabbitizer's tables): kit\ is not checked.
 GAME_DIR_RE = re.compile(r'(^|/)(generated|generated_[a-z]+|game_us|game_eu|game|disc|build)/', re.I)
+# A tester package must never carry these: the log-in's kept secret (login.bin), logs, crash reports, memory cards,
+# saves and settings. (The kit's third-party sources are not checked: not player data.)
+PRIVATE_RE = re.compile(r'(^|/)(login\.bin|migrated\.txt|input\.ini|video\.ini|launcher\.ini)$|'
+                        r'(^|/)(logs|crashes|mc0|mc1)/|\.log$', re.I)
+# The source files a tester package needs: the Discord log-in and the online maps (tools/tmb_build.py stages
+# online/maps and, when present, online/server.txt into the game).
+ONLINE_SOURCE_REQUIRED = ('net/login.h', 'net/login.cpp', 'net/address.cpp', 'net/json.cpp', 'net/https_win.cpp',
+                          'net/https.h', 'net/sha256.h', 'online/maps', 'docs/TESTERS.md')
 
 
 def game_name(rel):
     """True when a release path is named like the game's files or the build's output folders."""
     return bool(DISC_NAME_RE.search(rel) or (not rel.startswith('kit/') and GAME_DIR_RE.search(rel)))
+
+
+def private_name(rel):
+    """True when a release path is the log-in's kept secret, a log, a crash report, a save or a setting."""
+    return not rel.startswith('kit/') and bool(PRIVATE_RE.search(rel))
+
+
+def valid_server_line(line):
+    """One "address:port#<64 hex digits>" line as net/address.cpp ServerAddress::parse reads it."""
+    if '#' not in line:
+        return False
+    host_port, cert = line.split('#', 1)
+    if len(cert) != 64 or any(c not in '0123456789abcdefABCDEF' for c in cert) or ':' not in host_port:
+        return False
+    host, port = host_port.rsplit(':', 1)
+    if not host or len(host) > 253 or not re.match(r'^[A-Za-z0-9.\-]+$', host):
+        return False
+    return port.isdigit() and len(port) <= 5 and 1 <= int(port) <= 65535
 
 
 class ReleaseError(Exception):
@@ -244,6 +270,8 @@ def audit_tree(folder, allow_pe=False, rel_prefix=''):
                 problems.append('%s: a file type of the game' % rel)
             if game_name(rel_prefix + rel):
                 problems.append('%s: a disc file name or a generated / game folder' % rel)
+            if private_name(rel_prefix + rel):
+                problems.append('%s: a log-in, log or save file' % rel)
             with open(p, 'rb') as f:
                 head = f.read(20)
                 if head[:4] == b'\x7fELF' and not compiled_engine_object(rel, head):
@@ -455,6 +483,15 @@ class Release:
             log('  our BozoEngine %s (upstream base %s)' % (self.engine_version, base_version))
         # The list of the source's files: tmb_build removes the ones a newer release unzipped over this one no longer
         # has (CMake globs runtime/*.cpp: a deleted file left behind would still be compiled).
+        # A tester package carries net/ (the Discord log-in) and online/maps; online/server.txt only when Ark gives
+        # one: the commit's file, else a working-tree file, checked as one "address:port#fingerprint" line.
+        for need in ONLINE_SOURCE_REQUIRED:
+            if not os.path.exists(os.path.join(self.source, *need.split('/'))):
+                raise ReleaseError('the source export has no %s: a tester package needs the log-in (net/), '
+                                   'online/maps and docs/TESTERS.md at the commit' % need)
+        server_text = self.read_server_txt()
+        if server_text is not None:
+            write_text(os.path.join(self.source, 'online', 'server.txt'), server_text)
         files = sorted(os.path.relpath(os.path.join(d, n), self.source).replace('\\', '/')
                        for d, _s, names in os.walk(self.source) for n in names)
         files += ['release.ini', 'release_files.txt']
@@ -470,6 +507,24 @@ class Release:
         n = sum(len(f) for _d, _s, f in os.walk(self.source))
         log('  source: %s + BozoEngine %s, %d files, %.1f MB, audited' % (self.commit[:12], self.engine_version, n,
                                                                          dir_size(self.source) / 1e6))
+
+    def read_server_txt(self):
+        """online/server.txt when Ark gave one: the commit's file, else online/server.txt in the working tree.
+        One line "address:port#<64 hex digits>"; a missing file gives None, a bad line stops the release."""
+        text = None
+        try:
+            text = git('show', '%s:online/server.txt' % self.commit)
+        except ReleaseError:
+            given = os.path.join(ROOT, 'online', 'server.txt')
+            if os.path.isfile(given):
+                with open(given, encoding='utf-8') as f:
+                    text = f.read()
+        if text is None:
+            return None
+        lines = [l.strip() for l in text.splitlines() if l.strip() and not l.strip().startswith('#')]
+        if len(lines) != 1 or not valid_server_line(lines[0]):
+            raise ReleaseError('online/server.txt must hold one line address:port#fingerprint (64 hex digits)')
+        return lines[0] + '\n'
 
     # -- the kit
 
@@ -812,6 +867,9 @@ class Release:
                 at = at + 1 if at >= 0 else len(text)
                 text = text[:at] + '## [%s] - test build\n\n%s\n\n' % (self.version, self.changelog_section) + text[at:]
             write_text(os.path.join(self.stage, 'CHANGELOG.md'), text, crlf=True)
+        # The testers' page at the top of the zip too (docs/TESTERS.md, English), for Notepad next to README.txt.
+        write_text(os.path.join(self.stage, 'TESTERS.txt'),
+                   open(os.path.join(self.source, 'docs', 'TESTERS.md'), encoding='utf-8').read(), crlf=True, bom=True)
         # RecompLauncher's manifest at the top, next to the launcher, where RecompLauncher reads it: the commit's.
         manifest = git('show', '%s:%s' % (self.commit, RECOMPLAUNCHER_JSON), binary=True)
         manifest = release_manifest(manifest, self.version)
@@ -1325,6 +1383,8 @@ def verify_zip(path, top=TOP):
                 continue
             if game_name(rel) or (rel.lower().endswith(GAME_EXTENSIONS) and not allowed_extension(rel)):
                 problems.append('%s: named like a file of the game' % n)
+            if private_name(rel):
+                problems.append('%s: a log-in, log or save file' % n)
             if rel.startswith('source/') and ('/__pycache__/' in rel or rel.endswith('.pyc')):
                 problems.append('%s: a Python bytecode cache (it holds the build machine paths)' % n)
             with zf.open(info) as f:
@@ -1390,6 +1450,8 @@ def verify_tar(path, top=TOP):
                 continue
             if game_name(rel) or (rel.lower().endswith(GAME_EXTENSIONS) and not allowed_extension(rel)):
                 problems.append('%s: named like a file of the game' % n)
+            if private_name(rel):
+                problems.append('%s: a log-in, log or save file' % n)
             if rel.startswith('source/') and ('/__pycache__/' in rel or rel.endswith('.pyc')):
                 problems.append('%s: a Python bytecode cache (it holds the build machine paths)' % n)
             head = tf.extractfile(m).read(0x8006)
@@ -1479,21 +1541,26 @@ Install
   4. Click "Prepare the game". It takes a few minutes, once. You can stop it; it continues later.
   5. Click "Play". In the game, F2 opens the settings (controls, video, cheats).
 
+Online and testers
+  On Windows the launcher has a Discord log-in when a server is configured: click "LOG IN WITH DISCORD", log in in your
+  browser, wait for "Logged in as ...", then click "Play" and open MULTIPLAYER > ONLINE in the game. Without a log-in,
+  story, split screen and LAN work as before. TESTERS.txt says where the log is and what to write in a report.
+  The launcher is not signed, so Windows may warn about it (see step 2). Updates are off (see below).
+
 Game speed and effects
   The game updates at 60 Hz; movies keep their original cadence. Heat haze around fire and explosions is on
   by default. Set BOZO_HEAT_HAZE=0 before launching to disable it for comparisons with the older PC build.
 
 Your saves and settings
-  %APPDATA%\\TMB_Recomp (the launcher's Maintenance tab opens it). They stay when you update.
+  %APPDATA%\\TwistedEngine (the launcher's Maintenance tab opens it). They stay when you update.
 
 Updates
-  The launcher tells you when a new version is out (Settings: turn that check off; it only asks GitHub
-  for the latest version number). Download the new zip and unzip it where you unzipped this one
-  (replace the files when Windows asks), then click "Rebuild now" in the launcher: only what changed
-  is built again. Your saves stay.
+  Updates are off in this build: the launcher does not check for or download new versions, and it never contacts
+  The Bozos' releases. A newer version is a new zip: unzip it where you unzipped this one (replace the files when
+  Windows asks), then click "Rebuild now" in the launcher: only what changed is built again. Your saves stay.
 
 Uninstall
-  Delete this folder. Your saves and settings are in %APPDATA%\\TMB_Recomp: delete it too to remove everything.
+  Delete this folder. Your saves and settings are in %APPDATA%\\TwistedEngine: delete it too to remove everything.
 
 Help
   https://github.com/{repo}/issues
@@ -1529,21 +1596,28 @@ Installation
   4. Cliquez sur « Préparer le jeu ». Cela prend quelques minutes, une seule fois. Vous pouvez l'arrêter ; la suite reprendra.
   5. Cliquez sur « Jouer ». En jeu, F2 ouvre les réglages (commandes, vidéo, astuces).
 
+En ligne et testeurs
+  Sous Windows, le lanceur a une connexion Discord quand un serveur est configuré : cliquez sur « SE CONNECTER AVEC DISCORD »,
+  connectez-vous dans votre navigateur, attendez « Connecté en tant que ... », puis cliquez sur « Jouer » et ouvrez
+  MULTIPLAYER > ONLINE dans le jeu. Sans connexion, l'histoire, le partage d'écran et le LAN marchent comme avant.
+  TESTERS.txt indique où se trouve le journal et ce qu'il faut écrire dans un rapport. Le lanceur n'est pas signé :
+  Windows peut donc l'avertir (voir l'étape 2). Les mises à jour sont désactivées (voir ci-dessous).
+
 Vitesse et effets
   Le jeu tourne à 60 Hz ; les vidéos conservent leur cadence d'origine. La distorsion de chaleur autour des
   flammes et explosions est activée par défaut. Définissez BOZO_HEAT_HAZE=0 avant de lancer le jeu pour la désactiver.
 
 Vos sauvegardes et réglages
-  %APPDATA%\\TMB_Recomp (l'onglet Maintenance du lanceur l'ouvre). Ils restent lors d'une mise à jour.
+  %APPDATA%\\TwistedEngine (l'onglet Maintenance du lanceur l'ouvre). Ils restent lors d'une mise à jour.
 
 Mises à jour
-  Le lanceur vous prévient quand une nouvelle version sort (Réglages : désactivez cette vérification ; elle demande
-  seulement à GitHub le numéro de la dernière version). Téléchargez le nouveau zip et décompressez-le au même endroit
-  que celui-ci (remplacez les fichiers quand Windows le demande), puis cliquez sur « Reconstruire maintenant » dans le
-  lanceur : seul ce qui a changé est refait. Vos sauvegardes restent.
+  Les mises à jour sont désactivées dans cette version : le lanceur ne cherche ni ne télécharge de nouvelle version, et
+  il ne contacte jamais les versions de The Bozos. Une version plus récente est un nouveau zip : décompressez-le au même
+  endroit que celui-ci (remplacez les fichiers quand Windows le demande), puis cliquez sur « Reconstruire maintenant »
+  dans le lanceur : seul ce qui a changé est refait. Vos sauvegardes restent.
 
 Désinstallation
-  Supprimez ce dossier. Vos sauvegardes et réglages sont dans %APPDATA%\\TMB_Recomp : supprimez-le aussi pour tout enlever.
+  Supprimez ce dossier. Vos sauvegardes et réglages sont dans %APPDATA%\\TwistedEngine : supprimez-le aussi pour tout enlever.
 
 Aide
   https://github.com/{repo}/issues
@@ -1611,14 +1685,18 @@ Install
   game/play_tmb.sh.
 
 Your saves and settings
-  ~/.local/share/tmb_recomp (the launcher's Maintenance tab opens it). They stay when you update.
+  ~/.local/share/twisted_engine (the launcher's Maintenance tab opens it). They stay when you update.
+
+Online
+  ONLINE needs Windows for now (the Discord log-in is Windows only). LAN works. TESTERS.txt says where the log is.
 
 Updates
-  The launcher tells you when a new version is out, and its Update button installs it. Or extract the new archive
-  where you extracted this one and click "Rebuild now": only what changed is built again. Your saves stay.
+  Updates are off in this build: the launcher does not check for or download new versions. A newer version is a new
+  archive: extract it where you extracted this one and click "Rebuild now": only what changed is built again.
+  Your saves stay.
 
 Uninstall
-  Delete this folder, and ~/.local/share/tmb_recomp to remove your saves and settings too.
+  Delete this folder, and ~/.local/share/twisted_engine to remove your saves and settings too.
 
 Help
   https://github.com/{repo}/issues

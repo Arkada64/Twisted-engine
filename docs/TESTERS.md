@@ -1,0 +1,78 @@
+# Testers' page
+
+This page is for the people who test the Twisted Engine build of Twisted Metal: Black (PC). It tells you what you need, how to start, how to log in and how to send a useful report.
+
+## What you need
+
+- A PC with Windows 10 (version 1903 or newer) or Windows 11.
+- An Intel or AMD CPU with AVX2 and FMA, and graphics that support OpenGL 3.3.
+- Your own disc image of the USA release of Twisted Metal: Black (SCUS-97101): a `.iso`, or a `.bin` with its `.cue`. The European disc does not work. We do not send game files.
+- About 10 GB of free disk space.
+- The tester zip (for example `TMB_Recomp-<version>-bozo.zip`).
+- A Discord account to play online. LAN play does not need one.
+
+## Start
+
+1. Unzip the whole zip in a folder of your choice, for example `D:\Games`. It makes `D:\Games\TMB_Recomp_Bozo`. Keep `TMB Launcher.exe`, `source\` and `kit\` together. Do not put it in `Program Files`: the launcher writes the game next to itself.
+2. Double-click `TMB Launcher.exe`.
+
+**Windows warns about this program.** The launcher is not signed by a publisher, so Windows Defender SmartScreen can say "Windows protected your PC". Click "More info", then "Run anyway". This is normal for this test build.
+
+3. Click "Select your disc image..." and pick your USA disc image.
+4. Click "Prepare the game". This builds the game on your PC from your own disc. It takes a few minutes and happens only once. You can stop it; it continues later.
+5. (Online) Log in with Discord (see below).
+6. Click "Play".
+
+## Log in with Discord
+
+The launcher shows an **Online** line under the player name.
+
+- If there is no server yet, it says "There is no server yet". Story, split screen and LAN play work.
+- To log in, click **LOG IN WITH DISCORD**. Your browser opens the Discord log-in page. We never see your Discord password: Discord gives the launcher a code through your browser.
+- While the launcher waits, it says "Waiting for your browser". You can click **CANCEL**.
+- When you are in, it says "Logged in as NAME", where NAME is your Discord name. The launcher keeps you logged in on this PC (a file `login.bin`, encrypted for your Windows account, in `%APPDATA%\TwistedEngine`).
+- Click **LOG OUT** to log out and delete that file.
+- If the server does not answer, the launcher shows the reason and **TRY AGAIN**.
+- If the server says to join our Discord server, a **JOIN OUR DISCORD SERVER** button opens the invite.
+- When you are logged in, the Settings player-name field shows your Discord name, greyed. The typed name is still used for LAN when you are logged out.
+
+**Play** asks for a pass for this run. If the pass does not come in 5 seconds, the game starts without it, so story, split screen and LAN still work. The pass is given to the game process only and is removed from the game's environment at start. It is not written to any log or file.
+
+## Play online
+
+In the game, open **MULTIPLAYER**, then **ONLINE**. Choose a mode, level, car and start the match. The online server lets nobody in without the Discord log-in. **LAN** works without a log-in.
+
+Linux: ONLINE needs Windows for now (the Discord log-in is Windows only). LAN works.
+
+## Where the logs are
+
+- In the launcher, open the **Maintenance** tab, then click **Open game logs**. This opens `%APPDATA%\TwistedEngine\logs`. The main file is `TwistedEngine.log`.
+- Crash reports are in `%APPDATA%\TwistedEngine\crashes` (files `crash-YYYYMMDD-HHMMSS.txt`). After a crash, the launcher shows an "Open crash report" button.
+- Build logs (one file per prepare step) are in `<release folder>\build\logs`. The Maintenance tab has **Open build logs** for this folder.
+
+## What a report must have
+
+Send reports in Discord or as an issue at our repository. Write:
+
+1. What you did, step by step, and the time it happened (local time).
+2. What you expected and what happened instead.
+3. The mode and level (for example "Online, JUNKYARD, 2 players"), your car, and the number of players.
+4. Your Windows version, and the version and commit from the launcher footer (it also stands in `game\built_from.ini`).
+5. The log file `TwistedEngine.log`, and the crash report when there is one.
+6. A screenshot or a short video when the problem is visual.
+
+Do not write your Discord password, the pass, or other private data in a report.
+
+## What the logs contain
+
+We checked the log and crash report code before this test:
+
+- No Discord password, log-in token or game pass is written to the log, to a crash report, to the command line or to an unencrypted file. The game removes `TMB_PASS` from its own environment at start.
+- No other player's address is written to the log. The network code does not write addresses.
+- Paths in the log and in crash reports use `%APPDATA%` and `%USERPROFILE%` in place of your user folder, so your Windows account name is not written there. Your release folder path is written as you placed it: if it is under your user folder, check the path before you share the log.
+- The log has the game and engine version, build options, level and match events, and the lines of the game's own code. It can have the names you chose (player name, match title).
+- The launcher's build logs (`build\logs`) and the launcher selftest log can hold full paths of your release folder.
+
+## Two builds must be the same to meet online
+
+The game sends its build stamp (version and commit, from `game\built_from.ini`). The launcher checks it, and the server and the other players refuse a different build. Every tester who builds from the same tester zip gets the same stamp, also when each one builds on his own PC: the zip carries one `source\release.ini` with that version and commit, and the build copies it to `built_from.ini`. A different zip (another version or commit) gives a different stamp, and players of the two builds do not meet. Do not change files in `source\`.
