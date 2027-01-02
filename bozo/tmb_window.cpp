@@ -908,8 +908,9 @@ int main(int argc, char **argv)
 #else
     unsetenv("TMB_SERVER");
 #endif
+    netSettings.alone = true; // a host may start with computer cars only, and others join later
     if (const char *alone = std::getenv("TMB_ONLINE_ALONE"))
-        netSettings.alone = std::string(alone) == "1";
+        netSettings.alone = std::string(alone) != "0";
     netSettings.maps = std::filesystem::absolute(std::filesystem::path(opt.elf).parent_path() / "online" / "maps").string();
     netSettings.build = buildStamp();
     tw::net::Plug plug(std::move(netSettings));

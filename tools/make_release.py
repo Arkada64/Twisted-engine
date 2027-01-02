@@ -1539,7 +1539,7 @@ Install
      "Windows protected your PC": click "More info", then "Run anyway".
   3. Click "Select your disc image..." and pick your USA disc image.
   4. Click "Prepare the game". It takes a few minutes, once. You can stop it; it continues later.
-  5. Click "Play". In the game, F2 opens the settings (controls, video, cheats).
+  5. Click "Play". Controls and video: "Controls and video" in the launcher.
 
 Online and testers
   On Windows the launcher has a Discord log-in when a server is configured: click "LOG IN WITH DISCORD", log in in your
@@ -1594,7 +1594,7 @@ Installation
      « Windows a protégé votre ordinateur », cliquez sur « Informations complémentaires », puis « Exécuter quand même ».
   3. Cliquez sur « Choisir votre image disque... » et choisissez votre image du disque américain.
   4. Cliquez sur « Préparer le jeu ». Cela prend quelques minutes, une seule fois. Vous pouvez l'arrêter ; la suite reprendra.
-  5. Cliquez sur « Jouer ». En jeu, F2 ouvre les réglages (commandes, vidéo, astuces).
+  5. Cliquez sur « Jouer ». Commandes et vidéo : le bouton du même nom dans le lanceur.
 
 En ligne et testeurs
   Sous Windows, le lanceur a une connexion Discord quand un serveur est configuré : cliquez sur « SE CONNECTER AVEC DISCORD »,
@@ -1677,7 +1677,7 @@ Install
   3. Click "Select your disc image..." and pick your USA disc image.
   4. Click "Prepare the game". It takes a few minutes, once (converting the textures and models, then compiling).
      You can stop it; it continues later.
-  5. Click "Play". In the game, F2 opens controls, video and cheats.
+  5. Click "Play". Controls and video: "Controls and video" in the launcher.
   6. Optional: Settings > "Make enhanced textures" upscales every arena's and car's textures with Real-ESRGAN (in
      kit/realesrgan), on your PC from your own disc: about 15 minutes with a recent graphics card, about 700 MB, and a
      Vulkan graphics driver is needed. Nothing is downloaded or sent, and the result is yours alone: do not share it.

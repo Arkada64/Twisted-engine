@@ -14,7 +14,7 @@ static int bad = 0;
 struct Toy : Game
 {
     std::array<bool, kCars> in{}; std::array<Vec, kCars> at{}; std::array<float, kCars> speed{}; std::array<uint16_t, kCars> kind{}; int starts = 0, ends = 0; bool loading = false, on = false; uint64_t ready = 0;
-    unsigned slow = 300; std::atomic<bool> tame{false}; void tamed(bool b) override { tame = b; } std::atomic<bool> road{true}; void traffic(bool b) override { road = b; }
+    unsigned slow = 300; std::atomic<bool> tame{false}; void tamed(bool b) override { tame = b; } std::atomic<bool> road{false}; void traffic(bool b) override { road = b; }
     bool start(const std::array<Car, kCars> &c, int, const std::string &, const std::string &) override { ++starts, loading = true; for (int i = 0; i < kCars; ++i) { CHECK(Match::isKind(c[i].kind)); in[i] = true, kind[i] = c[i].kind; } return true; }
     void hold(bool) override {}
     void end() override { ++ends, loading = on = false, in.fill(false); }
@@ -99,7 +99,7 @@ int main()
         for (const char c : std::string("hello")) b.give(1, c); CHECK(b.page().say == "hello"); b.press(Press::Ok); CHECK(b.page().say.empty() && !b.game.starts && soon([&] { for (const Spoken &s : a.page().chat) if (s.who == "Bob" && s.text == "hello" && !s.own) return true; return false; }));
         CHECK(a.ok("START")); CHECK(!a.game.starts); CHECK(b.ok("READY")); CHECK(soon([&] { for (const Row &r : a.page().people) if (r.right == "READY") return true; return false; }));
         CHECK(a.ok("START")); CHECK(soon([&] { return a.playing && b.playing; }, 12000)); std::this_thread::sleep_for(std::chrono::milliseconds(1200));
-        CHECK(a.game.tame.load() && b.game.tame.load() && !a.game.road && !b.game.road); CHECK(a.cars == 5 && b.cars == 5 && a.game.starts == 1 && b.game.starts == 1); CHECK(a.game.kind[0] == 0x1C0 && b.game.kind[0] == 0x1C0 && a.game.kind[1] == 0x40);
+        CHECK(a.game.tame.load() && b.game.tame.load() && a.game.road && b.game.road); CHECK(a.cars == 5 && b.cars == 5 && a.game.starts == 1 && b.game.starts == 1); CHECK(a.game.kind[0] == 0x1C0 && b.game.kind[0] == 0x1C0 && a.game.kind[1] == 0x40);
         // Words on the picture, chat and the menu.
         CHECK(a.says("Rnk:") && a.says("D.MATCH") && a.says("  9:5") && a.says(" K:    10") && a.want() == Hud::Want{}); b.give(1, 't'); CHECK(b.want() == (Hud::Want{false, true}) && b.says("SAY: _")); for (const char c : std::string("hi %s all")) b.give(1, c); CHECK(b.says("SAY: hi %s all_")); b.give(1, 13); CHECK(b.want() == Hud::Want{} && soon([&] { return a.says("Bob: hi %s all"); }));
         b.give(8, 0); CHECK(b.want() == (Hud::Want{true, true}) && b.says("LEAVE") && !b.says("END THE MATCH")); b.give(1, 27); CHECK(!b.says("LEAVE"));

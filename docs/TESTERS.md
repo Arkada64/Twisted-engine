@@ -53,7 +53,8 @@ In the game, open **MULTIPLAYER**, then **ONLINE**. A new game asks only for a n
 Online matches run between the players' PCs: our server keeps only the list and the log-in. Before you play online:
 
 - Our server is on only at agreed times. "The server does not answer" mostly means that the server is off. Ask in Discord for the next test time.
-- The first test matches are with **TRAFFIC off**.
+- **TRAFFIC** is off in GAME SETUP. Leave it off for these tests: it is not the same on every PC yet.
+- You can start a game alone with computer cars (**BOTS**). Others can join while it runs.
 - Switch **UPnP** on in your router if it is off. The game then asks the router to open the port it needs.
 - When **Windows Firewall** asks, allow the game in the network it asks for. If you click "Cancel", other players may not reach you.
 - Players of one match can find out each other's IP address, because the game sends its data directly between the PCs. Play only with people you trust.

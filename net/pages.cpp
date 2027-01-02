@@ -46,7 +46,7 @@ namespace tw::net
         if (!choices_.modes.empty()) setup_.mode = choices_.modes[0].id;
         if (!choices_.maps.empty()) setup_.map = choices_.maps[0].id;
         if (!choices_.cars.empty()) car_ = choices_.cars[0].id;
-        setup_.options = {{"scoring", "kills"}, {"kills", "10"}, {"minutes", "10"}, {"balance", "tmbo"}, {"bots", "2"}, {"traffic", "1"}};
+        setup_.options = {{"scoring", "kills"}, {"kills", "10"}, {"minutes", "10"}, {"balance", "tmbo"}, {"bots", "2"}, {"traffic", "0"}};
     }
 
     std::string Pages::name(const std::vector<Choice> &c, const std::string &id) const
