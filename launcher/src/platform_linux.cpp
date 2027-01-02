@@ -267,6 +267,9 @@ namespace plat
 
     void open(const std::string &target) { spawnDetached({"xdg-open", target}); }
 
+    bool protectForUser(const std::string &, std::string &) { return false; }
+    bool unprotectForUser(const std::string &, std::string &) { return false; }
+
     void showInFolder(const std::string &file)
     {
         spawnDetached({"xdg-open", std::filesystem::path(file).parent_path().string()});
@@ -413,7 +416,7 @@ namespace plat
     Process::~Process() = default;
 
     bool Process::start(const std::string &exe, const std::vector<std::string> &args, const std::string &cwd,
-                        bool captureOutput, std::string &error)
+                        bool captureOutput, std::string &error, const Env &env)
     {
         impl = std::make_unique<Impl>();
         std::vector<std::string> argv{exe};
@@ -475,6 +478,8 @@ namespace plat
                 (void)!write(report[1], &e, sizeof(e));
                 _exit(127);
             }
+            for (const auto &kv : env)
+                setenv(kv.first.c_str(), kv.second.c_str(), 1);
             execvp(cargv[0], cargv.data());
             const int e = errno;
             (void)!write(report[1], &e, sizeof(e));

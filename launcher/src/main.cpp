@@ -23,6 +23,9 @@
 #include "config.h"
 #include "platform.h"
 #include "ui.h"
+#ifdef TMB_LOGIN
+#include "login.h" // net/: the Discord log-in (Windows only)
+#endif
 
 #include "window.h"
 #include "imgui.h"
@@ -36,6 +39,8 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -229,6 +234,22 @@ struct App
     LauncherConfig cfg;
     char playerNameEdit[40] = ""; // the Settings field's text; cfg.playerName holds the last valid saved name
     VideoConfig video;
+    // The Discord log-in (net/login.h), Windows only: one Login for the launcher's life, only when online\server.txt
+    // beside the game holds a good server line.
+#ifdef TMB_LOGIN
+    std::unique_ptr<tw::net::Login> login;
+    std::string loginServer; // the online\server.txt line, also handed to the game as TMB_SERVER
+    bool loginFake = false;  // selftest: show a made-up state
+    tw::net::Login::State loginFakeState;
+    tw::net::Login::State loginState() const { return loginFake ? loginFakeState : login ? login->state() : tw::net::Login::State{}; }
+    bool loggedIn() const { return loginState().where == tw::net::Login::Where::In; }
+    std::string discordName() const { return loggedIn() ? loginState().name : std::string(); }
+#else
+    std::string discordName() const { return {}; }
+#endif
+    // PLAY waiting for the pass (at most 5 s) before the game starts.
+    bool playWaiting = false;
+    double playWaitStart = 0;
     Phase phase = Phase::Welcome;
     Tab tab = Tab::Play;
     std::string missingPart; // Incomplete: what is not there
@@ -328,7 +349,87 @@ struct App
         }
         phase = !missingPart.empty() ? Phase::Incomplete : cfg.disc.empty() ? Phase::Welcome : Phase::Ready;
         readStamps();
+        startLogin();
     }
+
+#ifdef TMB_LOGIN
+    // Reads online\server.txt beside the game and starts the one Login (net/login.h) the launcher keeps for its life.
+    // No file or a bad line: no log-in is shown ("There is no server yet"). The kept secret is login.bin in the user
+    // folder, encrypted for this Windows user; unreadable (another user, damage): as if there were none.
+    void startLogin()
+    {
+        loginServer.clear();
+        std::ifstream in(plat::path(p.game) / L"online" / L"server.txt");
+        std::string line;
+        while (std::getline(in, line))
+        {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            const size_t a = line.find_first_not_of(" \t");
+            if (a == std::string::npos)
+                continue;
+            line = line.substr(a, line.find_last_not_of(" \t") - a + 1);
+            tw::net::ServerAddress addr;
+            if (!tw::net::ServerAddress::parse(line, addr))
+                return; // a bad line: no log-in
+            loginServer = line;
+            break;
+        }
+        if (loginServer.empty())
+            return;
+        tw::net::ServerAddress addr;
+        tw::net::ServerAddress::parse(loginServer, addr);
+        const std::string bin = plat::str(plat::path(p.user) / L"login.bin");
+        std::string kept;
+        {
+            std::ifstream f(plat::path(bin), std::ios::binary);
+            const std::string enc((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            if (!enc.empty() && !plat::unprotectForUser(enc, kept))
+                kept.clear(); // wrong Windows user or damaged: as if there were none
+        }
+        tw::net::Login::Options o;
+        o.server = addr;
+        o.kept = kept;
+        o.keep = [bin](const std::string &token)
+        {
+            // On the login's own thread. Encrypted with CryptProtectData for this Windows user, written beside
+            // login.bin and renamed over it; empty: login.bin is deleted.
+            if (token.empty())
+            {
+                std::error_code ec;
+                fs::remove(plat::path(bin), ec);
+                return;
+            }
+            std::string enc;
+            if (!plat::protectForUser(token, enc))
+                return;
+            const std::string tmp = bin + ".tmp";
+            {
+                std::ofstream f(plat::path(tmp), std::ios::binary | std::ios::trunc);
+                if (!f)
+                    return;
+                f.write(enc.data(), static_cast<std::streamsize>(enc.size()));
+                if (!f.good())
+                {
+                    f.close();
+                    std::error_code ec;
+                    fs::remove(plat::path(tmp), ec);
+                    return;
+                }
+            }
+            std::error_code ec;
+            fs::rename(plat::path(tmp), plat::path(bin), ec);
+            if (ec) // an existing login.bin on Windows is replaced, not overwritten by rename
+            {
+                fs::remove(plat::path(bin), ec);
+                fs::rename(plat::path(tmp), plat::path(bin), ec);
+            }
+        };
+        o.browser = [](const std::string &url) { plat::open(url); };
+        login = std::make_unique<tw::net::Login>(std::move(o));
+        kept.assign(kept.size(), '\0');
+    }
+#endif
 
     // The source's commit (source\release.ini, else the launcher's own) and the one the game was built from.
     void readStamps()
@@ -659,7 +760,7 @@ struct App
     // (only what changed), then started. Playing the old build would keep the bugs the update fixed.
     void playOrRebuild()
     {
-        if (gameRunning || building || !built())
+        if (gameRunning || building || playWaiting || !built())
             return;
         if (!codeChanged())
         {
@@ -670,10 +771,48 @@ struct App
         playAfterBuild = building;
     }
 
+    // PLAY: with a Discord log-in it asks for a pass and waits for it (see pollPlay) at most 5 s, then starts the game
+    // either way. Without a log-in the game starts at once, as before (story, split screen, LAN).
     void play()
     {
-        if (gameRunning || building || !built())
+        if (gameRunning || building || playWaiting || !built())
             return;
+#ifdef TMB_LOGIN
+        if (login && login->state().where == tw::net::Login::Where::In)
+        {
+            login->askPass();
+            playWaiting = true;
+            playWaitStart = plat::now();
+            return;
+        }
+#endif
+        startGame(std::string());
+    }
+
+    // In the launcher's loop while PLAY waits: take the pass when it is there; start at once when the fetch is over
+    // (state().passing false) or after 5 s, either way.
+    void pollPlay()
+    {
+        if (!playWaiting)
+            return;
+        std::string pass;
+#ifdef TMB_LOGIN
+        const bool got = login && login->takePass(pass);
+        if (!got)
+        {
+            const bool passing = login && login->state().passing;
+            if (passing && plat::now() - playWaitStart < 5.0)
+                return;
+        }
+#endif
+        playWaiting = false;
+        startGame(pass);
+    }
+
+    // Starts the game. pass: the one-time pass from the log-in (empty: none). TMB_SERVER and TMB_PASS go into the
+    // child's own environment block only, never into the launcher's environment or the arguments.
+    void startGame(const std::string &pass)
+    {
         crashesBefore.clear();
         for (const auto &f : plat::listFiles(p.crashes, ".txt"))
             crashesBefore.insert(f.first);
@@ -684,12 +823,27 @@ struct App
         std::string error;
         // The game on BozoEngine: its ELF and disc image beside it (the packs too, found beside the ELF).
         std::vector<std::string> args{"--elf", p.elf, "--iso", p.iso};
-        if (!cfg.playerName.empty())
+        std::string name = cfg.playerName;
+#ifdef TMB_LOGIN
+        if (loggedIn())
+            name = loginState().name; // the Discord name
+#endif
+        if (!name.empty())
         {
             args.push_back("--name");
-            args.push_back(cfg.playerName);
+            args.push_back(name);
         }
-        if (!game.start(p.gameExe, args, p.game, false, error))
+        plat::Process::Env env;
+#ifdef TMB_LOGIN
+        if (!loginServer.empty() && !pass.empty())
+        {
+            env.emplace_back("TMB_SERVER", loginServer);
+            env.emplace_back("TMB_PASS", pass);
+        }
+#else
+        (void)pass;
+#endif
+        if (!game.start(p.gameExe, args, p.game, false, error, env))
         {
             launchError = error;
             return;
@@ -957,10 +1111,26 @@ static void drawFailed(App &app, float inner)
         app.pickDisc();
 }
 
-// The player's name, saved in launcher.ini as it is typed (once it is valid).
+// The player's name, saved in launcher.ini as it is typed (once it is valid). While logged in, the name comes from
+// Discord: the field stays for LAN and shows that name, greyed, and is not used.
 static void drawPlayerName(App &app)
 {
     ui::text(L("Player name", "Nom du joueur"), 16, ui::color::inkDim);
+    const std::string discord = app.discordName();
+    if (!discord.empty())
+    {
+        char shown[64];
+        std::snprintf(shown, sizeof(shown), "%s", discord.c_str());
+        ImGui::SetNextItemWidth(S(310));
+        ImGui::PushFont(ui::fonts.text, S(21));
+        ImGui::BeginDisabled();
+        ImGui::InputText("##player_name_discord", shown, sizeof(shown), ImGuiInputTextFlags_ReadOnly);
+        ImGui::EndDisabled();
+        ImGui::PopFont();
+        ui::text(L("From Discord. Log out to choose a name for LAN.", "De Discord. Déconnectez-vous pour choisir un nom pour le LAN."), 15,
+                 ui::color::inkFaint);
+        return;
+    }
     ImGui::SetNextItemWidth(S(310));
     ImGui::PushFont(ui::fonts.text, S(21));
     const bool edited = ImGui::InputTextWithHint("##player_name", L("Choose a name", "Choisissez un nom"), app.playerNameEdit,
@@ -980,6 +1150,78 @@ static void drawPlayerName(App &app)
              15, valid || typed.empty() ? ui::color::inkFaint : ui::color::early);
 }
 
+// The Discord log-in on the Play page (net/login.h): one state and at most one main button, per State::where.
+static void drawLogin(App &app, float inner)
+{
+    gap(12);
+    ui::text(L("Online", "En ligne"), 16, ui::color::inkDim);
+#ifdef TMB_LOGIN
+    if (app.loginFake || app.login)
+    {
+        using Where = tw::net::Login::Where;
+        const tw::net::Login::State s = app.loginState();
+        auto act = [&app](const std::function<void(tw::net::Login &)> &f)
+        {
+            if (app.login)
+                f(*app.login);
+        };
+        if (!s.notice.empty())
+        {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner);
+            ui::textWrapped(s.notice.c_str(), 17, ui::color::inkDim); // as the server sent it
+            ImGui::PopTextWrapPos();
+            gap(2);
+        }
+        switch (s.where)
+        {
+        case Where::Checking:
+            ui::text(L("Checking your log-in…", "Vérification de votre connexion…"), 17, ui::color::inkDim);
+            break;
+        case Where::Out:
+            if (ui::button(L("LOG IN WITH DISCORD", "SE CONNECTER AVEC DISCORD"), ImVec2(S(310), S(48)), ui::Kind::Primary,
+                           !app.gameRunning && !app.playWaiting, 19))
+                act([](tw::net::Login &l) { l.start(); });
+            break;
+        case Where::Browser:
+            ui::text(L("Waiting for your browser", "En attente de votre navigateur"), 17, ui::color::ink);
+            gap(4);
+            if (ui::button(L("CANCEL", "ANNULER"), ImVec2(S(180), S(44)), ui::Kind::Normal, true, 18))
+                act([](tw::net::Login &l) { l.cancel(); });
+            break;
+        case Where::In:
+        {
+            const std::string who = std::string(L("Logged in as ", "Connecté en tant que ")) + s.name;
+            ui::text(who.c_str(), 18, ui::color::good);
+            gap(4);
+            if (ui::button(L("LOG OUT", "SE DÉCONNECTER"), ImVec2(S(180), S(44)), ui::Kind::Normal, true, 18))
+                act([](tw::net::Login &l) { l.logout(); });
+            if (!s.news.empty())
+            {
+                gap(4);
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner);
+                ui::textWrapped(s.news.c_str(), 16, ui::color::inkDim); // plain text, no links
+                ImGui::PopTextWrapPos();
+            }
+            break;
+        }
+        case Where::Offline:
+            if (ui::button(L("TRY AGAIN", "RÉESSAYER"), ImVec2(S(180), S(44)), ui::Kind::Normal, true, 18))
+                act([](tw::net::Login &l) { l.retry(); });
+            break;
+        }
+        if (!s.invite.empty() &&
+            ui::button(L("JOIN OUR DISCORD SERVER", "REJOINDRE NOTRE SERVEUR DISCORD"), ImVec2(0, S(44)), ui::Kind::Normal, true, 18))
+            plat::open(s.invite);
+    }
+    else
+        ui::text(L("There is no server yet", "Il n'y a pas encore de serveur"), 17, ui::color::inkDim);
+#else
+    (void)app;
+    (void)inner;
+    ui::text(L("ONLINE needs Windows for now", "ONLINE nécessite Windows pour le moment"), 17, ui::color::inkDim);
+#endif
+}
+
 static void drawReady(App &app, float inner)
 {
     const bool built = app.built();
@@ -990,11 +1232,13 @@ static void drawReady(App &app, float inner)
                        : L("Ready to play.", "Prêt à jouer."),
                  21, stale ? ui::color::wip : ui::color::good);
         gap(6);
-        if (ui::button(L("PLAY##play", "JOUER##play"), ImVec2(S(310), S(82)), ui::Kind::Primary, !app.gameRunning, 36))
+        if (ui::button(L("PLAY##play", "JOUER##play"), ImVec2(S(310), S(82)), ui::Kind::Primary,
+                       !app.gameRunning && !app.playWaiting, 36))
             app.playOrRebuild();
         ImGui::SetItemDefaultFocus();
         gap(16);
         drawPlayerName(app);
+        drawLogin(app, inner);
         gap(12);
         const std::string disc = std::string(L("Disc: ", "Disque : ")) + fileName(app.cfg.disc);
         ui::text(disc.c_str(), 16, ui::color::inkDim);
@@ -1568,10 +1812,70 @@ struct Selftest
                              return true;
                          }});
         steps.push_back(shot("s6-whats-new"));
+#ifdef TMB_LOGIN
+        // The log-in card of the Play page, with a made-up state for each Where (no server, no pass fetched).
+        steps.push_back({"log in out", [](App &app, double)
+                         {
+                             ImGui::ClosePopupsOverWindow(nullptr, false);
+                             g_fr = false;
+                             app.tab = Tab::Play;
+                             app.loginFake = true;
+                             app.loginFakeState = {};
+                             app.loginFakeState.where = tw::net::Login::Where::Out;
+                             return true;
+                         }});
+        steps.push_back(shot("s6-login-out"));
+        steps.push_back({"log in browser", [](App &app, double)
+                         {
+                             app.loginFakeState = {};
+                             app.loginFakeState.where = tw::net::Login::Where::Browser;
+                             return true;
+                         }});
+        steps.push_back(shot("s6-login-browser"));
+        steps.push_back({"log in in", [](App &app, double)
+                         {
+                             app.loginFakeState = {};
+                             app.loginFakeState.where = tw::net::Login::Where::In;
+                             app.loginFakeState.name = "Arkada64";
+                             app.loginFakeState.news = "Testers: thank you for helping. Please write what went wrong in a report.";
+                             return true;
+                         }});
+        steps.push_back(shot("s6-login-in"));
+        steps.push_back({"log in offline", [](App &app, double)
+                         {
+                             app.loginFakeState = {};
+                             app.loginFakeState.where = tw::net::Login::Where::Offline;
+                             app.loginFakeState.notice = "The server does not answer.";
+                             app.loginFakeState.invite = "https://discord.gg/twisted";
+                             return true;
+                         }});
+        steps.push_back(shot("s6-login-offline"));
+        steps.push_back({"log in checking", [](App &app, double)
+                         {
+                             app.loginFakeState = {};
+                             app.loginFakeState.where = tw::net::Login::Where::Checking;
+                             return true;
+                         }});
+        steps.push_back(shot("s6-login-checking"));
+        steps.push_back({"log in in french", [](App &app, double)
+                         {
+                             g_fr = true;
+                             app.loginFakeState = {};
+                             app.loginFakeState.where = tw::net::Login::Where::In;
+                             app.loginFakeState.name = "Arkada64";
+                             app.loginFakeState.news = "Testeurs : merci de votre aide. Écrivez ce qui a mal tourné dans un rapport.";
+                             return true;
+                         }});
+        steps.push_back(shot("s6-login-in-fr"));
+#endif
         // The pages of a first run, with made-up progress (nothing is built or changed).
         steps.push_back({"welcome", [](App &app, double)
                          {
                              ImGui::ClosePopupsOverWindow(nullptr, false);
+                             g_fr = false;
+#ifdef TMB_LOGIN
+                             app.loginFake = false; // back to the real log-in, if any
+#endif
                              app.phase = Phase::Welcome;
                              app.discError = L("This is not the USA disc.", "Ce n'est pas le disque américain.");
                              app.discErrorDetail = "SCES-50360 (Europe)";
@@ -2145,6 +2449,7 @@ int main(int argc, char **argv)
         app.pollBuild();
         app.pollEnhance();
         app.pollGame();
+        app.pollPlay();
         if (!selftestIso.empty())
             test.tick(app);
         if (app.hidden || (win::minimized() && selftestIso.empty()))

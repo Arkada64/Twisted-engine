@@ -10,6 +10,7 @@
 #include <commdlg.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <wincrypt.h>
 
 #include <atomic>
 #include <chrono>
@@ -162,6 +163,30 @@ namespace plat
     {
         const std::wstring args = L"/select,\"" + widen(file) + L"\"";
         ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+    }
+
+    bool protectForUser(const std::string &in, std::string &out)
+    {
+        if (in.empty())
+            return false;
+        DATA_BLOB src{static_cast<DWORD>(in.size()), reinterpret_cast<BYTE *>(const_cast<char *>(in.data()))}, dst{};
+        if (!CryptProtectData(&src, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &dst))
+            return false;
+        out.assign(reinterpret_cast<const char *>(dst.pbData), dst.cbData);
+        LocalFree(dst.pbData);
+        return true;
+    }
+
+    bool unprotectForUser(const std::string &in, std::string &out)
+    {
+        if (in.empty())
+            return false;
+        DATA_BLOB src{static_cast<DWORD>(in.size()), reinterpret_cast<BYTE *>(const_cast<char *>(in.data()))}, dst{};
+        if (!CryptUnprotectData(&src, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &dst))
+            return false;
+        out.assign(reinterpret_cast<const char *>(dst.pbData), dst.cbData);
+        LocalFree(dst.pbData);
+        return true;
     }
 
     const void *resource(const char *name, size_t &size)
@@ -324,12 +349,53 @@ namespace plat
     Process::~Process() = default;
 
     bool Process::start(const std::string &exe, const std::vector<std::string> &args, const std::string &cwd,
-                        bool captureOutput, std::string &error)
+                        bool captureOutput, std::string &error, const Env &env)
     {
         impl = std::make_unique<Impl>();
         std::wstring cmd = quoteArg(widen(exe));
         for (const std::string &a : args)
             cmd += L" " + quoteArg(widen(a));
+
+        // The child's own environment block when it gets extra entries: a copy of the launcher's, with those names
+        // replaced or added. The launcher's own environment is never changed.
+        std::vector<wchar_t> envBlock;
+        if (!env.empty())
+        {
+            std::vector<std::pair<std::wstring, std::wstring>> vars;
+            if (wchar_t *block = GetEnvironmentStringsW())
+            {
+                for (const wchar_t *p = block; *p; p += wcslen(p) + 1)
+                {
+                    const std::wstring entry(p);
+                    const size_t eq = entry.find(L'=');
+                    if (eq == std::wstring::npos || eq == 0) // skip "=C:" drive entries
+                        continue;
+                    vars.emplace_back(entry.substr(0, eq), entry.substr(eq + 1));
+                }
+                FreeEnvironmentStringsW(block);
+            }
+            for (const auto &kv : env)
+            {
+                const std::wstring key = widen(kv.first), value = widen(kv.second);
+                bool replaced = false;
+                for (auto &var : vars)
+                    if (_wcsicmp(var.first.c_str(), key.c_str()) == 0)
+                    {
+                        var.second = value;
+                        replaced = true;
+                        break;
+                    }
+                if (!replaced)
+                    vars.emplace_back(key, value);
+            }
+            for (const auto &var : vars)
+            {
+                const std::wstring entry = var.first + L"=" + var.second;
+                envBlock.insert(envBlock.end(), entry.begin(), entry.end());
+                envBlock.push_back(L'\0');
+            }
+            envBlock.push_back(L'\0'); // the block ends with two nulls (each entry ends with one)
+        }
 
         STARTUPINFOW si{};
         si.cb = sizeof(si);
@@ -359,7 +425,8 @@ namespace plat
         PROCESS_INFORMATION pi{};
         const std::wstring wcwd = widen(cwd);
         const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, captureOutput ? TRUE : FALSE, flags,
-                                       nullptr, wcwd.empty() ? nullptr : wcwd.c_str(), &si, &pi);
+                                       envBlock.empty() ? nullptr : envBlock.data(), wcwd.empty() ? nullptr : wcwd.c_str(),
+                                       &si, &pi);
         if (!ok)
             error = lastError();
         if (writePipe)

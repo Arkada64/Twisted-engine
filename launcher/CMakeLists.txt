@@ -102,9 +102,17 @@ if(WIN32)
     set_source_files_properties("${CMAKE_BINARY_DIR}/launcher.rc" PROPERTIES OBJECT_DEPENDS "${_icon};${LAUNCHER_TEXTFONT};${LAUNCHER_HEADFONT};${LAUNCHER_MANIFEST}")
     enable_language(RC)
 
-    add_executable(tmb_launcher WIN32 ${LAUNCHER_SOURCES} src/platform_win.cpp "${CMAKE_BINARY_DIR}/launcher.rc")
+    # Discord log-in (net/login.h): our server's https, one secret kept for this Windows user. Only on Windows.
+    set(LAUNCHER_NET_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/../net/login.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../net/address.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../net/json.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../net/https_win.cpp")
+    add_executable(tmb_launcher WIN32 ${LAUNCHER_SOURCES} ${LAUNCHER_NET_SOURCES} src/platform_win.cpp "${CMAKE_BINARY_DIR}/launcher.rc")
     set_target_properties(tmb_launcher PROPERTIES OUTPUT_NAME "TMB Launcher")
-    target_link_libraries(tmb_launcher PRIVATE launcher_imgui comdlg32 shell32 ole32)
+    target_include_directories(tmb_launcher PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../net")
+    target_compile_definitions(tmb_launcher PRIVATE TMB_LOGIN=1)
+    target_link_libraries(tmb_launcher PRIVATE launcher_imgui comdlg32 shell32 ole32 winhttp ws2_32 bcrypt crypt32)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         # No DLL besides Windows' own: libstdc++, libgcc and winpthread linked in; no debug information.
         target_link_options(tmb_launcher PRIVATE -static -s)

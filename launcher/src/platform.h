@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace plat
@@ -38,6 +39,11 @@ namespace plat
     void open(const std::string &target);
     void showInFolder(const std::string &file);
 
+    // Encrypts a short text for this Windows user (CryptProtectData, no dialog), and back (CryptUnprotectData).
+    // False when it fails (another user's file, damage) or on Linux.
+    bool protectForUser(const std::string &in, std::string &out);
+    bool unprotectForUser(const std::string &in, std::string &out);
+
     // A resource of the launcher's exe (RCDATA on Windows, embedded at build time on Linux), or nullptr.
     const void *resource(const char *name, size_t &size);
 
@@ -53,8 +59,11 @@ namespace plat
         Process(const Process &) = delete;
         Process &operator=(const Process &) = delete;
 
+        // env: name/value pairs for the child's own environment (added to, or replacing, the launcher's entries);
+        // empty: the child inherits the launcher's environment as it is. Never changes the launcher's own environment.
+        using Env = std::vector<std::pair<std::string, std::string>>;
         bool start(const std::string &exe, const std::vector<std::string> &args, const std::string &cwd,
-                   bool captureOutput, std::string &error);
+                   bool captureOutput, std::string &error, const Env &env = Env{});
         bool running();
         // -1 while running.
         long exitCode();

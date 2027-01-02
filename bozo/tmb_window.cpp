@@ -60,6 +60,16 @@
 
 #include <SDL3/SDL.h>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -513,6 +523,19 @@ namespace
 
 int main(int argc, char **argv)
 {
+#if TMB_HAS_NET
+    // The launcher's pass for this run (TMB_PASS): read once here, then out of the environment at once, before the
+    // log, the crash handler or anything else could write it down.
+    std::string launcherPass;
+    if (const char *pass = std::getenv("TMB_PASS"))
+        launcherPass = pass;
+#ifdef _WIN32
+    SetEnvironmentVariableW(L"TMB_PASS", nullptr);
+    _putenv_s("TMB_PASS", "");
+#else
+    unsetenv("TMB_PASS");
+#endif
+#endif
     // Our identity: our own user folder, separate from The Bozos' TMB_Recomp saves and settings.
     bozo::app::Identity identity;
     identity.title = "Twisted Metal: Black";
@@ -710,9 +733,10 @@ int main(int argc, char **argv)
         host.libraries().pad.input = &pad;
     // The Bozos' online play (the Online tab and --net-* switches) is out of sight in this fork: our own online play
     // comes later. Save states and the deterministic run stay as they are.
-    const std::string pads = scripted ? std::string("the scripts") : "the PC's devices (" + bozo::app::input::configPath() + ")";
-    std::fprintf(stderr, "tmb: user folder %s, memory cards in %s, pads from %s\n", bozo::app::userDirectory().string().c_str(),
-                 opt.cardDir.empty() ? "memory" : opt.cardDir.c_str(), pads.c_str());
+    // The user folder and input.ini paths are not logged: they hold the Windows account name. The log header
+    // (BozoEngine's) shows the data folder as %APPDATA%\\TwistedEngine.
+    std::fprintf(stderr, "tmb: memory cards in %s, pads from %s\n", opt.cardDir.empty() ? "the user folder" : opt.cardDir.c_str(),
+                 scripted ? "the scripts" : "the PC's devices (input.ini)");
     std::fprintf(stderr, "tmb: %s, %zu overrides, ELF %s, disc %s\n", port->title, registry.functions().size(), opt.elf.c_str(),
                  opt.iso.c_str());
 
@@ -831,6 +855,7 @@ int main(int argc, char **argv)
 #if TMB_HAS_NET
     tw::net::Online::Settings netSettings;
     netSettings.name = playerName;
+    netSettings.pass = launcherPass;
     if (const char *server = std::getenv("TMB_SERVER"))
         netSettings.server = server;
     if (const char *alone = std::getenv("TMB_ONLINE_ALONE"))
