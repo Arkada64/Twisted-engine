@@ -24,6 +24,7 @@ namespace tmb::rules
     namespace
     {
         constexpr uint32_t kVehicleInitDynamics = 0x001a4238u;
+        constexpr uint32_t kPauseAllSoundsInGroup = 0x1bba08u;
         constexpr uint32_t kVehicleKind = 0x20a8u, kAccelBase = 0x300u, kAccel = 0x304u, kAccelTimes4 = 0x308u,
                            kAccelTimes8 = 0x30cu, kTopSpeedBase = 0x310u, kTopSpeed = 0x314u, kPeelOutSpeed = 0x318u,
                            kTurboTopSpeed = 0x320u, kYawDeadZoneBase = 0x330u, kYawDeadZoneStep = 0x334u,
@@ -171,6 +172,19 @@ namespace tmb::rules
                 tmb::net::onVehicleInitDynamics(rdram, vehicle);
             }
         }
+
+        // The game's pause dialog silences every sound (sndPauseAllSoundsInGroup(-1), sound command 0x16). In an
+        // online or LAN match the match goes on behind the pause menu, so its sound must go on too.
+        void pauseAllSoundsInGroupOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+        {
+            if (g_online.load(std::memory_order_relaxed))
+            {
+                setReturnS32(ctx, 0);
+                ctx->pc = getRegU32(ctx, 31);
+                return;
+            }
+            tmb::original(snd_PauseAllSoundsInGroup_0x1bba08, rdram, ctx, runtime);
+        }
     }
 
     void setOnline(bool on)
@@ -216,5 +230,6 @@ namespace tmb::rules
         if (env && *env && std::strcmp(env, "0") != 0)
             setOnline(true);
         runtime.registerFunction(kVehicleInitDynamics, &vehicleInitDynamicsOverride);
+        runtime.registerFunction(kPauseAllSoundsInGroup, &pauseAllSoundsInGroupOverride);
     }
 }
