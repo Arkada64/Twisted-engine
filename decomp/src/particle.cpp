@@ -173,7 +173,7 @@ TMB_ROUTINE(0x1dfc58, "particleSetLensFlareNumEntries__Fii", leaf, v0)
 // _ParticleType *particleGetParticle(int index)
 TMB_ROUTINE(0x1e7088, "particleGetParticle__Fi", leaf, v0)
 {
-    if (call.arg64(0) > 0)
+    if (static_cast<int64_t>(call.arg64(0)) > 0) // bgtz: -1 (no effect made) is none, not effect -1
     {
         const uint32_t fxOffset = static_cast<uint32_t>(bozo::mult(call.ctx->hi, call.ctx->lo, call.arg(0), 0x2e80u));
         call.ret((fxOffset + sym::fx.address));

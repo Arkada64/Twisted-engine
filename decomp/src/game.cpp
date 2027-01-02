@@ -4880,6 +4880,7 @@ restoreRest:
     call.leave(sp, call.sp() + 0x90);
     return;
 }
+TMB_PORT_ORIGINAL(0x133420);
 TMB_RESUMES(0x133420, 0x1334a0u, 0x1334d8u, 0x13350cu);
 TMB_WAITS(0x133420);
 

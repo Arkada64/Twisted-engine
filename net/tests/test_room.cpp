@@ -84,17 +84,17 @@ int main()
     b->lan.ready(true); CHECK(soon([&] { const auto m = a->lan.state().match.members; return std::any_of(m.begin(), m.end(), [](const Member &x) { return x.name == "Bob" && x.ready; }); }));
     a->lan.start(); CHECK(soon([&] { return a->is(Room::Stage::Playing); })); CHECK(soon([&] { return b->is(Room::Stage::Playing); }));
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
-    // Two people: one bot. Ann is still the host although Bob's PC was silent while loading, and the other way round.
-    CHECK(a->cars == 3 && b->cars == 3 && a->isHost && !b->isHost && b->game.starts == 1);
+    // Two people and two bots. Ann is still the host although Bob's PC was silent while loading, and the other way round.
+    CHECK(a->cars == 4 && b->cars == 4 && a->isHost && !b->isHost && b->game.starts == 1);
     { std::lock_guard l(b->m); CHECK(b->chat.find("migrating") == std::string::npos); }
     CHECK(b->game.kind[0] == 0x20 && a->game.kind[1] == 0x40);
     { const int x = 1; a->end(), b->end(); const float off = std::fabs(a->game.at[x].y - b->game.at[x].y); CHECK(off < 60); CHECK(b->game.at[x].y > 200); a->stop = b->stop = false; a->t = std::thread([p = a.get()] { p->run(); }); b->t = std::thread([p = b.get()] { p->run(); }); }
-    // Cid comes while it runs; with three there are no bots.
+    // Cid comes while it runs; the bots stay.
     auto c = std::make_unique<Pc>("Cid", 0x60, 800, maps, door);
     CHECK(soon([&] { c->lan.refresh(); return !c->lan.state().list.empty(); })); c->lan.join(c->lan.state().list.at(0).id);
-    CHECK(soon([&] { return c->is(Room::Stage::Playing); })); CHECK(soon([&] { return a->cars == 3 && b->cars == 3 && c->cars == 3; })); CHECK(b->game.in[2] && !b->game.in[7] && a->game.kind == b->game.kind && b->game.kind == c->game.kind && c->drives == b->game.kind[2]); // the car of his slot
+    CHECK(soon([&] { return c->is(Room::Stage::Playing); })); CHECK(soon([&] { return a->cars == 5 && b->cars == 5 && c->cars == 5; })); CHECK(b->game.in[2] && b->game.in[7] && a->game.kind == b->game.kind && b->game.kind == c->game.kind && c->drives == b->game.kind[2]); // the car of his slot
     // The host goes: the others play on.
-    a->end(); a.reset(); CHECK(soon([&] { return b->people == 2 && c->people == 2; })); CHECK(soon([&] { return b->cars == 3 && c->cars == 3 && b->isHost != c->isHost; })); CHECK(b->is(Room::Stage::Playing) && c->is(Room::Stage::Playing) && !b->game.in[0]);
+    a->end(); a.reset(); CHECK(soon([&] { return b->people == 2 && c->people == 2; })); CHECK(soon([&] { return b->cars == 4 && c->cars == 4 && b->isHost != c->isHost; })); CHECK(b->is(Room::Stage::Playing) && c->is(Room::Stage::Playing) && !b->game.in[0]);
     { std::lock_guard l(c->m); CHECK(c->chat.find("Bob is the new host") != std::string::npos); }
     // Back to the lobby, and once more.
     CHECK(soon([&] { const auto m = b->lan.state().match; return m.isHost(); })); b->lan.stop(); CHECK(soon([&] { return b->is(Room::Stage::Lobby) && c->is(Room::Stage::Lobby); })); CHECK(b->game.ends == 1 && c->game.ends == 1);

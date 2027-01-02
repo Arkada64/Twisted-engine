@@ -24,7 +24,8 @@ STUB_PORT = r'''#pragma once
 #include <unordered_map>
 #include <vector>
 #include <cstddef>
-struct R5900Context { uint32_t r[32] = {}; uint32_t pc = 0; float f[32] = {}; };
+struct R5900Context { uint32_t r[32] = {}; uint32_t pc = 0; float f[32] = {};
+    uint64_t cycleLimit = ~0ull; uint32_t noStop = 0, inPlace = 0, stopDue = 0, outcall = 0, leaving = 0; };
 inline uint32_t getRegU32(const R5900Context *c, int r) { return c->r[r]; }
 inline void SET_GPR_U32(R5900Context *c, int r, uint32_t v) { c->r[r] = v; }
 struct Runtime {};
@@ -128,9 +129,14 @@ static uint32_t ovR = 0, ovG = 0, ovB = 0;
 static int32_t ovW = 0, ovH = 0, ovX = 0, ovY = 0;
 static uint8_t lastFontAlpha = 0x80;
 static bool overlayAnchorOn = false;
+namespace tmb::widescreen
+{
+    float hudSide() { return 0.0f; }
+}
 namespace tmb::twod
 {
     void setOverlayText(bool on) { overlayAnchorOn = on; }
+    void overlayBox(float, float, float, float, uint32_t) {}
 }
 void fontSetColor__Fiiii_0x1c4258(uint8_t *rdram, R5900Context *c, Runtime *)
 {
@@ -172,6 +178,7 @@ static int priorDetonateCount = 0;
 static int priorSetFireCount = 0;
 static float f_takeHealthBefore = 0.0f;
 static int priorRelicFxCreates = 0;
+static uint32_t lastRelicFxHandle = 0;
 static int priorRelicFxKills = 0;
 static uint32_t lastRelicFxKind = 0;
 static float lastRelicFxX = 0.0f, lastRelicFxY = 0.0f, lastRelicFxZ = 0.0f, lastRelicFxScale = 0.0f;
@@ -245,9 +252,9 @@ static void priorAxle(uint8_t *r, R5900Context *c, Runtime *rt)
 {
     if (f_collisAxle) f_collisAxle(r, c, rt);
 }
-static void priorDetonate(uint8_t *, R5900Context *, Runtime *)
+static void priorDetonate(uint8_t *r, R5900Context *c, Runtime *rt)
 {
-    if (f_detonate) return;
+    if (f_detonate) { f_detonate(r, c, rt); return; }
     ++priorDetonateCount;
 }
 static void priorSetFire(uint8_t *, R5900Context *, Runtime *)
@@ -284,33 +291,35 @@ static void priorWeaponHD(uint8_t *r, R5900Context *c, Runtime *rt)
     if (f_weaponHD)
         f_weaponHD(r, c, rt);
 }
+static uint32_t cameraPov = ~0u, cameraView = ~0u;
+void SetCameraPOV__6Camerai10_cameraPOV_0x113180(uint8_t *, R5900Context *c, Runtime *)
+{
+    cameraView = getRegU32(c, 5), cameraPov = getRegU32(c, 6);
+}
+static uint32_t relicFx(uint32_t handle) { return 0x687f00u + handle * 0x2e80u; }
 static void priorParticleCreateFx(uint8_t *r, R5900Context *c, Runtime *)
 {
     ++priorRelicFxCreates;
-    const uint32_t pos = getRegU32(c, 4), mat = getRegU32(c, 5), sp = getRegU32(c, 29);
-    lastRelicFxKind = getRegU32(c, 6);
+    const uint32_t pos = getRegU32(c, 4), sp = getRegU32(c, 29);
+    lastRelicFxKind = getRegU32(c, 5);
     lastRelicFxX = F(pos);
     lastRelicFxY = F(pos + 4u);
     lastRelicFxZ = F(pos + 8u);
-    lastRelicFxScale = c->f[12];
-    bool matrixOk = true;
-    for (uint32_t k = 0; k < 16u; ++k)
-        matrixOk = matrixOk && near(F(mat + 4u * k), (k % 5u) == 0u ? 1.0f : 0.0f);
-    lastRelicFxArgsOk = matrixOk && (sp & 0xfu) == 0u && getRegU32(c, 7) == 0u && getRegU32(c, 8) == 0u &&
-                        getRegU32(c, 9) == 0u && c->f[13] == 0.0f;
-    if (forceZeroRelicFx)
-    {
-        forceZeroRelicFx = false;
-        SET_GPR_U32(c, 2, 0u);
-        return;
-    }
-    SET_GPR_U32(c, 2, 0x500u + static_cast<uint32_t>(priorRelicFxCreates));
+    lastRelicFxScale = c->f[12] * 4.0f;
+    lastRelicFxArgsOk = (sp & 0xfu) == 0u && getRegU32(c, 6) == 0u && c->f[13] == 0.0f;
+    uint32_t handle = forceZeroRelicFx ? 0u : 1u;
+    forceZeroRelicFx = false;
+    while (handle < 64u && W(relicFx(handle) + 0x2dbcu) != 0u)
+        ++handle;
+    SW(relicFx(handle) + 0x2dbcu, lastRelicFxKind);
+    SET_GPR_U32(c, 2, handle);
+    lastRelicFxHandle = handle;
     (void)r;
 }
 static void priorParticleKillFx(uint8_t *, R5900Context *c, Runtime *)
 {
     ++priorRelicFxKills;
-    (void)c;
+    SW(relicFx(getRegU32(c, 4)) + 0x2dbcu, 0u);
 }
 
 static R5900Context baseCtx()
@@ -431,8 +440,15 @@ static void beginRoles(const net::MatchCar cars[8], int mine)
         setupCar(i, cars[i].kind, net::Owner::None, 0.0f, 0.0f, 0.0f, 0x1000u + static_cast<uint32_t>(i));
     }
     SW(GAME + 0x1b28b0u, veh(0)); // game player vehicle
-    for (int i = 0; i < 8; ++i)
-        SW(GAME + 0x1b28c0u + 4u * static_cast<uint32_t>(i), veh(i + 1)); // game AI list, 7 cars
+    // The game's AI list, 7 cars, as the match asks for them: bots first, the highest number first, then the rest.
+    {
+        int n = 0;
+        const auto add = [&](int i) { SW(GAME + 0x1b28c0u + 4u * static_cast<uint32_t>(n++), veh(i)); };
+        const int self = mine >= 0 ? mine : 0;
+        const auto bot = [&](int i) { return cars[i].owner == net::Owner::MyBot || cars[i].owner == net::Owner::HostBot; };
+        for (int i = 7; i >= 0; --i) if (i != self && cars[i].used && bot(i)) add(i);
+        for (int i = 0; i < 8; ++i) if (i != self && !(cars[i].used && bot(i))) add(i);
+    }
     SW(GAME + 0x1b3dc4u, 7u);
     SW(GAME + 0x1b3dc0u, 7u);
     // Loaded roles as SetPlayerCar/SetAICar leave them: player car +0x2000 = combos[0], +0x2004 and +0x2008 = 0;
@@ -856,105 +872,70 @@ static void testShowRelicAndObject()
     R5900Context upd = baseCtx();
     check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: showRelic accepts valid state");
     net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(priorRelicFxCreates == 1 && lastRelicFxKind == 0x46u, "D: lying relic draws its particle");
+    check(priorRelicFxCreates == 1 && lastRelicFxKind == 0x30u, "D: lying relic draws its particle");
     check(near(lastRelicFxX, 1.0f) && near(lastRelicFxY, 2.0f) && near(lastRelicFxZ, 15.0f),
           "D: relic particle sits above the relic position");
     check(near(lastRelicFxScale, 1.0f), "D: lying relic uses full scale");
-    check(lastRelicFxArgsOk, "D: relic particle call has identity matrix, zero args and aligned stack");
+    check(lastRelicFxArgsOk, "D: relic particle call has no matrix, no size and an aligned stack");
     check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: repeated showRelic keeps state");
     net::onGameUpdate(ram.data(), &upd, nullptr);
     check(priorRelicFxCreates == 1 && priorRelicFxKills == 0, "D: unchanged relic does not recreate its particle");
-    for (int i = 0; i < 11; ++i)
+    for (int i = 0; i < 100; ++i)
+    {
+        check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: relic told again");
         net::onRuleStep(ram.data(), GAME);
+        net::onGameUpdate(ram.data(), &upd, nullptr);
+    }
+    check(priorRelicFxCreates == 1 && priorRelicFxKills == 0, "D: a lying relic keeps its one effect");
+    // Its effect ended by itself and the place went to a missile's trail: that one is left alone.
+    SW(relicFx(lastRelicFxHandle) + 0x2dbcu, 2u);
     net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(priorRelicFxCreates == 1 && priorRelicFxKills == 0, "D: relic particle refreshes only after 12 steps");
-    net::onRuleStep(ram.data(), GAME);
+    check(priorRelicFxCreates == 2 && priorRelicFxKills == 0 && W(relicFx(1) + 0x2dbcu) == 2u, "D: another effect in the relic's old place is not stopped");
+    const auto shown = [&](int state, float part) { check(net::showRelic(3, state, 1, 2, 3, part), "D: relic state accepted"); net::onGameUpdate(ram.data(), &upd, nullptr); return lastRelicFxScale; };
+    check(near(shown(1, 0.0f), 0.5f) && priorRelicFxKills == 1, "D: an appearing relic starts small, in place of the old one");
+    check(near(shown(1, 1.0f), 1.0f), "D: and grows");
+    check(near(shown(3, 0.0f), 0.75f), "D: a leaving relic is smaller");
+    check(near(shown(4, 1.0f), 0.25f), "D: a vanishing one smaller still");
+    check(near(shown(7, 0.5f), 0.75f), "D: a flying one by its way");
+    shown(5, 0.0f);
+    check(priorRelicFxCreates - priorRelicFxKills == 1, "D: hidden: stopped");
+    // All twelve: only the four nearest to our car have an effect.
+    int before = priorRelicFxCreates - priorRelicFxKills;
+    for (int i = 0; i < 12; ++i)
+        net::showRelic(i, 2, static_cast<float>(1000 - 50 * i), 0, 0, 0.0f);
     net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(priorRelicFxCreates == 2 && priorRelicFxKills == 1, "D: relic particle refreshes after 12 steps");
-    check(net::showRelic(3, 1, 1, 2, 3, 0.0f), "D: appearing relic accepted");
-    net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(priorRelicFxCreates == 3 && priorRelicFxKills == 2, "D: state change replaces the relic particle");
-    check(near(lastRelicFxScale, 0.35f), "D: appearing relic starts small");
-    check(net::showRelic(3, 3, 1, 2, 3, 0.0f), "D: leaving relic accepted");
-    net::onGameUpdate(ram.data(), &upd, nullptr);
-    const float expectedLeaving = ((net::ruleStep() / 8u) & 1u) != 0u ? 0.90f : 0.55f;
-    check(near(lastRelicFxScale, expectedLeaving), "D: leaving relic pulses");
-    check(net::showRelic(3, 4, 1, 2, 3, 0.5f), "D: vanishing relic accepted");
-    net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(near(lastRelicFxScale, 0.575f), "D: vanishing relic shrinks with part");
-    check(net::showRelic(3, 7, 1, 2, 3, 0.5f), "D: flying relic accepted");
-    net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(near(lastRelicFxScale, 0.70f), "D: flying relic grows with part");
-    // Multiple relics draw independently; hiding one keeps the other.
-    check(net::showRelic(3, 2, 1, 2, 3, 0.5f) && net::showRelic(4, 2, 5, 0, 0, 0.0f), "D: two relics accepted");
-    int createsBefore = priorRelicFxCreates, killsBefore = priorRelicFxKills;
-    net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(priorRelicFxCreates == createsBefore + 2 && priorRelicFxKills == killsBefore + 1,
-          "D: two relics create their particles");
-    check(net::showRelic(3, 5, 1, 2, 3, 0.5f), "D: hide first relic");
-    net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(priorRelicFxKills == killsBefore + 2 && priorRelicFxCreates == createsBefore + 2,
-          "D: hiding one relic keeps the other particle");
-    check(net::showRelic(4, 5, 5, 0, 0, 0.0f), "D: hide second relic");
-    net::onGameUpdate(ram.data(), &upd, nullptr);
-    // A slot that is no longer called hides after the stale window.
-    check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: stale relic accepted");
-    net::onGameUpdate(ram.data(), &upd, nullptr);
-    createsBefore = priorRelicFxCreates;
-    killsBefore = priorRelicFxKills;
+    check(priorRelicFxCreates - priorRelicFxKills == before + 4, "D: four of twelve relics shown");
     for (int i = 0; i < 31; ++i)
         net::onRuleStep(ram.data(), GAME);
     net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(priorRelicFxCreates == createsBefore && priorRelicFxKills == killsBefore + 1,
-          "D: stale relic hides after 30 steps");
-    // endMatch and startMatch hide the old particle; the next frame kills it.
-    check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: endMatch relic accepted");
+    check(priorRelicFxCreates - priorRelicFxKills == before, "D: relics not told of for 30 steps are gone");
+    net::showRelic(3, 2, 1, 2, 3, 0.5f);
     net::onGameUpdate(ram.data(), &upd, nullptr);
-    createsBefore = priorRelicFxCreates;
-    killsBefore = priorRelicFxKills;
     net::endMatch();
     net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(priorRelicFxCreates == createsBefore && priorRelicFxKills == killsBefore + 1,
-          "D: endMatch kills the relic particle on the next update");
+    check(priorRelicFxCreates - priorRelicFxKills == before, "D: endMatch stops them on the next update");
+    // A level load resets the particle system; drop the old handle without stopping an unrelated effect.
     begin(1, kinds);
-    check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: startMatch relic accepted");
+    net::showRelic(3, 2, 1, 2, 3, 0.5f);
     net::onGameUpdate(ram.data(), &upd, nullptr);
-    createsBefore = priorRelicFxCreates;
-    killsBefore = priorRelicFxKills;
-    net::MatchCar cars[8];
-    cars[0] = net::MatchCar{true, 0x20u, net::Owner::Other};
-    check(net::startMatch(cars, 0, "SUBURB", "deathmatch"), "D: startMatch again");
-    net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(priorRelicFxCreates == createsBefore && priorRelicFxKills == killsBefore + 1,
-          "D: startMatch kills the old relic particle on the next update");
-    // A level load resets the particle system; drop the old handle without killing an unrelated effect.
-    begin(1, kinds);
-    check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: level load relic accepted");
-    net::onGameUpdate(ram.data(), &upd, nullptr);
-    createsBefore = priorRelicFxCreates;
-    killsBefore = priorRelicFxKills;
+    const int kills = priorRelicFxKills;
     R5900Context load = baseCtx();
     SET_GPR_U32(&load, 4, GAME);
     callHook(0x12f258u, load);
     net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(priorRelicFxCreates == createsBefore && priorRelicFxKills == killsBefore,
-          "D: level load drops the old relic handle without killing");
-    // Handle 0 cannot be killed by particleKillFx; drop it and create the next handle normally.
+    check(priorRelicFxKills == kills, "D: level load drops the old relic handle without killing");
+    // Handle 0: particleKillFx ignores it, so it gets a life that is over.
     begin(1, kinds);
+    SW(relicFx(0) + 0x2dbcu, 0u);
     forceZeroRelicFx = true;
-    check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: zero-handle relic accepted");
-    createsBefore = priorRelicFxCreates;
-    killsBefore = priorRelicFxKills;
+    net::showRelic(3, 2, 1, 2, 3, 0.5f);
     net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(priorRelicFxCreates == createsBefore + 1 && priorRelicFxKills == killsBefore,
-          "D: zero-handle particle is created");
-    check(net::showRelic(3, 5, 1, 2, 3, 0.5f), "D: zero-handle relic hidden");
+    check(lastRelicFxHandle == 0u, "D: effect 0 made");
+    net::showRelic(3, 5, 1, 2, 3, 0.5f);
     net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(priorRelicFxKills == killsBefore, "D: handle 0 is dropped without a kill call");
-    check(net::showRelic(3, 2, 1, 2, 3, 0.5f), "D: zero-handle relic shown again");
-    net::onGameUpdate(ram.data(), &upd, nullptr);
-    check(priorRelicFxCreates == createsBefore + 2 && priorRelicFxKills == killsBefore,
-          "D: next relic particle uses a killable handle");
+    check(priorRelicFxKills == kills && (W(relicFx(0) + 0x2d70u) & 4u) != 0u, "D: effect 0 ends by its life");
+    for (uint32_t h = 0; h < 64u; ++h)
+        SW(relicFx(h) + 0x2dbcu, 0u);
     check(!net::showRelic(-1, 2, 0, 0, 0, 0), "D: showRelic rejects relic -1");
     // Object table at 0x426720: entries of type 8 (word +0 == 8), health at +4.
     uint32_t interactive = 0x00490000u;
@@ -1173,8 +1154,8 @@ static void testR4A4()
               W(veh(i) + 0x20b4u) == 3u && W(veh(i) + 0x20bcu) == 0u && W(veh(i) + 0x20c0u) == 3u,
               "A4: bot car keeps its AI and driver records");
     check(aiRecordsPattern(), "A4: all seven AI records stay whole after InitPlayers");
-    check(W(GAME + 0x1b3dc4u) == 2u && W(GAME + 0x1b3dc0u) == 2u && W(GAME + 0x1b28c0u) == veh(2) &&
-          W(GAME + 0x1b28c4u) == veh(3) && W(GAME + 0x1b28c8u) == 0u, "A4: AI list keeps only the bot cars");
+    check(W(GAME + 0x1b3dc4u) == 2u && W(GAME + 0x1b3dc0u) == 2u && W(GAME + 0x1b28c0u) == veh(3) &&
+          W(GAME + 0x1b28c4u) == veh(2) && W(GAME + 0x1b28c8u) == 0u, "A4: AI list keeps only the bot cars");
     check(net::getCarOwner(4) == net::Owner::None && W(veh(4) + 0x580u) == 1u && W(veh(4) + 0x2000u) == shared &&
           W(veh(4) + 0x2004u) == 0u && W(veh(4) + 0x2008u) == 0u,
           "A4: owner None car loads as a remote placeholder");
@@ -1254,7 +1235,7 @@ static void testR4A5()
     const uint32_t shared = GAME + 0x140a00u + 0x7e4u;
     check(W(veh(1) + 0x580u) == 2u && W(veh(1) + 0x2000u) == 0u && W(veh(1) + 0x2004u) == GAME + 0x142990u &&
           W(veh(1) + 0x2008u) == GAME + 0x1466d0u, "A5: HostBot stays a state 2 AI car with its records");
-    check(W(GAME + 0x1b3dc4u) == 2u && W(GAME + 0x1b28c0u) == veh(1) && W(GAME + 0x1b28c4u) == veh(2),
+    check(W(GAME + 0x1b3dc4u) == 2u && W(GAME + 0x1b28c0u) == veh(2) && W(GAME + 0x1b28c4u) == veh(1),
           "A5: HostBot stays in the AI list");
     uint8_t in[18];
     for (int i = 0; i < 18; ++i) in[i] = static_cast<uint8_t>(0x40 + i);
@@ -1305,7 +1286,7 @@ static void testR4A6()
     SW(0x4fad28u, SHELL);
     SW(SHELL + 0x1a364u, 5u);
     check(net::startMatch(cars, 0, "SUBURB", "deathmatch"), "A6: startMatch on the multiplayer page");
-    check(W(0x4fb3e0u) == 1u && W(0x4fafbcu) == 0u, "A6: startMatch asks uiMain to leave and load, no legal movies");
+    check(W(0x4fb3e0u) == 0u && W(0x4fb1a8u) == 1u && W(0x4fafbcu) == 0u, "A6: startMatch starts the game's own shutters, which make uiMain leave and load; no legal movies");
     check(W(SHELL + 0x1a360u) == 1u && W(SHELL + 0x19da4u) == 0x20u && W(SHELL + 0x1a368u) == 0u &&
           W(SHELL + 0x1a35cu) == 6u && W(SHELL + 0x1a364u) == 0u, "A6: shell settings for the load");
 
@@ -1334,6 +1315,32 @@ static void testR4A6()
         check(net::placeCar(0, 1.0f, 2.0f, 3.0f, 0.5f), "A8: placeCar queued while held");
         net::onGameUpdate(ram.data(), &upd, nullptr);
         check(W(veh(0) + 0x2104u) == 0u, "A8: placeCar works while held");
+    }
+    {
+        // A computer car that died (its death sequence leaves state 0) comes back as a computer car.
+        R5900Context upd = baseCtx();
+        check(net::setCarOwner(1, net::Owner::MyBot), "respawn: car 1 is a bot");
+        SW(veh(1) + 0x580u, 0u);
+        check(net::placeCar(1, 1.0f, 2.0f, 3.0f, 0.5f), "respawn: placeCar for the bot");
+        net::onGameUpdate(ram.data(), &upd, nullptr);
+        check(W(veh(1) + 0x580u) == 2u, "respawn: the bot is a computer car again");
+        check(net::setCarOwner(1, net::Owner::Other), "respawn: car 1 is the other player's again");
+        SW(veh(1) + 0x580u, 0u);
+        check(net::placeCar(1, 1.0f, 2.0f, 3.0f, 0.5f), "respawn: placeCar for a player");
+        net::onGameUpdate(ram.data(), &upd, nullptr);
+        check(W(veh(1) + 0x580u) == 1u, "respawn: a player's car is in the game again");
+        // Our own camera: a dead driver's goes back only so far, and a new car gets the view he had.
+        const uint32_t cam = GAME + 0x14c0d0u; check(net::setCarOwner(0, net::Owner::Mine), "respawn: car 0 is ours");
+        SW(veh(0) + 0x20bcu, 1u), SW(veh(0) + 0x20c0u, 0u), SW(veh(0) + 0x580u, 1u), SW(cam, 3u);
+        net::onRuleStep(ram.data(), GAME);
+        SB(veh(0) + 0x475u, 1u), SW(cam, 6u), SF(cam + 0x4264u, -500.0f), SF(cam + 0x4268u, 250.0f);
+        net::onRuleStep(ram.data(), GAME);
+        check(near(F(cam + 0x4264u), -48.0f) && near(F(cam + 0x4268u), 24.0f), "respawn: a dead driver's camera stays near");
+        cameraPov = ~0u;
+        check(net::placeCar(0, 1.0f, 2.0f, 3.0f, 0.5f), "respawn: placeCar for our own car");
+        net::onGameUpdate(ram.data(), &upd, nullptr);
+        check(cameraPov == 3u && cameraView == 0u, "respawn: our camera has the view it had before");
+        SB(veh(0) + 0x475u, 0u), SW(cam, 2u);
     }
     check(net::setHold(false), "A8: setHold(false)");
     {
@@ -1715,7 +1722,7 @@ static void testR6()
         net::OverlayText b;
         b.x = 320; b.y = 240; b.size = 1; b.color = 0xAABBCCDD; b.align = 1; b.text = "AB";
         texts.push_back(b);
-        for (int i = 0; i < 70; ++i)
+        for (int i = 0; i < 140; ++i)
         {
             net::OverlayText t;
             t.text = std::string(100, 'a');
@@ -1729,7 +1736,7 @@ static void testR6()
     H16(0x004e0000u + 4u, 853u);
     H16(0x004e0000u + 6u, 224u);
     net::onFrameDraw(ram.data(), &frame, nullptr);
-    check(overlayCount == 1 && overlayCalls.size() == 64, "R6: overlay draws at most 64 texts");
+    check(overlayCount == 1 && overlayCalls.size() == 128, "R6: overlay draws at most 128 texts");
     check(overlayAnchorOn == false, "R6: overlay anchor is turned off after the frame");
     check(lastFontAlpha == 0x80 && B(0x504540u + 32u + 0x1bu) == 0x80,
           "R6: overlay restores the HUD font record and colour tag");
@@ -2008,6 +2015,30 @@ static void testR7()
         check(!gasCanMessageDropped, "R7: gas can message stays offline");
     }
 
+    // Shadow's blast (weapon kind 0x19) leaves Shadow out while it runs, and she is back in the match after it.
+    {
+        uint32_t kinds[2] = {0x120u, 0x40u};
+        begin(2, kinds);
+        setupCar(0, 0x120u, net::Owner::Mine, 0, 0, 0, 0x1000u);
+        setupCar(1, 0x40u, net::Owner::Other, 10, 0, 0, 0x1001u);
+        SW(veh(0) + 0x580u, 1u);
+        const uint32_t w = GAME + 0x190c20u + 0xa0u, first = W(veh(0));
+        SW(w, 1u);
+        SW(w + 0x14u, 0x19u);
+        SW(w + 0x110u, veh(0));
+        static uint32_t during;
+        during = 99u;
+        f_detonate = [](uint8_t *, R5900Context *, Runtime *) { during = W(veh(0) + 0x580u); };
+        R5900Context c = baseCtx();
+        SET_GPR_U32(&c, 4, GAME + 0x190c20u);
+        SET_GPR_U32(&c, 5, w);
+        callHook(0x1b9b68u, c);
+        check(during == 0u, "Shadow stays out of her own blast");
+        check(W(veh(0) + 0x580u) == 1u && W(veh(0)) == first, "Shadow is back in the match after her blast");
+        f_detonate = {};
+        net::endMatch();
+    }
+
     // Minion fireballs from a player-driven Minion start without a target or target point.
     {
         uint32_t kinds[2] = {0x1e0u, 0x40u};
@@ -2169,6 +2200,39 @@ static void testR7()
     }
 }
 
+// The game's InitPlayers left in the middle (an event due): the cars are not all set yet. Ours waits for the next hook.
+static bool initPlayersLeaves = false;
+static void priorInitPlayers(uint8_t *, R5900Context *c, Runtime *)
+{
+    if (initPlayersLeaves)
+        c->leaving = 1;
+}
+static void testLeftInTheMiddle()
+{
+    net::endMatch();
+    std::fill(ram.begin(), ram.end(), 0);
+    net::MatchCar cars[8];
+    cars[0] = net::MatchCar{true, 0x20u, net::Owner::Mine};
+    cars[1] = net::MatchCar{true, 0x40u, net::Owner::MyBot};
+    beginRoles(cars, 0);
+    SW(GAME + 0x1b28c0u, 0u), SW(GAME + 0x1b3dc4u, 0u); // the computer car is not there yet
+    SW(GAME + 0x1ae650u, 6u);
+    initPlayersLeaves = true;
+    R5900Context ip = baseCtx();
+    callHook(0x15eeb0u, ip);
+    initPlayersLeaves = false;
+    SW(veh(1) + 0x580u, 2u), SW(GAME + 0x1b28c0u, veh(1)), SW(GAME + 0x1b3dc4u, 1u); // the game goes on without us
+    R5900Context rv = baseCtx();
+    SET_GPR_U32(&rv, 4, GAME);
+    callHook(0x135580u, rv);
+    check(W(GAME + 0x1ae650u) == 6u, "leaving: the mode is the match's again after the views");
+    check(net::setCarOwner(1, net::Owner::Other) && W(veh(1) + 0x580u) == 1u, "leaving: the computer car is known after all");
+    SW(GAME + 0x1b4028u, 1u);
+    net::onRuleStep(ram.data(), GAME);
+    check(W(GAME + 0x1b4028u) == 0u, "the game never goes back to the shell by itself");
+    net::endMatch();
+}
+
 int main()
 {
 #ifdef _WIN32
@@ -2189,6 +2253,7 @@ int main()
     reg.registerFunction(0x1335c8u, &priorResolveCollisionsFn);
     reg.registerFunction(0x1b45f0u, &priorWeaponHD);
     reg.registerFunction(0x12f258u, [](uint8_t *, R5900Context *, Runtime *) {});
+    reg.registerFunction(0x15eeb0u, &priorInitPlayers);
     reg.registerFunction(0x1ad208u, &priorTakeHit);
     reg.registerFunction(0x1b72f0u, &priorCreate);
     reg.registerFunction(0x1b0560u, &priorSetFire);
@@ -2197,7 +2262,7 @@ int main()
     reg.registerFunction(0x14dae0u, &priorUpdate);
     reg.registerFunction(0x11a488u, &priorAxle);
     reg.registerFunction(0x1b9b68u, &priorDetonate);
-    reg.registerFunction(0x1e67d0u, &priorParticleCreateFx);
+    reg.registerFunction(0x1e6610u, &priorParticleCreateFx);
     reg.registerFunction(0x1e70b0u, &priorParticleKillFx);
     reg.registerFunction(0x1b5678u, &priorSkillHd);
     reg.registerFunction(0x1b77d0u, &priorInitWeapon);
@@ -2222,6 +2287,7 @@ int main()
     testR4C();
     testR6();
     testR7();
+    testLeftInTheMiddle();
     if (generatedDetonate != 1) check(false, "D: generated detonate was called");
     if (failures)
     {
@@ -2293,7 +2359,7 @@ class NetHookTests(unittest.TestCase):
                 "#pragma once\n#include \"tmb_port.h\"\n"
                 + "".join(f"void {name}(uint8_t *, R5900Context *, Runtime *);\n" for name in names),
                 encoding="utf-8")
-            harness_defined = {"DetonateWeapon__7WeaponsP6Weaponf_0x1b9b68",
+            harness_defined = {"SetCameraPOV__6Camerai10_cameraPOV_0x113180", "DetonateWeapon__7WeaponsP6Weaponf_0x1b9b68",
                                "fontSetColor__Fiiii_0x1c4258", "fontSetColorGifTag__Fi_0x1c4118",
                                "fontSetCharSizesInSubPixels__Fiiiii_0x1c4700",
                                "fontSetCursorAtSubPixel__Fiii_0x1c47b8", "fontSpritePrint__FiPc_0x1c47d8"}

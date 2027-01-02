@@ -18,8 +18,11 @@ namespace tw::net
     }
     const std::vector<Choice> &Online::maps()
     {
+        // All of the game's, with the names TMB Online gives them.
         static const std::vector<Choice> all{{"suburb", "SUBURBS"}, {"junkyard", "JUNKYARD"}, {"freeway", "FREEWAY"}, {"prison", "PRISON PASSAGE"}, {"rooftop", "SKYSCRAPERS"}, {"city", "DOWNTOWN"},
-                                             {"loop", "HIGHWAY LOOP"}, {"death1", "SNOWY ROADS"}, {"death2", "DRIVE-IN MOVIE"}, {"stadium", "MINION'S STADIUM"}, {"asylum", "BLACKFIELD ASYLUM"}, {"roofboss", "WARHAWK'S ROOFTOP"}};
+                                             {"loop", "HIGHWAY LOOP"}, {"death1", "ELEVATORS"}, {"death2", "SNOWY ROADS"}, {"death3", "POWER PLANT"}, {"death4", "DOGPOUND"}, {"death5", "SEWERS"},
+                                             {"death6", "DRIVE-IN MOVIE"}, {"rooftop2", "SKYSCRAPERS 2"}, {"stadium", "MINION'S STADIUM"}, {"ship", "PRISON SHIP"}, {"asylum", "BLACKFIELD ASYLUM"},
+                                             {"minicity", "MINICITY"}, {"miniburb", "MINIBURB"}, {"junk2", "JUNKYARD 2"}, {"roofboss", "WARHAWK'S ROOFTOP"}};
         return all;
     }
 
@@ -53,11 +56,12 @@ namespace tw::net
         o.maps = settings_.maps;
         Desk desk;
         Choices c{{{"deathmatch", "DEATHMATCH"}}, maps(), cars()};
+        c.alone = settings_.alone;
         if (lan)
         {
             if (closing_.joinable()) closing_.join(); // it may still have the port
             Lan::Options l;
-            l.door = settings_.lanDoor, l.onlyThisPc = settings_.onlyThisPc, l.alone = c.alone = settings_.alone;
+            l.door = settings_.lanDoor, l.onlyThisPc = settings_.onlyThisPc, l.alone = settings_.alone;
             lan_ = std::make_unique<Lan>(settings_.build, l);
             room_ = Room::of(*lan_, game_, o);
             desk = Desk::of(*lan_, name_);
@@ -67,7 +71,7 @@ namespace tw::net
             ServerAddress a;
             if (settings_.server.empty()) { problem_ = "THERE IS NO SERVER YET"; return; }
             if (!ServerAddress::parse(settings_.server, a)) { problem_ = "THE SERVER'S ADDRESS IS WRONG"; return; }
-            lobby_ = std::make_unique<Lobby>(a, settings_.build);
+            lobby_ = std::make_unique<Lobby>(a, settings_.build, settings_.pass);
             room_ = Room::of(*lobby_, game_, o);
             desk = Desk::of(*lobby_, name_);
         }

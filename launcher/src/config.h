@@ -13,6 +13,8 @@ struct LauncherConfig
     std::string disc;          // the disc image the player picked
     std::string language;      // "en", "fr" ("" = Windows' language)
     std::string playerName;    // the player's name (3 to 16 characters: A-Z a-z 0-9 -, starting with a letter or digit)
+    bool updateCheck = true;   // ask GitHub at start whether our repository has a newer release
+    bool pedestrians = true;   // pedestrians in the player's online and LAN matches (offline stays retail)
     bool motion = true;        // the background's animation
     bool buildPending = false; // a build started and did not finish (resumes)
     bool built = false;        // the last build finished

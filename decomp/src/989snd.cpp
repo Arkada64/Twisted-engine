@@ -477,6 +477,7 @@ TMB_ROUTINE(0x1bba08, "snd_PauseAllSoundsInGroup", calls, none)
         call.leave(t0, 0);
     });
 }
+TMB_PORT_ORIGINAL(0x1bba08);
 TMB_RESUMES(0x1bba08, 0x1bba2cu);
 TMB_WAITS(0x1bba08);
 

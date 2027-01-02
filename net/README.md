@@ -4,11 +4,13 @@ Matches over the internet and in the local network. No PC waits for another one 
 
 | Files | What |
 |---|---|
-| `link` | Signed packets to up to 7 other players: straight to their PCs, through a relay until or unless that works |
+| `link` | Signed packets to up to 7 other players: straight to their PCs. The server only says where they are; when two cannot reach each other a third player passes their packets on |
+| `upnp` | Asks the router to let the others in on our port, and closes it again |
 | `wire`, `session` | A running match: checked messages, events that arrive for sure, the shared clock, the next host |
 | `ghost` | The other players' cars between two of their messages. `Smooth` is in use, `Classic` is TMB Online's own way; one switch |
 | `pickups`, `relics` | The host's rules: who gets a pickup, when it comes back; relics; where a car starts |
 | `lobby`, `https*`, `json` | Matches, joining and the host, with the server |
+| `login` | For the launcher: the log-in with Discord, and the pass it gives to the game. Needs `json address https_win` and nothing else of `net/` |
 | `lan` | The same in the local network, without a server |
 | `maps` | Reads the maps' pickups, starts and relic spots (`online/maps/*.json`) |
 | `match` | The rules of a running match: who decides what, dying and coming back, a new host, bots, score |
@@ -34,16 +36,21 @@ the slow one, who comes in later. Joining a running match always works (`JOIN WH
 **Rule for every change:** whatever comes from the network is checked first (length, range, sender) and only then used. Nothing in here may write to the game's
 memory with a number from a packet.
 
+**Who gets in** (Ark, 1 Jan 2027): with our server only who is logged in with Discord, in the launcher. The launcher keeps the log-in, encrypted for the Windows user; for each start of the game it asks for
+a pass (good for a day) and hands it over as `TMB_PASS` in the game's environment: `Online::Settings::pass`. The name is the one the server gives. LAN needs none of it.
+
 ## Tests
+
+`test_login.py <server> <login_pc> <pc>`: the whole way in with an imitation of Discord (`login_pc.cpp` is the launcher without its window). Linux.
 
 `test_online` goes the whole way with the menu's buttons (like `test_room`, plus `online.cpp pages.cpp hud.cpp`). They need neither the game nor a disc. From the repository's folder:
 
     g++ -std=c++20 -O2 net/tests/test_session.cpp net/session.cpp net/wire.cpp net/ghost.cpp net/pickups.cpp net/relics.cpp -o test_session
-    g++ -std=c++20 -O2 net/tests/test_rules.cpp net/relics.cpp net/pickups.cpp net/pages.cpp net/chat.cpp net/lobby.cpp net/lan.cpp net/link.cpp net/json.cpp net/https_win.cpp net/wire.cpp -lws2_32 -lwinhttp -lbcrypt -lcrypt32 -o test_rules
+    g++ -std=c++20 -O2 net/tests/test_rules.cpp net/relics.cpp net/pickups.cpp net/pages.cpp net/chat.cpp net/lobby.cpp net/address.cpp net/lan.cpp net/link.cpp net/json.cpp net/https_win.cpp net/wire.cpp -lws2_32 -lwinhttp -lbcrypt -lcrypt32 -o test_rules
 
     g++ -std=c++20 -O2 net/tests/test_match.cpp net/match.cpp net/scores.cpp net/maps.cpp net/session.cpp net/wire.cpp net/ghost.cpp net/pickups.cpp net/relics.cpp net/json.cpp -o test_match
-    g++ -std=c++20 -O2 net/tests/test_room.cpp net/room.cpp net/match.cpp net/scores.cpp net/maps.cpp net/chat.cpp net/session.cpp net/wire.cpp net/ghost.cpp net/pickups.cpp net/relics.cpp net/lobby.cpp net/lan.cpp net/link.cpp net/json.cpp net/https_win.cpp -lws2_32 -lwinhttp -lbcrypt -lcrypt32 -o test_room
+    g++ -std=c++20 -O2 net/tests/test_room.cpp net/room.cpp net/match.cpp net/scores.cpp net/maps.cpp net/chat.cpp net/session.cpp net/wire.cpp net/ghost.cpp net/pickups.cpp net/relics.cpp net/lobby.cpp net/address.cpp net/lan.cpp net/link.cpp net/json.cpp net/https_win.cpp -lws2_32 -lwinhttp -lbcrypt -lcrypt32 -o test_room
 
 `test_match <folder with the maps> <number>` also reads the real map files; the number changes what happens by chance.
 On Linux `https_openssl.cpp` with `-lssl -lcrypto -lpthread` instead. `pc.cpp` is a player without a game; `test_lan.py`, `test_lobby.py` and `test_net.py` run several of it
-(the last two need the server and, for `test_net.py`, Linux).
+(the last two need the server and, for `test_net.py`, Linux). `sh net/tests/fuzz.sh 60` is the attack test (clang, Linux): made-up and twisted input for everything that comes from outside.

@@ -40,18 +40,7 @@ namespace tw::net
         return o + "}}";
     }
 
-    bool ServerAddress::parse(const std::string &s, ServerAddress &out)
-    {
-        const size_t hash = s.find('#'), colon = s.rfind(':', hash);
-        if (hash == std::string::npos || colon == std::string::npos || !colon || colon > 253 || hash - colon - 1 > 5) return false;
-        int port = 0;
-        for (size_t i = colon + 1; i < hash; ++i) { if (s[i] < '0' || s[i] > '9') return false; port = port * 10 + (s[i] - '0'); }
-        for (size_t i = 0; i < colon; ++i) if (!std::isalnum(static_cast<unsigned char>(s[i])) && s[i] != '.' && s[i] != '-') return false;
-        out.host = s.substr(0, colon), out.port = static_cast<uint16_t>(port);
-        return port > 0 && port < 65536 && unhex(s.substr(hash + 1), out.certificate);
-    }
-
-    Lobby::Lobby(ServerAddress server, std::string build) : server_(server), build_(std::move(build)), https_(server), worker_([this] { work(); }) {}
+    Lobby::Lobby(ServerAddress server, std::string build, std::string pass) : server_(server), build_(std::move(build)), pass_(std::move(pass)), https_(server), worker_([this] { work(); }) {}
     Lobby::~Lobby()
     {
         { std::lock_guard lock(m_); stop_ = true, jobs_.clear(); if (watcher_) watcher_->cancel(); }
@@ -95,10 +84,10 @@ namespace tw::net
         add([this, name]
         {
             { std::lock_guard lock(m_); if (state_.where != Where::Offline) return; state_.where = Where::Connecting, state_.notice.clear(); }
-            token_.clear();
+            token_ = pass_;
             AnswerJson a;
-            if (!ask("POST", "/v1/hello", "{\"name\":" + Json::quote(name) + "}", a)) { std::lock_guard lock(m_); state_.where = Where::Offline; return; }
-            token_ = a.json["token"].words(200);
+            if (!(pass_.empty() ? ask("POST", "/v1/hello", "{\"name\":" + Json::quote(name) + "}", a) : ask("GET", "/v1/me", "", a))) { std::lock_guard lock(m_); state_.where = Where::Offline; return; }
+            if (pass_.empty()) token_ = a.json["token"].words(200);
             std::lock_guard lock(m_);
             state_.name = a.json["name"].words(24);
             state_.where = token_.empty() || state_.name.empty() ? Where::Offline : Where::Online;
@@ -162,6 +151,7 @@ namespace tw::net
         std::string error = "The server's answer makes no sense.";
         const auto port = static_cast<uint16_t>(ticket["relay_port"].whole(0, 65535, 0));
         if (port) t.relay = Endpoint::find(server_.host, port);
+        t.relays = ticket["relay"].yes();
         Link::Handler h;
         h.receive = [this](int slot, const uint8_t *d, size_t n) { if (receive) receive(slot, d, n); };
         if (!t.match || t.slot < 0 || !unhex(ticket["relay_key"].text, t.relayKey) || !unhex(ticket["match_key"].text, t.matchKey) || !link_.open(t, 0, h, error))
@@ -171,6 +161,7 @@ namespace tw::net
             state_.notice = error;
             return;
         }
+        door_ = std::make_unique<Upnp>(link_.inside().ip, link_.port(), [this](uint32_t ip, uint16_t p) { link_.mapped(ip, p); });
         std::lock_guard lock(m_);
         state_.where = Where::InMatch, state_.match = {}, state_.match.id = t.match, state_.match.slot = t.slot;
         take(ticket["match"]);

@@ -595,8 +595,22 @@ class Build:
             disc.close()
 
     @staticmethod
-    def wanted(rel):
+    def safe_rel(rel):
+        """The disc path with '/' separators, or None when a part of it is bad (empty, '.', '..', a drive colon or a
+        control byte): a crafted disc must not write outside the build folder (SECURITY_REVIEW S1)."""
         rel = rel.replace('\\', '/')
+        if not rel or rel.startswith('/'):
+            return None
+        parts = rel.split('/')
+        if any(part in ('', '.', '..') or ':' in part or any(ord(c) < 0x20 or ord(c) == 0x7f for c in part) for part in parts):
+            return None
+        return rel
+
+    @staticmethod
+    def wanted(rel):
+        rel = Build.safe_rel(rel)
+        if rel is None:
+            return False
         return rel.upper() == ELF_NAME or rel.upper().endswith(PACK_EXTS)
 
     def extract_files(self, src):
@@ -637,8 +651,11 @@ class Build:
                 raise BuildError('not enough free space on %s: %.1f GB free, about %.1f GB needed (the disc\'s files '
                                  'and the build)' % (self.out, free / 2**30, (total + (3 << 30)) / 2**30))
             done, last = 0, -1
+            root = os.path.realpath(self.disc_dir)
             for e in files:
                 dest = os.path.join(self.disc_dir, e.path)
+                if os.path.commonpath([root, os.path.realpath(dest)]) != root:
+                    continue
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 if not (os.path.exists(dest) and os.path.getsize(dest) == e.size):
                     tmp = dest + '.part'

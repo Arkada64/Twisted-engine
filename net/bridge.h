@@ -18,6 +18,7 @@ namespace tw::net
         static bool complete();                      // does the game have all it needs (TMB_NET_HOOKS 2)? If not, start() says no
 
         void tamed(bool on) override;
+        void traffic(bool on) override;
         bool start(const std::array<Car, kCars> &cars, int mine, const std::string &map, const std::string &mode) override;
         void end() override;
         void hold(bool on) override;

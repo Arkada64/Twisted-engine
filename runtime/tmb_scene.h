@@ -23,6 +23,7 @@ namespace tmb::scene
         Lighting lighting{};
         shading::RetainedParameters renderer{};
         std::array<PointLight, 8> points{};
+        std::array<int8_t, 4> chosen{-1, -1, -1, -1}; // selectLights: the places in `points` of the lights it kept (diagnostics)
         unsigned pointCount = 0, pointWrites = 0, ambientMask = 0, selectedFrame = 0;
         uint32_t nearMargin = 0, outside = 0, inside = 0, distance = 0;
 
@@ -49,4 +50,6 @@ namespace tmb::scene
     };
     Scene &get(Runtime *);
     bool instruction(uint8_t *, R5900Context *, Runtime *, uint32_t);
+    // Diagnostics for the log ([tmb:lights] flicker): an object that point lights may reach is drawn now.
+    void noteObjectLights(Runtime *, uint32_t object, uint32_t instance, bool lit);
 }

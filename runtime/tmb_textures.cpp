@@ -246,6 +246,8 @@ namespace tmb::textures
                 s.decoded.clear();
             }
             tmb::original(texmInit__F10_vramAddrs_0x1f8868, rdram, ctx, runtime);
+            if (ctx->leaving) // loads/waits: the summary is skipped for this call; the resumed original finishes
+                return;
             Store &s = store();
             std::lock_guard<std::mutex> lock(s.mutex);
             std::string files;
@@ -288,6 +290,8 @@ namespace tmb::textures
                 s.decoded.clear();
             }
             tmb::original(texmResInit__F10_vramAddrsP6QwData_0x1f88f8, rdram, ctx, runtime);
+            if (ctx->leaving) // loads/waits: the summary is skipped for this call; the resumed original finishes
+                return;
             Store &s = store();
             std::lock_guard<std::mutex> lock(s.mutex);
             std::string files;
@@ -311,6 +315,8 @@ namespace tmb::textures
                 s.decoded.clear();
             }
             tmb::original(texmLoadResTexture__FP6QwData_0x1f89b8, rdram, ctx, runtime);
+            if (ctx->leaving) // loads/waits: the summary is skipped for this call; the resumed original finishes
+                return;
             Store &s = store();
             std::lock_guard<std::mutex> lock(s.mutex);
             std::fprintf(stderr, "[tmb:tex] texmLoadResTexture: %u palettes and resident textures loaded\n", s.resOrdinal);
@@ -456,8 +462,8 @@ namespace tmb::textures
                 if (!s_reported[reportKey])
                 {
                     s_reported[reportKey] = true;
-                    std::fprintf(stderr, "[tmb:tex] TEX0 %#llx (tbp %u psm %#x %ux%u cbp %u): no %s set up there\n",
-                                 static_cast<unsigned long long>(tex0), tbp, psm, width, height, cbp, texels ? "palette" : "texture");
+                    std::fprintf(stderr, "[tmb:tex] TEX0 %#llx (tbp %u psm %#x %ux%u cbp %u, texture number %d): no %s set up there\n",
+                                 static_cast<unsigned long long>(tex0), tbp, psm, width, height, cbp, static_cast<int>(id), texels ? "palette" : "texture");
                 }
                 return nullptr;
             }

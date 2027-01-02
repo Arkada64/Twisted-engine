@@ -9,17 +9,17 @@ This page is for the people who test the Twisted Engine build of Twisted Metal: 
 - Your own disc image of the USA release of Twisted Metal: Black (SCUS-97101): a `.iso`, or a `.bin` with its `.cue`. The European disc does not work. We do not send game files.
 - About 10 GB of free disk space.
 - The tester zip (for example `TMB_Recomp-<version>-bozo.zip`).
-- A Discord account to play online. LAN play does not need one.
+- A Discord account to play online (LAN play does not need one). To join the online test you need the **tester role** on our Discord server, and your account must be at least 30 days old. The launcher says which one is missing.
 
 ## Start
 
-1. Unzip the whole zip in a folder of your choice, for example `D:\Games`. It makes `D:\Games\TMB_Recomp_Bozo`. Keep `TMB Launcher.exe`, `source\` and `kit\` together. Do not put it in `Program Files`: the launcher writes the game next to itself.
+1. Unzip the whole zip in a folder of your choice, for example `D:\Games`. It makes `D:\Games\TMB_Recomp_Bozo`. A folder with spaces in its path works too. Keep `TMB Launcher.exe`, `source\` and `kit\` together. Do not put it in `Program Files`: the launcher writes the game next to itself.
 2. Double-click `TMB Launcher.exe`.
 
 **Windows warns about this program.** The launcher is not signed by a publisher, so Windows Defender SmartScreen can say "Windows protected your PC". Click "More info", then "Run anyway". This is normal for this test build.
 
 3. Click "Select your disc image..." and pick your USA disc image.
-4. Click "Prepare the game". This builds the game on your PC from your own disc. It takes a few minutes and happens only once. You can stop it; it continues later.
+4. Click "Prepare the game". This builds the game on your PC from your own disc. It takes a few minutes and happens only once. It needs no internet: the kit in the zip holds everything it uses. You can stop it; it continues later.
 5. (Online) Log in with Discord (see below).
 6. Click "Play".
 
@@ -38,15 +38,32 @@ The launcher shows an **Online** line under the player name.
 
 **Play** asks for a pass for this run. If the pass does not come in 5 seconds, the game starts without it, so story, split screen and LAN still work. The pass is given to the game process only and is removed from the game's environment at start. It is not written to any log or file.
 
+## The server line
+
+The download holds no server address. You get one line in our Discord. In the launcher open **Settings**, paste it under **Server** and click **Use this line**. Do not pass the line on.
+
+## Updates
+
+The launcher looks for a newer version when it starts. Click **Update** on the Play page: it downloads and installs it, starts itself again and builds the changed parts of the game. Everybody in a match needs the same version.
+
 ## Play online
 
-In the game, open **MULTIPLAYER**, then **ONLINE**. Choose a mode, level, car and start the match. The online server lets nobody in without the Discord log-in. **LAN** works without a log-in.
+In the game, open **MULTIPLAYER**, then **ONLINE**. A new game asks only for a name and a password; the rest (mode, level, car) is in the lobby. The online server lets nobody in without the Discord log-in. **LAN** works without a log-in.
 
 Online matches run between the players' PCs: our server keeps only the list and the log-in. Before you play online:
 
+- Our server is on only at agreed times. "The server does not answer" mostly means that the server is off. Ask in Discord for the next test time.
+- The first test matches are with **TRAFFIC off**.
 - Switch **UPnP** on in your router if it is off. The game then asks the router to open the port it needs.
 - When **Windows Firewall** asks, allow the game in the network it asks for. If you click "Cancel", other players may not reach you.
 - Players of one match can find out each other's IP address, because the game sends its data directly between the PCs. Play only with people you trust.
+
+Known problems:
+
+- Street lights, trees and fires can flicker.
+- Two players who both have strict routers without UPnP may not reach each other when nobody else is in the match.
+
+If our server address changes, you can paste the new line in the launcher's **Settings**, under **Server**. The launcher checks it, keeps it for you as "your own line", and uses it before the line in the zip. **Use the package's line** goes back to the line in the zip. The launcher shows only "from the package" or "your own line", never the address. A line for another server forgets your log-in (`login.bin`), so you log in again.
 
 Linux: ONLINE needs Windows for now (the Discord log-in is Windows only). LAN works.
 

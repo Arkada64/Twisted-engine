@@ -14,7 +14,7 @@ static int bad = 0;
 struct Toy : Game
 {
     std::array<bool, kCars> in{}; std::array<Vec, kCars> at{}; std::array<float, kCars> speed{}; std::array<uint16_t, kCars> kind{}; int starts = 0, ends = 0; bool loading = false, on = false; uint64_t ready = 0;
-    unsigned slow = 300; std::atomic<bool> tame{false}; void tamed(bool b) override { tame = b; }
+    unsigned slow = 300; std::atomic<bool> tame{false}; void tamed(bool b) override { tame = b; } std::atomic<bool> road{true}; void traffic(bool b) override { road = b; }
     bool start(const std::array<Car, kCars> &c, int, const std::string &, const std::string &) override { ++starts, loading = true; for (int i = 0; i < kCars; ++i) { CHECK(Match::isKind(c[i].kind)); in[i] = true, kind[i] = c[i].kind; } return true; }
     void hold(bool) override {}
     void end() override { ++ends, loading = on = false, in.fill(false); }
@@ -92,20 +92,19 @@ int main()
         Pc a("Ann", 300, maps, door), b("Bob", 1500, maps, door);
         a.choose(false); CHECK(soon([&] { return a.page().notice == "THERE IS NO SERVER YET"; })); a.press(Press::Back); CHECK(soon([&] { std::lock_guard l(a.m); return !a.busy; }));
         a.choose(true), b.choose(true); CHECK(soon([&] { return a.has("HOST NEW GAME") && b.has("HOST NEW GAME"); }));
-        CHECK(a.ok("HOST NEW GAME") && a.ok("CREATE GAME")); CHECK(soon([&] { return a.has("START"); })); CHECK(a.ok("GAME SETUP") && a.to("BALANCE")); a.press(Press::Right); CHECK(a.ok("DONE")); CHECK(soon([&] { return a.has("START") && a.page().info[5].second == "TAMED"; }));
+        CHECK(a.ok("HOST NEW GAME") && a.ok("CREATE GAME")); CHECK(soon([&] { return a.has("START"); })); CHECK(a.ok("GAME SETUP") && a.to("BALANCE")); a.press(Press::Right); CHECK(a.to("BOTS")); a.press(Press::Right); CHECK(a.to("TRAFFIC")); a.press(Press::Right); CHECK(a.ok("DONE")); CHECK(soon([&] { return a.has("START") && a.page().info[5].second == "TAMED"; }));
         CHECK(soon([&] { b.press(Press::Refresh); return b.has("Ann's match"); })); CHECK(b.ok("Ann's match")); CHECK(soon([&] { return b.has("READY") && a.page().people.size() == 2; }));
         CHECK(b.to("SELECT CAR")); b.press(Press::Right); CHECK(b.page().rows[1].right == "YELLOW JACKET"); CHECK(a.to("SELECT CAR")); a.press(Press::Left); CHECK(a.page().rows[1].right == "MINION"); a.press(Press::Left); CHECK(a.page().rows[1].right == "MANSLAUGHTER");
-        CHECK(a.page().look == Look::Lobby && a.page().info.size() == 7 && a.page().info[5].second == "TAMED"); CHECK(soon([&] { const auto p = a.page().people; return p.size() == 2 && p[1].cols.size() == 2 && !p[1].cols[1].empty() && p[1].cols[0] == "YELLOW JACKET"; }));
+        CHECK(a.page().look == Look::Lobby && a.page().info.size() == 8 && a.page().info[6].second == "3" && a.page().info[5].second == "TAMED"); CHECK(soon([&] { const auto p = a.page().people; return p.size() == 2 && p[1].cols.size() == 2 && !p[1].cols[1].empty() && p[1].cols[0] == "YELLOW JACKET"; }));
         for (const char c : std::string("hello")) b.give(1, c); CHECK(b.page().say == "hello"); b.press(Press::Ok); CHECK(b.page().say.empty() && !b.game.starts && soon([&] { for (const Spoken &s : a.page().chat) if (s.who == "Bob" && s.text == "hello" && !s.own) return true; return false; }));
         CHECK(a.ok("START")); CHECK(!a.game.starts); CHECK(b.ok("READY")); CHECK(soon([&] { for (const Row &r : a.page().people) if (r.right == "READY") return true; return false; }));
         CHECK(a.ok("START")); CHECK(soon([&] { return a.playing && b.playing; }, 12000)); std::this_thread::sleep_for(std::chrono::milliseconds(1200));
-        CHECK(a.game.tame.load() && b.game.tame.load()); CHECK(a.cars == 3 && b.cars == 3 && a.game.starts == 1 && b.game.starts == 1); CHECK(a.game.kind[0] == 0x1C0 && b.game.kind[0] == 0x1C0 && a.game.kind[1] == 0x40);
+        CHECK(a.game.tame.load() && b.game.tame.load() && !a.game.road && !b.game.road); CHECK(a.cars == 5 && b.cars == 5 && a.game.starts == 1 && b.game.starts == 1); CHECK(a.game.kind[0] == 0x1C0 && b.game.kind[0] == 0x1C0 && a.game.kind[1] == 0x40);
         // Words on the picture, chat and the menu.
-        CHECK(a.says("YOU 0") && a.says("Bob") && a.says("9:5") && a.want() == Hud::Want{}); b.give(1, 't'); CHECK(b.want() == (Hud::Want{false, true}) && b.says("SAY: _")); for (const char c : std::string("hi %s all")) b.give(1, c); CHECK(b.says("SAY: hi %s all_")); b.give(1, 13); CHECK(b.want() == Hud::Want{} && soon([&] { return a.says("Bob: hi %s all"); }));
+        CHECK(a.says("Rnk:") && a.says("D.MATCH") && a.says("  9:5") && a.says(" K:    10") && a.want() == Hud::Want{}); b.give(1, 't'); CHECK(b.want() == (Hud::Want{false, true}) && b.says("SAY: _")); for (const char c : std::string("hi %s all")) b.give(1, c); CHECK(b.says("SAY: hi %s all_")); b.give(1, 13); CHECK(b.want() == Hud::Want{} && soon([&] { return a.says("Bob: hi %s all"); }));
         b.give(8, 0); CHECK(b.want() == (Hud::Want{true, true}) && b.says("LEAVE") && !b.says("END THE MATCH")); b.give(1, 27); CHECK(!b.says("LEAVE"));
-        // The host ends it for all; both are in the lobby again and play once more. Then one leaves by the menu and comes back into the running match.
-        a.give(8, 0); a.give(0, int(Press::Down)); a.give(0, int(Press::Down)); CHECK(a.says("END THE MATCH")); a.give(0, int(Press::Ok)); CHECK(soon([&] { return !a.playing && !b.playing && b.has("READY") && a.has("START"); }));
-        CHECK(b.ok("READY")); CHECK(soon([&] { for (const Row &r : a.page().people) if (r.right == "READY") return true; return false; })); CHECK(a.ok("START")); CHECK(soon([&] { return a.playing && b.playing; }, 12000)); CHECK(a.game.starts == 2 && a.game.ends == 1);
+        // Nobody can end it for the others, the host neither. One leaves by the menu and comes back into the running match.
+        a.give(8, 0); CHECK(a.says("LEAVE") && !a.says("END THE MATCH")); a.give(1, 27); CHECK(!a.says("LEAVE"));
         b.give(8, 0); b.give(0, int(Press::Down)); b.give(0, int(Press::Ok)); CHECK(soon([&] { return !b.playing && b.has("HOST NEW GAME"); })); CHECK(a.playing && soon([&] { return a.says("Bob left"); }));
         CHECK(soon([&] { b.press(Press::Refresh); return b.has("Ann's match"); })); CHECK(b.ok("Ann's match")); CHECK(soon([&] { return b.playing.load(); }, 12000)); std::this_thread::sleep_for(std::chrono::milliseconds(800));
         // The guest's program is closed in the middle of the match: the other one plays on.

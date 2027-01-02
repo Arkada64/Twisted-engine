@@ -3,6 +3,7 @@
 #pragma once
 #include "https.h"
 #include "link.h"
+#include "upnp.h"
 
 #include <condition_variable>
 #include <deque>
@@ -23,7 +24,7 @@ namespace tw::net
         enum class Where { Offline, Connecting, Online, InMatch };
         struct State { Where where = Where::Offline; std::string name, notice; std::vector<Listed> list; Joined match; bool busy = false; };
 
-        Lobby(ServerAddress server, std::string build);
+        Lobby(ServerAddress server, std::string build, std::string pass = ""); // pass: from the launcher's log-in; empty: a server that takes names
         ~Lobby();
         void connect(const std::string &name); // the name the server gives may be another one: State::name
         void refresh();
@@ -54,9 +55,10 @@ namespace tw::net
         void post(const std::string &what, const std::string &body);
 
         const ServerAddress server_;
-        const std::string build_;
+        const std::string build_, pass_;
         Https https_;
         Link link_;
+        std::unique_ptr<Upnp> door_;           // after link_: it goes first
         std::string token_;                    // the worker's
         mutable std::mutex m_;
         std::condition_variable wake_;

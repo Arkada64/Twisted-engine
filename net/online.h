@@ -13,11 +13,12 @@ namespace tw::net
         {
             std::string name;                        // from the launcher; empty: one is made up
             std::string server;                      // ServerAddress::parse; empty: ONLINE says that there is none yet
+            std::string pass;                        // from the launcher (TMB_PASS): who is logged in there. Our server lets nobody in without one
             std::string maps = "online/maps", build = "dev";
             std::function<void(uint16_t now, std::function<void(uint16_t)> picked)> chooseCar{}; // the game's own car select
             std::function<void(const std::string &now, const std::vector<std::string> &open, std::function<void(const std::string &)> picked)> chooseMap{}; // its level select
             uint16_t lanDoor = 7781;
-            bool alone = false;                      // a test with one PC: LAN matches start without a second player
+            bool alone = false;                      // a test with one PC: matches start without a second player (the server never counts them)
             bool onlyThisPc = false;                 // tests
         };
         Online(Settings settings, Game &game, std::function<void(Room *)> attach); // attach: before anything of a room is used; nullptr: no more

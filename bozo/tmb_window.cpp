@@ -8,7 +8,7 @@
 //   tmb [--iso image] [--elf SCUS_971.01] [--card-dir dir] [--name name] [--width w --height h] [--fullscreen] [--no-vsync]
 //       [--render-scale s] [--capture-dir dir] [--capture-frames n,n,...] [--quit-after n] [--pad-script [n=]file]...
 //       [--no-sound] [--audio-latency ms] [--audio-stats] [--wav file] [--hidden] [--capture-scene]
-//       [--save-state file --save-state-at n] [--load-state file [--load-state-at n]]
+//       [--save-state file --save-state-at n] [--load-state file [--load-state-at n]] [--pedestrians 0|1]
 //
 // --hidden: a test run that shows nothing (the window is never shown; --capture-frames reads the game's offscreen
 // picture). --capture-scene: captures read that picture (no overlays) in a shown window too.
@@ -31,6 +31,7 @@
 // queue, latency and underruns every 2 s. --wav (or PS2X_AUDIO_RECORD): what the mixer made, also to a WAV file.
 #include "tmb_state.h"
 #include "tmb_host.h"
+#include "tmb_level_options.h"
 #include "tmb_menu.h"
 #include "tmb_multiplayer.h"
 #include "tmb_net_hooks.h"
@@ -58,6 +59,9 @@
 #include "bozo/host/free_host.h"
 #include "tmb_scene.h"
 
+#include <thread>
+#include <chrono>
+#include <atomic>
 #include <SDL3/SDL.h>
 
 #ifdef _WIN32
@@ -523,6 +527,13 @@ namespace
 
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
+    // Only the system DLLs: no DLL from the exe's folder or the current folder is picked up (SECURITY_REVIEW S7).
+#ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
+#define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800u
+#endif
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+#endif
 #if TMB_HAS_NET
     // The launcher's pass for this run (TMB_PASS): read once here, then out of the environment at once, before the
     // log, the crash handler or anything else could write it down.
@@ -552,7 +563,7 @@ int main(int argc, char **argv)
     opt.realTime = true;
     opt.quiet = true;
     bozo::app::WindowOptions window;
-    window.title = "Twisted Metal: Black (BozoEngine)";
+    window.title = "Twisted Metal: Black";
     bozo::app::AudioOptions audio;
     bool sound = true;
     std::string wavPath;
@@ -563,6 +574,8 @@ int main(int argc, char **argv)
     bool fullscreen = false;
     float renderScale = 0.0f;
     std::string playerName;
+    bool settingsOnly = false; // the settings window without the game (the launcher's CONTROLS AND VIDEO)
+    bool pedestrians = true; // the launcher's Settings switch, for online and LAN matches only (REVIEW_10 1)
     for (int k = 1; k < argc; ++k)
     {
         const std::string a = argv[k];
@@ -575,6 +588,10 @@ int main(int argc, char **argv)
             opt.cardDir = value();
         else if (a == "--name")
             playerName = value();
+        else if (a == "--settings")
+            settingsOnly = true;
+        else if (a == "--pedestrians")
+            pedestrians = value() != "0";
         else if (a == "--pad-script")
         {
             // [n=]file: player n's script (1 when omitted; players 2-4: the multitap's slots)
@@ -635,10 +652,12 @@ int main(int argc, char **argv)
             std::fprintf(stderr, "usage: tmb [--iso image] [--elf path] [--card-dir dir] [--name name] [--width w] [--height h] [--fullscreen] "
                                  "[--no-vsync] [--render-scale s] [--capture-dir dir] [--capture-frames n,n,...] [--quit-after n] [--hidden] [--capture-scene] "
                                  "[--pad-script [n=]file]... [--print] [--no-sound] [--audio-latency ms] [--audio-stats] [--wav file] "
-                                 "[--save-state file --save-state-at n] [--load-state file [--load-state-at n]]\n");
+                                 "[--save-state file --save-state-at n] [--load-state file [--load-state-at n]] [--pedestrians 0|1]\n");
             return 2;
         }
     }
+    // The player's own pedestrian wish (also for the next match after an online or LAN match ends).
+    tmb::level::setPlayerPedestrians(pedestrians);
     // The window as the player set it (video.ini in the user folder, the fork's file; PS2X_WINDOW_SIZE / _MODE,
     // PS2X_RENDER_SCALE over it), then the command line over both.
     bozo::app::video::loadAtStartup(window.width, window.height);
@@ -652,6 +671,29 @@ int main(int argc, char **argv)
             v.renderScale = renderScale;
     }
     window.videoSettings = true;
+    // The settings have a window of their own, from the launcher; in the game F2 opens nothing (PC SETTINGS in its Options
+    // has the video settings too).
+    bozo::app::setSettingsUse(settingsOnly ? bozo::app::SettingsUse::Only : bozo::app::SettingsUse::Never);
+    if (settingsOnly)
+    {
+        bozo::app::video::offerWidescreen(true);
+        bozo::app::video::offerWidescreenUltrawide(true);
+        bozo::app::video::offerHudShapes(true);
+        window.title = "Twisted Engine: controls and video";
+        bozo::app::DevicePad pads;
+        std::atomic<bool> over{false};
+        bozo::app::Game none;
+        none.run = [&]
+        {
+            while (!over.load())
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            return 0;
+        };
+        none.stop = [&] { over = true; };
+        none.framesEnded = [] { return uint64_t{0}; };
+        none.memoryCards = bozo::app::userDirectory().string();
+        return bozo::app::runWindow(window, none, &pads);
+    }
     std::error_code ec;
     // Without --elf: the staged game folder's ELF beside tmb.exe (tools/tmb_build.py; a player's build compiles no path
     // in, cmake/bozo.cmake TMB_SAME_BUILD), else the identity's game data folders.
@@ -735,7 +777,8 @@ int main(int argc, char **argv)
     // comes later. Save states and the deterministic run stay as they are.
     // The user folder and input.ini paths are not logged: they hold the Windows account name. The log header
     // (BozoEngine's) shows the data folder as %APPDATA%\\TwistedEngine.
-    std::fprintf(stderr, "tmb: memory cards in %s, pads from %s\n", opt.cardDir.empty() ? "the user folder" : opt.cardDir.c_str(),
+    const std::string cardFolder = opt.cardDir.empty() ? std::string("the user folder") : bozo::app::displayPath(opt.cardDir);
+    std::fprintf(stderr, "tmb: memory cards in %s, pads from %s\n", cardFolder.c_str(),
                  scripted ? "the scripts" : "the PC's devices (input.ini)");
     std::fprintf(stderr, "tmb: %s, %zu overrides, ELF %s, disc %s\n", port->title, registry.functions().size(),
                  bozo::app::displayPath(opt.elf).c_str(), bozo::app::displayPath(opt.iso).c_str());
@@ -856,8 +899,15 @@ int main(int argc, char **argv)
     tw::net::Online::Settings netSettings;
     netSettings.name = playerName;
     netSettings.pass = launcherPass;
+    // TMB_SERVER is read once and then removed from the game's environment, like TMB_PASS (SECURITY_REVIEW S6).
     if (const char *server = std::getenv("TMB_SERVER"))
         netSettings.server = server;
+#ifdef _WIN32
+    SetEnvironmentVariableW(L"TMB_SERVER", nullptr);
+    _putenv_s("TMB_SERVER", "");
+#else
+    unsetenv("TMB_SERVER");
+#endif
     if (const char *alone = std::getenv("TMB_ONLINE_ALONE"))
         netSettings.alone = std::string(alone) == "1";
     netSettings.maps = std::filesystem::absolute(std::filesystem::path(opt.elf).parent_path() / "online" / "maps").string();

@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <bit>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -33,6 +34,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "tmb_map_json.h"
 
 namespace tmb::maps
 {
@@ -86,207 +88,8 @@ namespace tmb::maps
             return value;
         }
 
-        // A small JSON parser: enough for the map files (objects, arrays, numbers, strings, booleans, null).
-        struct Json
-        {
-            enum class Type { Null, Bool, Num, Str, Arr, Obj };
-            Type type = Type::Null;
-            bool boolean = false;
-            double num = 0.0;
-            std::string str;
-            std::vector<Json> arr;
-            std::map<std::string, Json> obj;
-
-            const Json *get(const char *key) const
-            {
-                if (type != Type::Obj)
-                    return nullptr;
-                const auto it = obj.find(key);
-                return it == obj.end() ? nullptr : &it->second;
-            }
-            double number(double fallback = 0.0) const { return type == Type::Num ? num : fallback; }
-            int integer(int fallback = 0) const { return type == Type::Num ? static_cast<int>(num) : fallback; }
-        };
-
-        struct Parser
-        {
-            const std::string &text;
-            size_t at = 0;
-            explicit Parser(const std::string &s) : text(s) {}
-            void space()
-            {
-                while (at < text.size() && std::isspace(static_cast<unsigned char>(text[at])))
-                    ++at;
-            }
-            bool literal(const char *word)
-            {
-                const size_t n = std::strlen(word);
-                if (text.compare(at, n, word) != 0)
-                    return false;
-                at += n;
-                return true;
-            }
-            bool parse(Json &out)
-            {
-                space();
-                if (at >= text.size())
-                    return false;
-                const char c = text[at];
-                if (c == '{')
-                    return parseObject(out);
-                if (c == '[')
-                    return parseArray(out);
-                if (c == '"')
-                {
-                    out.type = Json::Type::Str;
-                    return parseString(out.str);
-                }
-                if (c == 't' && literal("true"))
-                {
-                    out.type = Json::Type::Bool;
-                    out.boolean = true;
-                    return true;
-                }
-                if (c == 'f' && literal("false"))
-                {
-                    out.type = Json::Type::Bool;
-                    out.boolean = false;
-                    return true;
-                }
-                if (c == 'n' && literal("null"))
-                {
-                    out.type = Json::Type::Null;
-                    return true;
-                }
-                return parseNumber(out);
-            }
-            bool parseString(std::string &out)
-            {
-                if (text[at] != '"')
-                    return false;
-                ++at;
-                out.clear();
-                while (at < text.size())
-                {
-                    char c = text[at++];
-                    if (c == '"')
-                        return true;
-                    if (c == '\\' && at < text.size())
-                    {
-                        char e = text[at++];
-                        if (e == 'n') out += '\n';
-                        else if (e == 't') out += '\t';
-                        else if (e == 'r') out += '\r';
-                        else if (e == 'u' && at + 4 <= text.size()) { out += '?'; at += 4; }
-                        else out += e;
-                    }
-                    else
-                        out += c;
-                }
-                return false;
-            }
-            bool parseNumber(Json &out)
-            {
-                const size_t start = at;
-                if (at < text.size() && (text[at] == '-' || text[at] == '+'))
-                    ++at;
-                bool digits = false;
-                while (at < text.size() && (std::isdigit(static_cast<unsigned char>(text[at])) || text[at] == '.' ||
-                                            text[at] == 'e' || text[at] == 'E' || text[at] == '+' || text[at] == '-'))
-                {
-                    if (std::isdigit(static_cast<unsigned char>(text[at])))
-                        digits = true;
-                    ++at;
-                }
-                if (!digits)
-                    return false;
-                out.type = Json::Type::Num;
-                out.num = std::strtod(text.c_str() + start, nullptr);
-                return true;
-            }
-            bool parseArray(Json &out)
-            {
-                out.type = Json::Type::Arr;
-                ++at;
-                space();
-                if (at < text.size() && text[at] == ']')
-                {
-                    ++at;
-                    return true;
-                }
-                while (at < text.size())
-                {
-                    Json item;
-                    if (!parse(item))
-                        return false;
-                    out.arr.push_back(std::move(item));
-                    space();
-                    if (at < text.size() && text[at] == ',')
-                    {
-                        ++at;
-                        continue;
-                    }
-                    if (at < text.size() && text[at] == ']')
-                    {
-                        ++at;
-                        return true;
-                    }
-                    return false;
-                }
-                return false;
-            }
-            bool parseObject(Json &out)
-            {
-                out.type = Json::Type::Obj;
-                ++at;
-                space();
-                if (at < text.size() && text[at] == '}')
-                {
-                    ++at;
-                    return true;
-                }
-                while (at < text.size())
-                {
-                    space();
-                    std::string key;
-                    if (!parseString(key))
-                        return false;
-                    space();
-                    if (at >= text.size() || text[at] != ':')
-                        return false;
-                    ++at;
-                    Json value;
-                    if (!parse(value))
-                        return false;
-                    out.obj[std::move(key)] = std::move(value);
-                    space();
-                    if (at < text.size() && text[at] == ',')
-                    {
-                        ++at;
-                        continue;
-                    }
-                    if (at < text.size() && text[at] == '}')
-                    {
-                        ++at;
-                        return true;
-                    }
-                    return false;
-                }
-                return false;
-            }
-        };
-
-        bool readJson(const std::filesystem::path &path, Json &out)
-        {
-            std::ifstream file(path, std::ios::binary);
-            if (!file)
-                return false;
-            std::ostringstream buffer;
-            buffer << file.rdbuf();
-            const std::string text = buffer.str();
-            Parser parser(text);
-            return parser.parse(out);
-        }
+        using json::Json;
+        using json::readJson;
 
         std::vector<std::filesystem::path> mapFolders()
         {

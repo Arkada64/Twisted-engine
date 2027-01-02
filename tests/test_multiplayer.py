@@ -215,6 +215,12 @@ void fontSpritePrintCentered__FiPc_0x1c4568(uint8_t *r, R5900Context *c, Runtime
 // The plain shapes (tmb_2d.cpp).
 struct Shape { float xy[6]; uint32_t rgba; };
 static std::vector<Shape> shapes;
+static float pictureWidth = 640.0f; // 853.3: a 16:9 window
+static std::string wideName;
+namespace tmb::widescreen
+{
+    float menuWidth() { return pictureWidth; }
+}
 namespace tmb::twod
 {
     void menuTriangles(const float *xy, const uint32_t *rgba, uint32_t corners)
@@ -307,7 +313,7 @@ static void testPart2()
 
     callMP(); // ONLINE selected, top page
     check(!tmb::multiplayer::onlinePageOpen(), "part 2: the MULTIPLAYER top page keeps the pause setting");
-    check(hasDraw("MULTIPLAYER") && hasDraw("ONLINE") && hasDraw("NOT READY YET"),
+    check(hasDraw("SPLIT SCREEN") && hasDraw("ONLINE") && hasDraw("NOT READY YET"),
           "part 2: top page draws title, ONLINE and NOT READY YET when no pages are set");
 
     fakeInput = F_Down;
@@ -395,7 +401,7 @@ static void testPart3OpenAndBack()
     check(pageCalls == 1, "part 3: page is called on the frame the page opens");
     check(tmb::multiplayer::pageInputOpen(), "part 3: page input opens with the page");
     check(hasDraw("ONLINE") && hasDraw("HELP"), "part 3: external page title and help are drawn");
-    check(!hasDraw("MULTIPLAYER"), "part 3: top page is not drawn while the external page is open");
+    check(!hasDraw("SPLIT SCREEN"), "part 3: top page is not drawn while the external page is open");
     check(tmb::multiplayer::onlinePageOpen(), "part 3: an open external page is online");
 
     // uiGetInput's flags (a key bound to a menu button) do not press the page while it is open; the flags are cleared.
@@ -414,7 +420,7 @@ static void testPart3OpenAndBack()
     check(pressCalls == 0 && typeCalls == 0, "part 3: input on the page-false frame is dropped");
     check(!tmb::multiplayer::pageInputOpen(), "part 3: page input closes when page() returns false");
     check(closedCalls == 0, "part 3: page false does not call closed");
-    check(hasDraw("MULTIPLAYER") && hasDraw("ONLINE") && !hasDraw("NOT READY YET"),
+    check(hasDraw("SPLIT SCREEN") && hasDraw("ONLINE") && !hasDraw("NOT READY YET"),
           "part 3: page false draws the ONLINE top page, not NOT READY YET");
     check(!tmb::multiplayer::onlinePageOpen(), "part 3: back on the top page keeps the pause setting");
     tmb::multiplayer::pageButton(Button::Ok);
@@ -603,7 +609,7 @@ static void testPart3ExitUiAndReturn()
     draws.clear();
     callMP();
     check(tmb::multiplayer::pageInputOpen(), "part 3: page input opens again on return from the match");
-    check(hasDraw("LOBBY") && !hasDraw("MULTIPLAYER") && !hasDraw("NOT READY YET"),
+    check(hasDraw("LOBBY") && !hasDraw("SPLIT SCREEN") && !hasDraw("NOT READY YET"),
           "part 3: after endMatch the same page is drawn, not ONLINE / LAN / SPLIT SCREEN");
     check(pageCalls == beforeExit + 2, "part 3: the same page callback runs after endMatch");
     check(closedCalls == 0, "part 3: returning to the page does not call closed");
@@ -612,7 +618,7 @@ static void testPart3ExitUiAndReturn()
     draws.clear();
     callMP();
     check(!tmb::multiplayer::pageInputOpen(), "part 3: input closes when page ends after return");
-    check(hasDraw("MULTIPLAYER") && hasDraw("ONLINE"), "part 3: page false after return draws the top page");
+    check(hasDraw("SPLIT SCREEN") && hasDraw("ONLINE"), "part 3: page false after return draws the top page");
 
     // open itself may set exitUi (a match started on connect): no page frame or draw afterwards that round.
     resetAll();
@@ -887,8 +893,14 @@ static void testBorrowedScreens()
           W(high + 0x235cu) == 4u && W(high + 0x2360u) == 2u, "borrowed: the car select opens on the present car");
     check(!tmb::multiplayer::pageInputOpen() && tmb::multiplayer::onlinePageOpen(), "borrowed: the game reads the pad, still online");
     int before = pageCalls;
+    shapes.clear();
     for (int i = 0; i < 5; ++i)
         frameOf(2u);
+    check(!shapes.empty(), "borrowed: our page stands over the painted board until the next film runs");
+    shapes.clear();
+    SW(0x4fb1bcu, 1u), SW(0x4fb7a4u, 1u);
+    frameOf(2u), --pageCalls;
+    check(shapes.empty(), "borrowed: the film of the car select is seen");
     check(pageCalls == before + 5, "borrowed: the page is asked while the screens change");
     changeScreen();
     check(closedCalls == 0 && W(kScreen) == 3u, "borrowed: leaving for the cars does not close the page");
@@ -960,7 +972,7 @@ static void testBorrowedScreens()
     changeScreen();
     draws.clear();
     frameOf(2u);
-    check(hasDraw("MULTIPLAYER") && locksAsBefore(), "borrowed: back to the top page");
+    check(hasDraw("SPLIT SCREEN") && locksAsBefore(), "borrowed: back to the top page");
     // Split screen or any other way to these screens: the game's own.
     SW(kNextScreen, 3u);
     callSetScreen();
@@ -987,7 +999,7 @@ static void testLayouts()
         draws.clear();
         shapes.clear();
         if (path)
-            dump = std::fopen((std::string(path) + "/" + name + ".txt").c_str(), "w");
+            dump = std::fopen((std::string(path) + "/" + wideName + name + ".txt").c_str(), "w");
         fakeInput = F_Cross;
         callMP();
         if (dump)
@@ -995,18 +1007,19 @@ static void testLayouts()
         for (const Drawn &d : draws) // nothing leaves the picture
         {
             const int w = static_cast<int>(d.text.size()) * (d.width + d.spacingX), x = d.centered ? d.x - w / 2 : d.x;
-            if (x < 0 || x + w > 640 * 16 || d.y < 0 || d.y + d.width > 448 * 16)
+            const int side = static_cast<int>((pictureWidth - 640.0f) * 8.0f);
+            if (x < -side || x + w > 640 * 16 + side || d.y < 0 || d.y + d.width > 448 * 16)
                 check(false, ("layout: outside the picture: " + d.text).c_str());
         }
         for (const Shape &s : shapes)
             for (int i = 0; i < 6; ++i)
-                check(s.xy[i] >= (i % 2 ? 0.0f : -400.0f) && s.xy[i] <= (i % 2 ? 448.0f : 1040.0f), "layout: a shape outside the picture");
+                check(s.xy[i] >= (i % 2 ? 0.0f : 240.0f - pictureWidth / 2.0f) - 0.1f && s.xy[i] <= (i % 2 ? 448.0f : 400.0f + pictureWidth / 2.0f) + 0.1f, "layout: a shape outside the picture");
         check(!shapes.empty(), "layout: the plate is drawn");
     };
     if (path)
     {
         resetAll();
-        dump = std::fopen((std::string(path) + "/top.txt").c_str(), "w");
+        dump = std::fopen((std::string(path) + "/" + wideName + "top.txt").c_str(), "w");
         callMP();
         std::fclose(dump), dump = nullptr;
     }
@@ -1023,7 +1036,7 @@ static void testLayouts()
     p.hints = {{"X", "choose level"}, {"T", "back"}};
     p.rows = {{"MODE", "DEATHMATCH", false, true, true}, {"LEVEL", "BLACKFIELD ASYLUM", true, true, true}, {"SCORING", "DOG EAT DOG", false, true, true},
               {"KILL LIMIT", "NONE", false, true, true}, {"SCORE LIMIT", "1000", false, true, true}, {"TIME LIMIT", "10 MINUTES", false, true, true},
-              {"PLAYERS", "8", false, true, true}, {"JOIN MID MATCH", "YES", false, true, true}, {"BALANCE", "TMB ONLINE", false, true, true}, {"DONE", "", false}};
+              {"PLAYERS", "8", false, true, true}, {"BOTS", "2", false, true, true}, {"TRAFFIC", "ON", false, true, true}, {"JOIN MID MATCH", "YES", false, true, true}, {"BALANCE", "TMB ONLINE", false, true, true}, {"DONE", "", false}};
     show("setup");
     check(hasDraw("< BLACKFIELD ASYLUM >") && hasDraw("JOIN MID MATCH:") && hasDraw("DEATHMATCH") && hasDraw("DONE"), "layout: the setup");
     p = {}, p.look = Look::Setup, p.title = "CREATE GAME", p.help = "TYPE ON THE KEYBOARD", p.hints = {{"X", "create"}, {"T", "back"}};
@@ -1067,6 +1080,9 @@ int main()
     testPart3StrangeCharacters();
     testBorrowedScreens();
     testLayouts();
+    pictureWidth = 853.333f, wideName = "wide_";
+    testLayouts();
+    pictureWidth = 640.0f, wideName = "";
     if (failures)
     {
         std::fprintf(stderr, "%d multiplayer checks failed\n", failures);

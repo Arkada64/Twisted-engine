@@ -62,8 +62,13 @@ static const char *kCredit = "Built on TMB_Recomp and BozoEngine by The Bozos (M
 #endif
 static const char *kVersion = TMB_VERSION;
 static const char *kCommit = TMB_COMMIT;
-// No update check: our launcher never asks The Bozos' GitHub for releases or downloads them. Our own signed updates
-// come later.
+// The update check: the latest release of our own repository on GitHub (drafts and pre-releases are never "latest").
+// Nothing contacts The Bozos' releases. A release's files are <prefix><tag>/TMB_Recomp-<version>-bozo.zip and its
+// .sha256, the address made here from the tag, never one read from the answer.
+static const char *kLatestReleaseApi = "https://api.github.com/repos/Arkada64/Twisted-engine/releases/latest";
+static const char *kReleasePagePrefix = "https://github.com/Arkada64/Twisted-engine/releases/tag/";
+static const char *kReleaseDownloadPrefix = "https://github.com/Arkada64/Twisted-engine/releases/download/";
+static std::string releaseZipName(const std::string &version) { return "TMB_Recomp-" + version + "-bozo.zip"; }
 #ifdef _WIN32
 static const wchar_t *kGameExeName = L"tmb.exe";
 #else
@@ -74,6 +79,68 @@ static const wchar_t *kGameExeName = L"tmb";
 
 static bool g_fr = false;
 static const char *L(const char *en, const char *fr) { return g_fr ? fr : en; }
+
+// The disc check's headline (REVIEW_10 1): "not a PS2 disc image" only when tmb_build's check says the file is no
+// ISO9660 disc image. Any other failure (the check itself failed, or anything unexpected) is "could not be checked",
+// with the script's own words under it.
+static std::string discErrorTitle(const std::string &scriptError)
+{
+    if (scriptError.find("not an ISO9660 disc image") != std::string::npos)
+        return L("This file is not a PS2 disc image.", "Ce fichier n'est pas une image disque PS2.");
+    return L("The disc could not be checked.", "Le disque n'a pas pu être vérifié.");
+}
+
+#ifdef TMB_LOGIN
+// The first non-empty line of a server file (online\server.txt beside the game or server.txt in the user folder),
+// trimmed and checked with ServerAddress::parse. False: no file, an empty file or a bad line. Never shown or logged.
+static bool readServerLine(const std::string &file, std::string &line)
+{
+    std::ifstream in(plat::path(file));
+    std::string text;
+    while (std::getline(in, text))
+    {
+        if (!text.empty() && text.back() == '\r')
+            text.pop_back();
+        const size_t a = text.find_first_not_of(" \t");
+        if (a == std::string::npos)
+            continue;
+        text = text.substr(a, text.find_last_not_of(" \t") - a + 1);
+        tw::net::ServerAddress addr;
+        if (!tw::net::ServerAddress::parse(text, addr))
+            return false;
+        line = text;
+        return true;
+    }
+    return false;
+}
+
+// Writes the player's own server line (user folder\server.txt): beside it, then renamed over it.
+static bool writeServerLine(const std::string &file, const std::string &line)
+{
+    const std::string tmp = file + ".tmp";
+    {
+        std::ofstream out(plat::path(tmp), std::ios::binary | std::ios::trunc);
+        if (!out)
+            return false;
+        out << line << "\n";
+        if (!out.good())
+        {
+            out.close();
+            std::error_code ec;
+            fs::remove(plat::path(tmp), ec);
+            return false;
+        }
+    }
+    std::error_code ec;
+    fs::rename(plat::path(tmp), plat::path(file), ec);
+    if (ec) // an existing server.txt on Windows is replaced, not overwritten by rename
+    {
+        fs::remove(plat::path(file), ec);
+        fs::rename(plat::path(tmp), plat::path(file), ec);
+    }
+    return !ec;
+}
+#endif
 
 static const char *stepTitle(const std::string &id)
 {
@@ -117,6 +184,131 @@ static bool exists(const std::string &path)
     std::error_code ec;
     return fs::exists(plat::path(path), ec);
 }
+
+// ---- versions and the update check ----
+
+// "v1.2.3-rc.1" -> {1, 2, 3} and "rc.1"; false when it does not start with three numbers.
+static bool parseVersion(std::string v, int (&num)[3], std::string &pre)
+{
+    if (!v.empty() && (v[0] == 'v' || v[0] == 'V'))
+        v.erase(0, 1);
+    const size_t plus = v.find('+'); // build metadata: ignored
+    if (plus != std::string::npos)
+        v.resize(plus);
+    const size_t dash = v.find('-');
+    pre = dash == std::string::npos ? "" : v.substr(dash + 1);
+    const std::string core = v.substr(0, dash);
+    return std::sscanf(core.c_str(), "%d.%d.%d", &num[0], &num[1], &num[2]) == 3;
+}
+
+// True when `remote` is a newer version than `local` (semantic versioning: 1.0.0-rc < 1.0.0).
+static bool newerVersion(const std::string &remote, const std::string &local)
+{
+    int r[3], l[3];
+    std::string rp, lp;
+    if (!parseVersion(remote, r, rp))
+        return false;
+    if (!parseVersion(local, l, lp))
+        return true; // a "dev" launcher: anything released is newer
+    for (int i = 0; i < 3; ++i)
+        if (r[i] != l[i])
+            return r[i] > l[i];
+    if (rp.empty() != lp.empty())
+        return rp.empty();
+    return rp > lp;
+}
+
+// The value of "key": "..." in a JSON text (the first one; GitHub's release object has tag_name at the top level).
+static std::string jsonString(const std::string &json, const char *key)
+{
+    const std::string needle = std::string("\"") + key + "\"";
+    size_t at = json.find(needle);
+    if (at == std::string::npos)
+        return {};
+    at = json.find(':', at + needle.size());
+    if (at == std::string::npos)
+        return {};
+    at = json.find_first_not_of(" \t\r\n", at + 1);
+    if (at == std::string::npos || json[at] != '"')
+        return {};
+    const size_t end = json.find('"', at + 1);
+    return end == std::string::npos ? std::string() : json.substr(at + 1, end - at - 1);
+}
+
+// Runs in a thread; the UI polls the result. Offline, a proxy refusing, GitHub's rate limit, no release yet (404):
+// all "could not tell", said only when the player pressed the button.
+struct UpdateCheck
+{
+    enum class State
+    {
+        Idle,
+        Running,
+        Latest,    // this is the newest release
+        Available, // a newer one: version, page
+        Failed     // could not tell
+    };
+    std::mutex mutex;
+    State state = State::Idle;
+    std::string version, page, error, tag;
+    bool manual = false; // the button: say the outcome, even "you have the latest"
+    std::thread worker;
+
+    void start(const std::string &url, bool byHand)
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (state == State::Running)
+                return;
+            state = State::Running;
+            manual = byHand;
+        }
+        if (worker.joinable())
+            worker.join();
+        worker = std::thread([this, url]
+                             {
+            std::string body, err;
+            long status = 0;
+            const bool ok = plat::httpGet(url, std::string("TMB-Launcher/") + kVersion, body, status, err);
+            const std::string tag = ok && status == 200 ? jsonString(body, "tag_name") : std::string();
+            // Only a plain tag goes into the page's address (the link is ours, never one read from the response).
+            const bool plain = !tag.empty() && tag.size() < 64 &&
+                               tag.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-+") == std::string::npos;
+            std::lock_guard<std::mutex> lock(mutex);
+            if (!plain)
+            {
+                state = State::Failed;
+                error = !ok ? err : status == 404 ? "no release published yet" : "HTTP " + std::to_string(status);
+                return;
+            }
+            version = tag[0] == 'v' || tag[0] == 'V' ? tag.substr(1) : tag;
+            this->tag = tag;
+            page = kReleasePagePrefix + tag;
+            state = newerVersion(tag, kVersion) ? State::Available : State::Latest; });
+    }
+
+    State get(std::string *v = nullptr, std::string *p = nullptr, std::string *e = nullptr, bool *byHand = nullptr,
+              std::string *t = nullptr)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (t)
+            *t = tag;
+        if (v)
+            *v = version;
+        if (p)
+            *p = page;
+        if (e)
+            *e = error;
+        if (byHand)
+            *byHand = manual;
+        return state;
+    }
+
+    ~UpdateCheck()
+    {
+        if (worker.joinable())
+            worker.detach(); // a check still waiting on the network does not hold the launcher's exit
+    }
+};
 
 // name = value lines (source\release.ini from tools/make_release.py, game\built_from.ini from tmb_build).
 static std::string iniValue(const std::string &file, const char *name)
@@ -238,7 +430,11 @@ struct App
     // beside the game holds a good server line.
 #ifdef TMB_LOGIN
     std::unique_ptr<tw::net::Login> login;
-    std::string loginServer; // the online\server.txt line, also handed to the game as TMB_SERVER
+    std::string loginServer; // the server line in use (the user's own or the package's), also handed to the game as TMB_SERVER
+    tw::net::ServerAddress loginAddress{}; // its parsed form: certificate is the fingerprint
+    bool loginAddressValid = false, loginOwn = false, loginPackage = false;
+    char serverEdit[600] = ""; // the Settings field; cleared after use, masked while typing (never in screenshots)
+    std::string serverNotice;   // saved / error words, never the address
     bool loginFake = false;  // selftest: show a made-up state
     tw::net::Login::State loginFakeState;
     tw::net::Login::State loginState() const { return loginFake ? loginFakeState : login ? login->state() : tw::net::Login::State{}; }
@@ -259,6 +455,7 @@ struct App
     plat::Process checker;
     bool checking = false;
     std::string checkingPath, discError, discErrorDetail;
+    std::string discLog; // <user>\logs\disc-check.log, written when the check fails (the way to the log)
 
     // The build.
     plat::Process builder;
@@ -279,6 +476,33 @@ struct App
 
     // The code the game was built from (a newer source tree over the release: Rebuild is offered).
 
+    // The update check, and the code the game was built from (an update unzipped over the release: Rebuild).
+    UpdateCheck updates;
+    std::string updateUrl = kLatestReleaseApi;
+
+    // Installing an update (the Update button): the release's zip and .sha256 downloaded into the update folder (a
+    // thread), then source/tools/apply_update.py (the kit's Python) checks and installs them, and the launcher starts
+    // its new self.
+    enum class UpdateStep
+    {
+        Idle,
+        Downloading,
+        Installing,
+        Restarting,
+        Failed
+    };
+    UpdateStep updateStep = UpdateStep::Idle;
+    std::string updateVersion, updateError, updatePhase; // updatePhase: apply_update's step (verify, extract...)
+    std::string downloadPrefix = kReleaseDownloadPrefix;
+    std::vector<std::string> restartArgs; // this launcher's arguments, given to the new one
+    std::atomic<uint64_t> updateDone{0}, updateTotal{0};
+    std::atomic<bool> updateCancel{false}, downloadFinished{false};
+    std::mutex downloadMutex;
+    bool downloadOk = false;
+    std::string downloadError;
+    std::thread downloader;
+    plat::Process installer;
+
     // -- enhanced textures: an AI-upscaled texture pack made on this PC from the player's own disc
     // (tools/tmb_texture_enhance.py: the staged headless game dumps the textures, tmb-texture-pack upscales them with the
     // kit's Real-ESRGAN into <user>\texture_pack). Nothing is downloaded or shipped.
@@ -288,6 +512,12 @@ struct App
     unsigned long long enhanceDone = 0, enhanceTotal = 0;
     int packFiles = -1; // texture_pack's replacements (-1: not counted yet)
 
+    ~App()
+    {
+        updateCancel = true;
+        if (downloader.joinable())
+            downloader.join();
+    }
     std::string sourceCommit, sourceVersion, builtCommit;
     bool runCounted = false; // this build run's time is already in cfg.pendingSeconds
     // "What's new": CHANGELOG.md's section for the installed version (the release's top folder, else source\).
@@ -349,36 +579,47 @@ struct App
         }
         phase = !missingPart.empty() ? Phase::Incomplete : cfg.disc.empty() ? Phase::Welcome : Phase::Ready;
         readStamps();
+        cleanUpdateLeftovers();
         startLogin();
     }
 
 #ifdef TMB_LOGIN
-    // Reads online\server.txt beside the game and starts the one Login (net/login.h) the launcher keeps for its life.
-    // No file or a bad line: no log-in is shown ("There is no server yet"). The kept secret is login.bin in the user
-    // folder, encrypted for this Windows user; unreadable (another user, damage): as if there were none.
+    // Reads the server line (REVIEW_10 1): the player's own server.txt in the user folder before the package's
+    // online\server.txt beside the game. No file or a bad package line: no log-in ("There is no server yet"); a bad or
+    // missing own line is ignored (the package's is used). Starts the one Login (net/login.h) the launcher keeps for its
+    // life. The line and the address are never shown or logged. The kept secret is login.bin in the user folder,
+    // encrypted for this Windows user; unreadable (another user, damage): as if there were none.
     void startLogin()
     {
+        login.reset();
         loginServer.clear();
-        std::ifstream in(plat::path(p.game) / L"online" / L"server.txt");
-        std::string line;
-        while (std::getline(in, line))
+        loginOwn = loginPackage = loginAddressValid = false;
+        const std::string ownFile = plat::str(plat::path(p.user) / L"server.txt");
+        const std::string pkgFile = plat::str(plat::path(p.game) / L"online" / L"server.txt");
+        std::string own, pkg;
+        const bool ownOk = readServerLine(ownFile, own);
+        const bool pkgOk = readServerLine(pkgFile, pkg);
+        if (pkgOk)
+            loginPackage = true;
+        if (ownOk)
         {
-            if (!line.empty() && line.back() == '\r')
-                line.pop_back();
-            const size_t a = line.find_first_not_of(" \t");
-            if (a == std::string::npos)
-                continue;
-            line = line.substr(a, line.find_last_not_of(" \t") - a + 1);
-            tw::net::ServerAddress addr;
-            if (!tw::net::ServerAddress::parse(line, addr))
-                return; // a bad line: no log-in
-            loginServer = line;
-            break;
+            loginServer = own;
+            loginOwn = true;
         }
+        else if (pkgOk)
+            loginServer = pkg;
+        own.assign(own.size(), '\0');
+        pkg.assign(pkg.size(), '\0');
         if (loginServer.empty())
             return;
         tw::net::ServerAddress addr;
-        tw::net::ServerAddress::parse(loginServer, addr);
+        if (!tw::net::ServerAddress::parse(loginServer, addr))
+        {
+            loginServer.clear();
+            return;
+        }
+        loginAddress = addr;
+        loginAddressValid = true;
         const std::string bin = plat::str(plat::path(p.user) / L"login.bin");
         std::string kept;
         {
@@ -429,7 +670,217 @@ struct App
         login = std::make_unique<tw::net::Login>(std::move(o));
         kept.assign(kept.size(), '\0');
     }
+
+    // Saves the player's own line in <user>\server.txt (own = true), or removes it to go back to the package's
+    // (own = false), then starts the Login again. A line with another fingerprint is another server: login.bin is
+    // forgotten then; the same fingerprint keeps it. Only "from the package" / "your own line" is ever shown.
+    void setServerLine(const std::string &line, bool own)
+    {
+        tw::net::ServerAddress next;
+        if (own && !tw::net::ServerAddress::parse(line, next))
+        {
+            serverNotice = L("That is not a server line. Paste the whole line you were given.",
+                             "Ce n'est pas une ligne serveur. Collez toute la ligne qu'on vous a donnée.");
+            return;
+        }
+        const std::string file = plat::str(plat::path(p.user) / L"server.txt");
+        std::error_code ec;
+        if (own)
+        {
+            if (!writeServerLine(file, line))
+            {
+                serverNotice = L("The line could not be saved.", "La ligne n'a pas pu être enregistrée.");
+                return;
+            }
+        }
+        else
+        {
+            std::string pkg;
+            if (readServerLine(plat::str(plat::path(p.game) / L"online" / L"server.txt"), pkg))
+            {
+                tw::net::ServerAddress a;
+                if (tw::net::ServerAddress::parse(pkg, a))
+                    next = a;
+            }
+            pkg.assign(pkg.size(), '\0');
+            fs::remove(plat::path(file), ec);
+        }
+        const bool nextValid = own || !next.host.empty();
+        if (nextValid && loginAddressValid && loginAddress.certificate != next.certificate)
+            fs::remove(plat::path(p.user) / L"login.bin", ec);
+        startLogin();
+        if (own)
+            serverNotice = L("Saved. Your own line is used from now on.", "Enregistré. Votre propre ligne est utilisée dorénavant.");
+        else if (nextValid)
+            serverNotice = L("Back to the server line from the package.", "Retour à la ligne serveur du paquet.");
+        else
+            serverNotice = L("No server line from the package.", "Le paquet n'a pas de ligne serveur.");
+    }
 #endif
+
+    // -- updates
+
+    std::string updateDir() const { return plat::str(plat::path(p.release) / L"update"); }
+
+    // An update's leftovers: the files apply_update.py set aside because they were in use (this launcher's old exe,
+    // the kit's Python), listed in update/old_files.txt; deleted now, or at a later start if still in use.
+    void cleanUpdateLeftovers()
+    {
+        const fs::path list = plat::path(updateDir()) / L"old_files.txt";
+        std::error_code ec;
+        if (!fs::exists(list, ec))
+            return;
+        std::ifstream in(list);
+        std::string line, kept;
+        while (std::getline(in, line))
+        {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            // Only what it set aside in this release folder.
+            if (line.rfind(p.release, 0) != 0 || line.find(".tmb-old") == std::string::npos)
+                continue;
+            const fs::path file = plat::path(line);
+            if (!fs::remove(file, ec) && fs::exists(file, ec))
+                kept += line + "\n";
+        }
+        in.close();
+        if (kept.empty())
+        {
+            fs::remove(list, ec);
+            fs::remove(plat::path(updateDir()), ec); // only when empty (a stopped download's files stay)
+        }
+        else if (std::ofstream out{list, std::ios::trunc})
+            out << kept;
+    }
+
+    bool updating() const
+    {
+        return updateStep == UpdateStep::Downloading || updateStep == UpdateStep::Installing || updateStep == UpdateStep::Restarting;
+    }
+
+    void startUpdate(const std::string &tag, const std::string &version)
+    {
+        if (updating() || building || gameRunning || checking || tag.empty() || version.empty())
+            return;
+        std::error_code ec;
+        fs::create_directories(plat::path(updateDir()), ec);
+        updateVersion = version;
+        updateError.clear();
+        updatePhase.clear();
+        updateCancel = false;
+        downloadFinished = false;
+        updateDone = 0;
+        updateTotal = 0;
+        updateStep = UpdateStep::Downloading;
+        if (downloader.joinable())
+            downloader.join();
+        const std::string name = releaseZipName(version);
+        const std::string url = downloadPrefix + tag + "/" + name;
+        const std::string zip = plat::str(plat::path(updateDir()) / plat::path(name));
+        downloader = std::thread([this, url, zip]
+                                 {
+            const std::string agent = std::string("TMB-Launcher/") + kVersion;
+            std::atomic<uint64_t> shaDone{0}, shaTotal{0};
+            std::string error;
+            const bool ok = plat::httpDownload(url + ".sha256", agent, zip + ".sha256", shaDone, shaTotal, updateCancel, error, 4096) &&
+                            plat::httpDownload(url, agent, zip, updateDone, updateTotal, updateCancel, error);
+            {
+                std::lock_guard<std::mutex> lock(downloadMutex);
+                downloadOk = ok;
+                downloadError = error;
+            }
+            downloadFinished = true; });
+    }
+
+    void cancelUpdate()
+    {
+        if (updateStep == UpdateStep::Downloading)
+            updateCancel = true;
+    }
+
+    void pollUpdate()
+    {
+        if (updateStep == UpdateStep::Downloading && downloadFinished)
+        {
+            downloader.join();
+            bool ok;
+            std::string error;
+            {
+                std::lock_guard<std::mutex> lock(downloadMutex);
+                ok = downloadOk;
+                error = downloadError;
+            }
+            if (!ok)
+            {
+                updateStep = updateCancel ? UpdateStep::Idle : UpdateStep::Failed;
+                updateError = std::string(L("The download failed: ", "Le téléchargement a échoué : ")) + error + ".";
+                return;
+            }
+            const std::string zip = plat::str(plat::path(updateDir()) / plat::path(releaseZipName(updateVersion)));
+            const std::vector<std::string> args = {"-I", "-X", "utf8", plat::str(plat::path(p.source) / L"tools" / L"apply_update.py"),
+                                                   "--zip", zip, "--sha256", zip + ".sha256", "--version", updateVersion,
+                                                   "--install", p.release};
+            updateDone = 0;
+            updateTotal = 0;
+            std::string startError;
+            if (!installer.start(p.python, args, p.release, true, startError))
+            {
+                updateStep = UpdateStep::Failed;
+                updateError = std::string(L("The update could not start: ", "La mise à jour n'a pas pu démarrer : ")) + startError;
+                return;
+            }
+            updateStep = UpdateStep::Installing;
+            return;
+        }
+        if (updateStep != UpdateStep::Installing)
+            return;
+        auto feed = [&](const std::string &line)
+        {
+            unsigned long long a = 0, b = 0;
+            if (line.rfind("step ", 0) == 0)
+            {
+                updatePhase = line.substr(5);
+                updateDone = 0;
+                updateTotal = 0;
+            }
+            else if (line.rfind("progress ", 0) == 0 && std::sscanf(line.c_str() + 9, "%llu %llu", &a, &b) == 2)
+            {
+                updateDone = a;
+                updateTotal = b;
+            }
+            else if (line.rfind("error ", 0) == 0)
+                updateError = line.substr(6);
+            else if (line.rfind("done ", 0) == 0)
+                updatePhase = "done";
+        };
+        for (const std::string &line : installer.takeLines())
+            feed(line);
+        if (installer.running())
+            return;
+        installer.drain(2000);
+        for (const std::string &line : installer.takeLines())
+            feed(line);
+        if (installer.exitCode() != 0 || updatePhase != "done")
+        {
+            updateStep = UpdateStep::Failed;
+            if (updateError.empty())
+                updateError = std::string(L("The update stopped (exit code ", "La mise à jour s'est arrêtée (code ")) +
+                              std::to_string(installer.exitCode()) + ").";
+            return;
+        }
+        // Installed: the new launcher (now at this exe's path) takes over, and offers Rebuild.
+        plat::Process next;
+        std::string startError;
+        if (next.start(plat::exePath(), restartArgs, p.release, false, startError))
+        {
+            updateStep = UpdateStep::Restarting;
+            quit = true;
+            return;
+        }
+        updateStep = UpdateStep::Failed;
+        updateError = std::string(L("Version ", "La version ")) + updateVersion +
+                      L(" is installed: start the launcher again. ", " est installée : relancez le lanceur. ") + startError;
+    }
 
     // The source's commit (source\release.ini, else the launcher's own) and the one the game was built from.
     void readStamps()
@@ -565,6 +1016,16 @@ struct App
             checkDisc(file);
     }
 
+    // Writes the disc check's own words to <user>\logs\disc-check.log: the way to the log when it fails.
+    void writeCheckLog(const std::string &text)
+    {
+        std::error_code ec;
+        fs::create_directories(plat::path(p.logs), ec);
+        discLog = plat::str(plat::path(p.logs) / L"disc-check.log");
+        std::ofstream out(plat::path(discLog), std::ios::binary | std::ios::trunc);
+        out << text;
+    }
+
     void checkDisc(const std::string &file)
     {
         if (checking)
@@ -574,10 +1035,12 @@ struct App
         std::string error;
         discError.clear();
         discErrorDetail.clear();
+        discLog.clear();
         if (!checker.start(p.python, args, p.source, true, error))
         {
             discError = L("The disc could not be checked.", "Le disque n'a pas pu être vérifié.");
             discErrorDetail = error;
+            writeCheckLog(std::string("The check could not start: ") + error + "\n");
             return;
         }
         checking = true;
@@ -589,9 +1052,10 @@ struct App
         if (!checking || checker.running())
             return;
         checker.drain(1000);
-        std::string ok, err;
+        std::string ok, err, raw;
         for (const std::string &line : checker.takeLines())
         {
+            raw += line + "\n";
             if (line.rfind("OK", 0) == 0)
                 ok = line;
             else if (line.rfind("ERROR verify ", 0) == 0)
@@ -607,22 +1071,17 @@ struct App
             phase = Phase::Ready;
             tab = Tab::Play;
             notice.clear();
+            discLog.clear();
             return;
         }
-        // In plain words, with tmb_build's own message under it.
+        // In plain words, with tmb_build's own words under it and the check's log on disk (REVIEW_10 1). Only the
+        // script's "not an ISO9660 disc image" is "not a PS2 disc image"; any other failure (a check that itself
+        // failed, a truncated or unreadable file) is "could not be checked".
+        if (err.empty())
+            err = "tmb_build --check said nothing (exit code " + std::to_string(checker.exitCode()) + ")";
         discErrorDetail = err;
-        if (err.find("European") != std::string::npos)
-            discError = L("This is the European disc. Only the USA disc (SCUS-97101) is supported.",
-                          "C'est le disque européen. Seul le disque américain (SCUS-97101) est pris en charge.");
-        else if (err.find("boots") != std::string::npos)
-            discError = L("This disc image is another game.", "Cette image disque est un autre jeu.");
-        else if (err.find("SHA-1") != std::string::npos)
-            discError = L("This copy differs from the USA disc: modified or damaged. Make a fresh copy of your disc.",
-                          "Cette copie diffère du disque américain : modifiée ou abîmée. Refaites une copie de votre disque.");
-        else if (err.find("does not exist") != std::string::npos)
-            discError = L("This file is no longer there.", "Ce fichier n'existe plus.");
-        else
-            discError = L("This file is not a PS2 disc image.", "Ce fichier n'est pas une image disque PS2.");
+        discError = discErrorTitle(err);
+        writeCheckLog(raw.empty() ? err + "\n" : raw);
     }
 
     // -- the build
@@ -760,7 +1219,7 @@ struct App
     // (only what changed), then started. Playing the old build would keep the bugs the update fixed.
     void playOrRebuild()
     {
-        if (gameRunning || building || playWaiting || !built())
+        if (gameRunning || building || playWaiting || updating() || !built())
             return;
         if (!codeChanged())
         {
@@ -775,7 +1234,7 @@ struct App
     // either way. Without a log-in the game starts at once, as before (story, split screen, LAN).
     void play()
     {
-        if (gameRunning || building || playWaiting || !built())
+        if (gameRunning || building || playWaiting || updating() || !built())
             return;
 #ifdef TMB_LOGIN
         if (login && login->state().where == tw::net::Login::Where::In)
@@ -833,6 +1292,9 @@ struct App
             args.push_back("--name");
             args.push_back(name);
         }
+        // The player's own pedestrians switch (online and LAN matches only; offline stays retail).
+        args.push_back("--pedestrians");
+        args.push_back(cfg.pedestrians ? "1" : "0");
         plat::Process::Env env;
 #ifdef TMB_LOGIN
         if (!loginServer.empty() && !pass.empty())
@@ -848,6 +1310,25 @@ struct App
             launchError = error;
             return;
         }
+        gameRunning = true;
+        win::hide();
+        hidden = true;
+    }
+
+    // The game's own settings window (controls, video, memory cards), without the game.
+    void openSettingsWindow()
+    {
+        if (gameRunning || building || updating() || !built())
+            return;
+        launchError.clear();
+        std::string error;
+        if (!game.start(p.gameExe, {"--settings"}, p.game, false, error, plat::Process::Env{}))
+        {
+            launchError = error;
+            return;
+        }
+        for (const auto &f : plat::listFiles(p.crashes, ".txt"))
+            crashesBefore.insert(f.first);
         gameRunning = true;
         win::hide();
         hidden = true;
@@ -933,6 +1414,8 @@ static void drawRail(App &app, float H)
     std::string ver = std::string("Version ") + kVersion;
     if (*kCommit)
         ver += std::string("  \xC2\xB7  ") + std::string(kCommit).substr(0, 7);
+    if (app.updates.get() == UpdateCheck::State::Available)
+        ver = L("Update available", "Mise à jour disponible");
     ImGui::SetCursorScreenPos(ImVec2(S(28), H - S(46)));
     ui::text(ver.c_str(), 15, ui::color::inkFaint);
 }
@@ -941,6 +1424,11 @@ static void drawTitle(float x, float y)
 {
     ui::glowText(ImVec2(x, y), "Twisted Metal: Black", 50, ui::color::ink, 0.5f, true, 0.7f);
 }
+
+static void noteBox(const char *title, const std::string &detail, unsigned rgb, float width);
+
+// The disc check's error box and the way to its log (REVIEW_10 1).
+static void drawDiscError(class App &app, float inner);
 
 static void noteBox(const char *title, const std::string &detail, unsigned rgb, float width)
 {
@@ -961,6 +1449,18 @@ static void noteBox(const char *title, const std::string &detail, unsigned rgb, 
         dl->AddText(ui::fonts.mono, S(15), ImVec2(a.x + padX + dot, a.y + padY + titleSz.y + S(6)), ui::rgba(ui::color::inkDim),
                     detail.c_str(), nullptr, wrap);
     ImGui::Dummy(ImVec2(width, h));
+}
+
+static void drawDiscError(App &app, float inner)
+{
+    gap(6);
+    noteBox(app.discError.c_str(), app.discErrorDetail, ui::color::early, inner);
+    if (!app.discLog.empty() && exists(app.discLog))
+    {
+        gap(6);
+        if (ui::button(L("Open log", "Ouvrir le journal"), ImVec2(0, S(40)), ui::Kind::Normal, true, 16))
+            plat::open(app.discLog);
+    }
 }
 
 static void drawWelcome(App &app, float inner)
@@ -995,10 +1495,7 @@ static void drawWelcome(App &app, float inner)
         ImGui::SetItemDefaultFocus();
     }
     if (!app.discError.empty())
-    {
-        gap(6);
-        noteBox(app.discError.c_str(), app.discErrorDetail, ui::color::early, inner);
-    }
+        drawDiscError(app, inner);
 }
 
 static void drawBuilding(App &app, float inner)
@@ -1242,8 +1739,9 @@ static void drawReady(App &app, float inner)
         gap(12);
         const std::string disc = std::string(L("Disc: ", "Disque : ")) + fileName(app.cfg.disc);
         ui::text(disc.c_str(), 16, ui::color::inkDim);
-        ui::text(L("Press F2 in the game for controls, video and cheats.", "En jeu, F2 ouvre les commandes, la vidéo et les astuces."), 16,
-                 ui::color::inkDim);
+        gap(8);
+        if (ui::button(L("CONTROLS AND VIDEO", "COMMANDES ET VIDÉO"), ImVec2(S(310), S(44)), ui::Kind::Normal, !app.gameRunning && !app.building && !app.updating(), 18))
+            app.openSettingsWindow();
     }
     else
     {
@@ -1285,10 +1783,7 @@ static void drawReady(App &app, float inner)
         if (app.checking)
             ui::text(L("Checking the disc\xE2\x80\xA6", "Vérification du disque\xE2\x80\xA6"), 17, ui::color::inkDim);
         if (!app.discError.empty())
-        {
-            gap(6);
-            noteBox(app.discError.c_str(), app.discErrorDetail, ui::color::early, inner);
-        }
+            drawDiscError(app, inner);
     }
     if (!app.notice.empty())
     {
@@ -1315,6 +1810,57 @@ static void drawReady(App &app, float inner)
             if (ui::button(L("What's new", "Nouveautés"), ImVec2(0, S(48))))
                 app.openWhatsNew = true;
         }
+    }
+    std::string newVersion, page;
+    // One note at a time (both do not fit the card at the window's smallest size): Rebuild first; the footer and
+    // Maintenance still say a newer release is out.
+    const bool rebuildShown = built && !app.cfg.buildPending && app.codeChanged() && !app.building;
+    std::string newTag;
+    if (app.updating())
+    {
+        // Downloading, then apply_update.py's steps, each with its bar.
+        gap(12);
+        const std::string what = std::string(L("Updating to version ", "Mise à jour vers la version ")) + app.updateVersion + "\xE2\x80\xA6";
+        const uint64_t done = app.updateDone, total = app.updateTotal;
+        char detail[160];
+        if (app.updateStep == App::UpdateStep::Downloading)
+            std::snprintf(detail, sizeof(detail), L("Downloading: %.0f of %.0f MB.", "Téléchargement : %.0f sur %.0f Mo."), done / 1e6, total / 1e6);
+        else
+            std::snprintf(detail, sizeof(detail), "%s",
+                          app.updatePhase == "verify"    ? L("Checking the download.", "Vérification du téléchargement.")
+                          : app.updatePhase == "extract" ? L("Unpacking.", "Décompression.")
+                          : app.updatePhase == "install" ? L("Installing.", "Installation.")
+                                                         : L("Finishing.", "Finalisation."));
+        noteBox(what.c_str(), detail, ui::color::wip, inner);
+        gap(6);
+        ui::progressBar(total ? static_cast<float>(static_cast<double>(done) / static_cast<double>(total)) : 0.0f, ImVec2(inner, S(18)), app.time);
+        if (app.updateStep == App::UpdateStep::Downloading)
+        {
+            gap(6);
+            if (ui::button(L("Stop", "Arrêter"), ImVec2(0, S(48))))
+                app.cancelUpdate();
+        }
+    }
+    else if (!rebuildShown && app.updates.get(&newVersion, &page, nullptr, nullptr, &newTag) == UpdateCheck::State::Available &&
+             newVersion != app.sourceVersion)
+    {
+        gap(12);
+        const bool failed = app.updateStep == App::UpdateStep::Failed;
+        std::string what = std::string(L("Version ", "La version ")) + newVersion + L(" is available.", " est disponible.");
+        noteBox(what.c_str(),
+                failed ? app.updateError
+                       : std::string(L("Update downloads and installs it here, then the launcher restarts and Rebuild prepares the game again "
+                                       "(only what changed). Your saves and settings stay.",
+                                       "Mettre à jour la télécharge et l'installe ici, puis le lanceur redémarre et Reconstruire prépare "
+                                       "à nouveau le jeu (seulement ce qui a changé). Vos sauvegardes et réglages restent.")),
+                failed ? ui::color::early : ui::color::cross, inner);
+        gap(6);
+        if (ui::button(failed ? L("Try again", "Réessayer") : L("Update", "Mettre à jour"), ImVec2(0, S(48)), ui::Kind::Primary,
+                       !app.building && !app.gameRunning))
+            app.startUpdate(newTag, newVersion);
+        ImGui::SameLine(0, S(12));
+        if (ui::button(L("Open the release page", "Ouvrir la page de la version"), ImVec2(0, S(48))))
+            plat::open(page);
     }
     if (!app.crashReport.empty() || app.gameProblem || !app.launchError.empty())
     {
@@ -1403,88 +1949,77 @@ static void drawEnhancedTextures(App &app, float inner)
     ImGui::PopTextWrapPos();
 }
 
+#ifdef TMB_LOGIN
+// The Server heading of Settings (REVIEW_10 1): the player's own server line in <user>\server.txt, used before the
+// package's online\server.txt. Only "from the package" or "your own line" is shown, never the address (people send
+// screenshots); the input field is masked and cleared after use.
+static void drawServerSettings(App &app, float inner)
+{
+    ui::text(L("Server", "Serveur"), 17, ui::color::inkFaint);
+    const char *what = app.loginOwn ? L("From your own line", "Votre propre ligne")
+                       : app.loginPackage ? L("From the package", "Celle du paquet")
+                                          : L("There is no server line yet.", "Il n'y a pas encore de ligne serveur.");
+    ui::text(what, 16, app.loginOwn || app.loginPackage ? ui::color::inkDim : ui::color::inkFaint);
+    gap(4);
+    ImGui::SetNextItemWidth(S(230));
+    ImGui::PushFont(ui::fonts.text, S(17));
+    const bool entered = ImGui::InputTextWithHint("##server_line", L("Paste a server line", "Collez une ligne serveur"), app.serverEdit,
+                                                  sizeof(app.serverEdit), ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::PopFont();
+    ImGui::SameLine(0, S(8));
+    const bool use = ui::button(L("Use this line", "Utiliser cette ligne"), ImVec2(0, S(36)), ui::Kind::Normal, app.serverEdit[0] != '\0', 16) ||
+                     (entered && app.serverEdit[0] != '\0');
+    if (use)
+    {
+        std::string line = app.serverEdit;
+        const size_t first = line.find_first_not_of(" \t\r\n");
+        const size_t last = line.find_last_not_of(" \t\r\n");
+        line = first == std::string::npos ? std::string() : line.substr(first, last - first + 1);
+        if (!line.empty())
+        {
+            app.setServerLine(line, true);
+            line.assign(line.size(), '\0');
+        }
+        std::memset(app.serverEdit, 0, sizeof(app.serverEdit)); // the address stays in no screenshot
+    }
+    if (app.loginOwn)
+    {
+        if (ui::button(L("Use the package's line", "Utiliser la ligne du paquet"), ImVec2(0, S(34)), ui::Kind::Normal, true, 15))
+            app.setServerLine(std::string(), false);
+    }
+    ui::textWrapped(L("Kept in your user folder, used before the one from the package. Another fingerprint is another "
+                      "server: the kept log-in is forgotten.",
+                      "Gardée dans votre dossier utilisateur, utilisée avant celle du paquet. Une autre empreinte est un "
+                      "autre serveur : la connexion gardée est oubliée."),
+                    15, ui::color::inkFaint);
+    if (!app.serverNotice.empty())
+        ui::textWrapped(app.serverNotice.c_str(), 15, ui::color::inkDim);
+    (void)inner;
+}
+#endif
+
 static void drawSettings(App &app, float inner)
 {
     heading(L("Settings", "Réglages"));
     gap(2);
-    ui::textWrapped(L("Controls, video and cheats are in the game: press F2 while playing. Here, the window the game opens with.",
-                      "Les commandes, la vidéo et les astuces sont dans le jeu : appuyez sur F2 en jouant. Ici, la fenêtre "
-                      "avec laquelle le jeu démarre."),
+    ui::textWrapped(L("Controls, video, sound and memory cards have a window of their own.",
+                      "Les commandes, la vidéo, le son et les cartes mémoire ont leur propre fenêtre."),
                     18, ui::color::inkDim);
     gap(10);
-    VideoConfig &v = app.video;
-    bool changed = false;
-    const ImVec2 columns = ImGui::GetCursorPos(); // Window and Resolution on the left, Enhanced textures on the right
+    const ImVec2 columns = ImGui::GetCursorPos();
     const float half = inner * 0.5f; // each column
-    ui::text(L("Window", "Fenêtre"), 17, ui::color::inkFaint);
-    const char *modes[3] = {"windowed", "fullscreen", "borderless"};
-    const char *modeNames[3] = {L("Windowed", "Fenêtré"), L("Full screen", "Plein écran"), L("Borderless", "Sans bordure")};
-    for (int i = 0; i < 3; ++i)
-    {
-        if (i)
-            ImGui::SameLine(0, S(8));
-        char id[64];
-        std::snprintf(id, sizeof(id), "%s##mode%d", modeNames[i], i);
-        if (ui::pill(id, v.mode == modes[i], 18))
-        {
-            v.mode = modes[i];
-            changed = true;
-        }
-    }
-    gap(6);
-    ui::text(L("Resolution", "Résolution"), 17, ui::color::inkFaint);
-    const auto sizes = offeredResolutions(win::monitorWidth(), win::monitorHeight());
-    auto label = [&](int w, int h)
-    {
-        char buf[96];
-        if (w == 0)
-            std::snprintf(buf, sizeof(buf), L("Game default (640 \xC3\x97 448)", "Par défaut (640 \xC3\x97 448)"));
-        else
-            std::snprintf(buf, sizeof(buf), "%d \xC3\x97 %d", w, h);
-        return std::string(buf);
-    };
-    if (v.mode == "borderless")
-        ui::text(L("The monitor's own size.", "La taille de l'écran."), 18, ui::color::inkDim);
-    else
-    {
-        ImGui::SetNextItemWidth(S(320));
-        ImGui::PushFont(ui::fonts.text, S(18));
-        if (ImGui::BeginCombo("##resolution", label(v.width, v.height).c_str()))
-        {
-            if (ImGui::Selectable(label(0, 0).c_str(), v.width == 0))
-            {
-                v.width = v.height = 0;
-                changed = true;
-            }
-            for (const auto &[w, h] : sizes)
-                if (ImGui::Selectable(label(w, h).c_str(), v.width == w && v.height == h))
-                {
-                    v.width = w;
-                    v.height = h;
-                    changed = true;
-                }
-            ImGui::EndCombo();
-        }
-        ImGui::PopFont();
-    }
-    if (changed)
-    {
-        VideoConfig out = v;
-        if (out.width == 0) // the runner's own default size, written out
-        {
-            out.width = 640;
-            out.height = 448;
-        }
-        out.save(app.p.videoIni);
-        app.video.exists = true;
-    }
-    if (v.exists)
-        ui::text(L("Saved. The game uses it the next time it starts.", "Enregistré. Le jeu l'utilisera au prochain démarrage."), 16,
-                 ui::color::good);
+    if (ui::button(L("CONTROLS AND VIDEO", "COMMANDES ET VIDÉO"), ImVec2(S(310), S(44)), ui::Kind::Normal, !app.gameRunning && !app.building && !app.updating(), 18))
+        app.openSettingsWindow();
+    if (!app.built())
+        ui::text(L("Prepare the game first.", "Préparez d'abord le jeu."), 15, ui::color::inkFaint);
     const float leftBottom = ImGui::GetCursorPosY();
     ImGui::SetCursorPos(ImVec2(columns.x + half + S(12), columns.y));
     ImGui::BeginGroup();
     drawEnhancedTextures(app, half - S(12));
+#ifdef TMB_LOGIN
+    gap(12);
+    drawServerSettings(app, half - S(12));
+#endif
     ImGui::EndGroup();
     ImGui::SetCursorPos(ImVec2(columns.x, std::max(leftBottom, ImGui::GetItemRectMax().y - ImGui::GetWindowPos().y + ImGui::GetScrollY())));
     gap(12);
@@ -1511,6 +2046,27 @@ static void drawSettings(App &app, float inner)
         app.cfg.motion = !app.cfg.motion;
         app.saveConfig();
     }
+    ImGui::SameLine(0, S(12));
+    char updId[96];
+    std::snprintf(updId, sizeof(updId), "%s##updates", app.cfg.updateCheck ? L("Look for updates: on", "Mises à jour : oui") : L("Look for updates: off", "Mises à jour : non"));
+    if (ui::pill(updId, app.cfg.updateCheck, 18))
+    {
+        app.cfg.updateCheck = !app.cfg.updateCheck;
+        app.saveConfig();
+    }
+    gap(4);
+    char pedId[96];
+    std::snprintf(pedId, sizeof(pedId), "%s##pedestrians",
+                  app.cfg.pedestrians ? L("Pedestrians: on", "Piétons : oui") : L("Pedestrians: off", "Piétons : non"));
+    if (ui::pill(pedId, app.cfg.pedestrians, 18))
+    {
+        app.cfg.pedestrians = !app.cfg.pedestrians;
+        app.saveConfig();
+    }
+    gap(2);
+    ui::text(L("Pedestrians are for your online and LAN matches only. Offline games stay as in the original.",
+               "Les piétons concernent vos parties en ligne et en LAN seulement. Hors ligne, rien ne change."),
+             15, ui::color::inkFaint);
     (void)inner;
 }
 
@@ -1552,10 +2108,20 @@ static void drawMaintenance(App &app, float inner)
     if (row(L("Open build logs", "Journaux de préparation"), L("One file per step of preparing the game.", "Un fichier par étape de la préparation."),
             exists(app.p.buildLogs)))
         plat::open(app.p.buildLogs);
-    const std::string offLine = std::string(L("Version ", "Version ")) + kVersion +
-                                L(". Updates are off: this build does not contact The Bozos' releases.",
-                                  ". Mises à jour désactivées : cette version ne contacte pas les versions de The Bozos.");
-    ui::text(offLine.c_str(), 15, ui::color::inkFaint);
+    std::string version, page, error;
+    bool byHand = false;
+    const UpdateCheck::State st = app.updates.get(&version, &page, &error, &byHand);
+    std::string status = std::string(L("This is version ", "Version installée : ")) + kVersion + ".";
+    if (st == UpdateCheck::State::Running)
+        status += L(" Checking\xE2\x80\xA6", " Vérification\xE2\x80\xA6");
+    else if (st == UpdateCheck::State::Available)
+        status += std::string(L(" Version ", " La version ")) + version + L(" is available (Play tab).", " est disponible (onglet Jouer).");
+    else if (st == UpdateCheck::State::Latest)
+        status += L(" It is the latest.", " C'est la plus récente.");
+    else if (st == UpdateCheck::State::Failed && byHand)
+        status += std::string(L(" Could not check: ", " Vérification impossible : ")) + error + ".";
+    if (row(L("Check for updates", "Vérifier les mises à jour"), status.c_str(), st != UpdateCheck::State::Running))
+        app.updates.start(app.updateUrl, true);
 }
 
 static void drawIncomplete(App &app)
@@ -1907,7 +2473,7 @@ struct Selftest
         steps.push_back(shot("s9-failed-fr"));
         steps.push_back({"quit", [this](App &app, double)
                          {
-                             say("updater: off (nothing contacts The Bozos' releases)");
+                             say("updater: our own repository");
                              say("source %s, built from %s", app.sourceCommit, app.builtCommit);
                              say("screens done");
                              app.quit = true;
@@ -2009,6 +2575,58 @@ struct Selftest
                                  return t > 0.2 && !app.checking;
                              }});
             steps.push_back(shot("03-wrong-disc"));
+        }
+        // Both disc messages (REVIEW_10 1): a file with no ISO9660 descriptor is "not a PS2 disc image"; a file whose
+        // check fails (truncated before the descriptor: tmb_build's own error words) is "could not be checked".
+        {
+            const std::string noDisc = plat::str(plat::path(shots) / L"not-a-disc-image.iso");
+            steps.push_back({"check no disc image", [this, noDisc](App &app, double t)
+                             {
+                                 if (t == 0.0)
+                                 {
+                                     std::error_code ec;
+                                     fs::create_directories(plat::path(shots), ec);
+                                     std::ofstream f(plat::path(noDisc), std::ios::binary | std::ios::trunc);
+                                     const std::string zeros(17 * 2048, '\0');
+                                     f.write(zeros.data(), static_cast<std::streamsize>(zeros.size()));
+                                     app.checkDisc(noDisc);
+                                 }
+                                 return t > 0.2 && !app.checking;
+                             }});
+            steps.push_back({"no disc image message", [this](App &app, double)
+                             {
+                                 const bool ok = app.discError ==
+                                                 L("This file is not a PS2 disc image.", "Ce fichier n'est pas une image disque PS2.");
+                                 say("disc check (no ISO9660 image): %s -> %s", ok ? "OK" : "FAIL", app.discError);
+                                 if (!ok)
+                                     failed = true;
+                                 return true;
+                             }});
+            steps.push_back(shot("03b-not-a-disc-image"));
+            const std::string cut = plat::str(plat::path(shots) / L"truncated-disc.iso");
+            steps.push_back({"check a failed check", [this, cut](App &app, double t)
+                             {
+                                 if (t == 0.0)
+                                 {
+                                     std::ofstream f(plat::path(cut), std::ios::binary | std::ios::trunc);
+                                     const std::string zeros(4096, '\0');
+                                     f.write(zeros.data(), static_cast<std::streamsize>(zeros.size()));
+                                     app.checkDisc(cut);
+                                 }
+                                 return t > 0.2 && !app.checking;
+                             }});
+            steps.push_back({"failed check message", [this](App &app, double)
+                             {
+                                 const bool ok = app.discError ==
+                                                     L("The disc could not be checked.", "Le disque n'a pas pu être vérifié.") &&
+                                                 !app.discErrorDetail.empty();
+                                 say("disc check (a failed check): %s -> %s", ok ? "OK" : "FAIL",
+                                     app.discError + " / " + app.discErrorDetail);
+                                 if (!ok)
+                                     failed = true;
+                                 return true;
+                             }});
+            steps.push_back(shot("03c-check-failed"));
         }
         if (errorDemo)
         {
@@ -2250,6 +2868,7 @@ static int selfCheck(const std::string &release, const std::string &file, const 
         LauncherConfig trial;
         const std::string temp = plat::str(fs::temp_directory_path() / L"twisted-engine-selfcheck.ini");
         trial.playerName = "Player-1";
+        trial.pedestrians = false;
         const bool saved = trial.save(temp);
         LauncherConfig back;
         const bool loaded = back.load(temp);
@@ -2264,10 +2883,22 @@ static int selfCheck(const std::string &release, const std::string &file, const 
         const bool rule = validPlayerName("Arkada64") && validPlayerName("Player-1") && validPlayerName("abc") &&
                           !validPlayerName("ab") && !validPlayerName("-abc") && !validPlayerName("a b c") &&
                           !validPlayerName("this-name-is-too-long") && !validPlayerName("");
-        const bool round = saved && loaded && back.playerName == "Player-1" && badSaved && badLoaded &&
+        const bool round = saved && loaded && back.playerName == "Player-1" && !back.pedestrians && badSaved && badLoaded &&
                            badBack.playerName.empty();
         say(std::string("player name: ") + (rule && round ? "OK" : "FAIL"));
         if (!(rule && round))
+            ok = false;
+    }
+    {
+        // The two disc check messages (REVIEW_10 1): only tmb_build's "not an ISO9660 disc image" is "not a PS2 disc
+        // image"; everything else is "could not be checked".
+        const bool messages =
+            discErrorTitle("garbage.iso is not an ISO9660 disc image (no primary volume descriptor)") ==
+                "This file is not a PS2 disc image." &&
+            discErrorTitle("cut.iso: the image ends at sector 16 (truncated download or copy?)") ==
+                "The disc could not be checked.";
+        say(std::string("disc messages: ") + (messages ? "OK" : "FAIL"));
+        if (!messages)
             ok = false;
     }
     if (!file.empty())
@@ -2339,6 +2970,7 @@ static int selfCheck(const std::string &release, const std::string &file, const 
 
 int main(int argc, char **argv)
 {
+    plat::hardenDllSearch(); // system DLLs only, before SDL, ImGui and WinHTTP (SECURITY_REVIEW S7)
     std::string release, selftestIso, shots, wrong;
     bool errorDemo = false, cancel = false, screensOnly = false, rebuildTest = false, enhanceOnly = false;
     double playSeconds = 40, crashSeconds = 0;
@@ -2406,6 +3038,11 @@ int main(int argc, char **argv)
     ImGui::StyleColorsDark();
     ui::setup();
 
+    // The update check at start (setting "update_check"): not for a development launcher.
+    app.restartArgs = args;
+    if (app.cfg.updateCheck && selftestIso.empty() && std::strcmp(kVersion, "dev") != 0)
+        app.updates.start(app.updateUrl, false);
+
     Selftest test;
     if (!selftestIso.empty())
     {
@@ -2447,6 +3084,7 @@ int main(int argc, char **argv)
         app.time = plat::now() - t0;
         app.pollCheck();
         app.pollBuild();
+        app.pollUpdate();
         app.pollEnhance();
         app.pollGame();
         app.pollPlay();

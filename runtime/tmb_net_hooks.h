@@ -199,7 +199,16 @@ namespace tmb::net
         uint32_t color = 0xFFFFFFFF;
         int align = 0;
         std::string text;
+        // In a wide picture: -1 stands with the HUD at its left edge, 1 at its right edge, 0 in the middle. Without text and
+        // with w and h: a plain box (x, y its left top corner), behind what follows.
+        int side = 0;
+        float w = 0, h = 0;
     };
+    // What the player has chosen to see, with TMB Online's buttons (R3's byte +0x595 held, LEFT: 1 his own numbers, 2
+    // everybody's, 0 nothing; UP: the mode and the limits on or off). Starts at 1 and true with every match.
+    void hudPanels(int &stats, bool &limits);
+    // A line on the game's own message line for three seconds (TMB Online: BOB KILLED BY ANN), before every other one.
+    void showMessage(const std::string &text);
     void setOverlayCallback(std::function<void(std::vector<OverlayText> &)> callback);
     // Match input, through the same window event watch as the ONLINE / LAN pages: the buttons and typed characters, on
     // the game thread, with no lock held. Enter is type(13) and Escape type(27), not buttons. With no input captured,

@@ -41,6 +41,8 @@ TMB_INCBIN(tmb_res_ofl, TMB_OFL_FILE);
 
 namespace plat
 {
+    void hardenDllSearch() {}
+
     namespace
     {
         std::string readLink(const char *link)
@@ -569,4 +571,18 @@ namespace plat
     {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), text.c_str(), nullptr);
     }
+
+    // The update check is for the Windows release only: there is no Linux package of ours yet.
+    bool httpGet(const std::string &, const std::string &, std::string &, long &, std::string &error, size_t)
+    {
+        error = "no updates on Linux yet";
+        return false;
+    }
+    bool httpDownload(const std::string &, const std::string &, const std::string &, std::atomic<uint64_t> &, std::atomic<uint64_t> &,
+                      const std::atomic<bool> &, std::string &error, uint64_t)
+    {
+        error = "no updates on Linux yet";
+        return false;
+    }
+    std::string exePath() { return readLink("/proc/self/exe"); }
 }

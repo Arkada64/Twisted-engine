@@ -44,6 +44,7 @@
 #include "tmb_original.h"
 #include "tmb_menu.h"
 #include "bozo/net/rules.h"
+#include "tmb_rules.h"
 
 #include <algorithm>
 #include <cmath>
@@ -179,10 +180,11 @@ namespace tmb::widescreen
             noteWidened(vp);
             return true;
         }
-        // The setting's view width (0: widescreen off, or online).
+        // The setting's view width (0: widescreen off, or a lockstep session, whose PCs all hold the same memory; in an online
+        // match of ours (tmb::rules::online) every PC has its own).
         uint16_t wanted(const tmb::menu::Hooks &h)
         {
-            const float aspect = !bozo::net::live() && h.widescreenAspect ? h.widescreenAspect() : 0.0f;
+            const float aspect = (!bozo::net::live() || tmb::rules::online()) && h.widescreenAspect ? h.widescreenAspect() : 0.0f;
             return aspect > 0.0f ? widthOf(aspect) : uint16_t{0};
         }
         // How wide the HUD's place is in a picture `width` wide: the shape the player keeps it within, else all of it.
@@ -257,6 +259,12 @@ namespace tmb::widescreen
     float clipWidening()
     {
         return std::max(1.0f, std::max(screenWidth(), tmb::ownpass::on() ? ownWidth() : 0.0f) * 1.05f / 2048.0f);
+    }
+
+    // How far the HUD's clusters stand further out on each side than in the 640 picture, in a match.
+    float hudSide()
+    {
+        return wide() ? (hudWidthIn(widthOf(g_shape.load(std::memory_order_relaxed))) - static_cast<float>(kNarrow)) * 0.5f : 0.0f;
     }
 
     float screenWidth()
@@ -434,11 +442,15 @@ namespace tmb::widescreen
         }
 
         bool g_inHudUpdate = false;
+        // If the original leaves at a checkpoint its code goes on later without us, with the flag still needed by
+        // the glyphs it prints. The flag then stays until endFrameFlags() at the frame end, which runs after the
+        // resumed function has finished (REVIEW_8 part 2; a leaving call cannot clear its own scope here).
         void hudUpdateOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             g_inHudUpdate = true;
             tmb::original(HudUpdate__7TheGamei_0x15bd40, rdram, ctx, runtime); // on to Hud::Update
-            g_inHudUpdate = false;
+            if (!ctx->leaving)
+                g_inHudUpdate = false;
         }
         // Hud::updateClosestEnemyInfo(car): the target's name in the radar's panel, at the left. It jumps to the font's
         // original (not the overrides below), so its glyphs are moved as they are drawn (textShift).
@@ -446,13 +458,15 @@ namespace tmb::widescreen
         {
             g_inTargetName = true;
             tmb::original(updateClosestEnemyInfo__3Hudi_0x140098, rdram, ctx, runtime);
-            g_inTargetName = false;
+            if (!ctx->leaving)
+                g_inTargetName = false;
         }
-        // levelLoadCharBlurb(level, page, x): the driver's words, centred at x, from 960 to 320.
+        // levelLoadCharBlurb(level, page, x): the driver's words, centred at x, from 960 to 320. It never waits, so
+        // it runs whole on our own context: the shift is always cleared after all its glyphs are drawn.
         void charBlurbOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             g_blurbShift = slideShift(ctx->f[12] - static_cast<float>(kNarrow), 314.0f, 150.0f);
-            tmb::original(levelLoadCharBlurb__Fiif_0x19ded0, rdram, ctx, runtime);
+            tmb::originalWhole(levelLoadCharBlurb__Fiif_0x19ded0, rdram, ctx, runtime);
             g_blurbShift = 0.0f;
         }
         // fontSpritePrintXY / CenteredXY (font, x, y, text) from Hud::Update: x from its 640 layout, moved with its cluster.
@@ -478,6 +492,14 @@ namespace tmb::widescreen
             shiftHudText(ctx);
             tmb::original(fontSpritePrintCenteredXY__FiiiPc_0x1c44d8, rdram, ctx, runtime);
         }
+    }
+
+    // Review_8 part 2: called at the frame end (timerEndOfRealTimeProcessing) for flags whose original left before
+    // their override could clear them. A resumed original has finished by then.
+    void endFrameFlags()
+    {
+        g_inHudUpdate = false;
+        g_inTargetName = false;
     }
 
     void install(tmb::Registry &runtime)

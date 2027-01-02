@@ -157,7 +157,7 @@ namespace tw::net
             if (std::any_of(in_.begin(), in_.end(), [&](int p) { return !kinds_[p]; }) && now < since_ + options_.gather) return;
             Garage g;
             const auto o = s.options.find("bots");
-            int bots = o != s.options.end() && o->second == "0" ? 0 : 2;
+            int bots = o == s.options.end() || o->second.size() != 1 || o->second[0] < '0' || o->second[0] >= '0' + kCars ? 2 : o->second[0] - '0';
             for (int c = kCars - 1; c >= 0; --c)
             {
                 const bool person = std::find(in_.begin(), in_.end(), c) != in_.end();
@@ -181,6 +181,8 @@ namespace tw::net
                                              : std::find(in_.begin(), in_.end(), c) != in_.end() ? Owner::Other : Owner::Nobody};
         const auto balance = s.options.find("balance");
         game_.tamed(balance != s.options.end() && balance->second == "tamed");
+        const auto traffic = s.options.find("traffic");
+        game_.traffic(traffic == s.options.end() || traffic->second != "0");
         if (!map_ || !game_.start(loaded_, self, s.map, s.mode)) { fail(why.empty() ? "The level cannot be loaded" : why); return; }
         error_.clear();
         session_->setBots(bots);                     // from now on the host may speak for them

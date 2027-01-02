@@ -6,6 +6,9 @@
 #include "bozo/libs/libraries.h"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <unordered_map>
+#include <vector>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -144,9 +147,36 @@ namespace tmb::scene
             for(uint32_t i=0;i<30u;++i){uint32_t word=0;std::memcpy(&word,span(rt,0x004c99d0u+i*0x40u+0x30u,4),4);if(word!=0)++inUse;}
             return inUse;
         }
+        // What the lights do to each object, to find the ones that flicker (Ark, 1 and 2 Jan 2027).
+        struct ObjectLights { uint32_t object=0,instance=0,lastSet=0,seen=0,changes=0,lastView=0; float last=0,low=0,high=0,moved=0,radius=0; };
+        std::unordered_map<uint64_t,ObjectLights> g_objectLights;
+        std::unordered_map<uint64_t,uint32_t> g_objectOccurrence;
+        uint32_t g_viewNumber=0;
+        void reportLights(Runtime *rt)
+        {
+            for(uint32_t i=0;i<30u;++i)
+            {
+                float v[12];uint32_t w[4];
+                std::memcpy(v,span(rt,0x004c99d0u+i*0x40u,48),48);std::memcpy(w,span(rt,0x004c99d0u+i*0x40u+0x30u,16),16);
+                if(w[0]==0)continue;
+                std::fprintf(stderr,"[tmb:lights]   light %u: %s%s at %.0f %.0f %.0f range %.0f direction %.2f %.2f %.2f cone %.3f colour %.0f %.0f %.0f strength %.1f owner %#x\n",
+                             i,w[1]?"on":"off",w[2]?" omni":"",v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11],w[3]);
+            }
+            std::vector<const ObjectLights *> worst;
+            for(const auto &[key,o]:g_objectLights)if(o.moved>4.f)worst.push_back(&o);
+            std::sort(worst.begin(),worst.end(),[](const ObjectLights *a,const ObjectLights *b){return a->moved>b->moved;});
+            for(size_t i=0;i<worst.size() && i<10u;++i)
+            {
+                const auto &o=*worst[i];
+                std::fprintf(stderr,"[tmb:lights]   flicker: object %#x inst %#x radius %.0f drawn %u times, its lights changed %u times, brightness %.1f to %.1f, moved %.0f in all, lights now %#x\n",
+                             o.object,o.instance,o.radius,o.seen,o.changes,o.low,o.high,o.moved,o.lastSet);
+            }
+            g_objectLights.clear();
+        }
         void viewStarted(Runtime *rt,uint32_t world)
         {
             auto &d=g_lightDiagnostics;
+            g_objectOccurrence.clear();++g_viewNumber;
             d.chosen=d.pendingClosest?d.pending:ClosestSet{};
             d.pendingClosest=false;
             d.maxCount=std::max(d.maxCount,d.chosen.count);
@@ -174,6 +204,7 @@ namespace tmb::scene
                          (unsigned long long)d.selections,(unsigned long long)d.lit,(unsigned long long)d.dark);
             for(uint32_t i=0;i<d.chosen.count && i<8u;++i)std::fprintf(stderr," %u",d.chosen.light[i]);
             std::fprintf(stderr,"\n");
+            if(tmb::cheats::matchPlayers()>0)reportLights(rt);
             d.last=now;d.views=d.selections=d.lit=d.dark=d.comparisons=d.setChanges=0;d.maxCount=0;d.maxInUse=inUse;
         }
         struct Statistics
@@ -288,6 +319,27 @@ namespace tmb::scene
         }
         // All remaining sites are retired register loads/operations, VU-memory transfers or packet-only stores.
         return true;
+    }
+    void noteObjectLights(Runtime *rt,uint32_t object,uint32_t instance,bool lit)
+    {
+        if(g_objectLights.size()>20000u)return;
+        const auto &s=get(rt);
+        const uint64_t name=(uint64_t(object)<<32)|instance;
+        const uint32_t occurrence=g_objectOccurrence[name]++;
+        auto &o=g_objectLights[name^(uint64_t(occurrence)*0x9e3779b97f4a7c15ull)];
+        uint32_t set=0;float bright=0;
+        if(lit)for(unsigned i=0;i<3u && i<s.lighting.count;++i) // the shader uses three
+        {
+            const int place=s.chosen[i];
+            if(place>=0 && place<8)set|=1u<<g_lightDiagnostics.chosen.light[place];
+            const auto &l=s.lighting.lights[i];
+            const float d2=std::max(1.f,l.position[0]*l.position[0]+l.position[1]*l.position[1]+l.position[2]*l.position[2]);
+            bright+=std::min(0.5f,l.attenuation/d2)*(l.colour[0]+l.colour[1]+l.colour[2])/3.f;
+        }
+        if(!o.seen || g_viewNumber!=o.lastView+1u){o.object=object;o.instance=instance;if(!o.seen)o.low=o.high=bright;}
+        else {if(set!=o.lastSet)++o.changes;o.moved+=std::fabs(bright-o.last);}
+        o.low=std::min(o.low,bright);o.high=std::max(o.high,bright);std::memcpy(&o.radius,&s.sphere.bits[3],4);
+        o.last=bright;o.lastSet=set;o.lastView=g_viewNumber;++o.seen;
     }
     bool instruction(uint8_t *ram,R5900Context *ctx,Runtime *rt,uint32_t pc)
     {

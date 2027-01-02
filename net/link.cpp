@@ -1,4 +1,5 @@
 #include "link.h"
+#include "upnp.h"
 
 #include <algorithm>
 #include <chrono>
@@ -25,6 +26,10 @@ namespace tw::net
     namespace
     {
         constexpr size_t kRelayHeader = 24, kDirectHeader = 18, kInner = 13;
+        // Bits of the inner header: 1 I hear you directly, 2 your time stamp is there, 4 to everybody, 8 my address at home,
+        // 16 pass this on to the slot in the first byte, 32 whom I reach, 64 this is from the slot in the first byte.
+        constexpr uint8_t kPass = 16, kReach = 32, kFrom = 64;
+        constexpr double kPassRate = 96 * 1024; // bytes a second for one player whose packets we pass on
 
         void put16(uint8_t *p, uint16_t v) { p[0] = static_cast<uint8_t>(v >> 8), p[1] = static_cast<uint8_t>(v); }
         void put32(uint8_t *p, uint32_t v) { put16(p, static_cast<uint16_t>(v >> 16)), put16(p + 2, static_cast<uint16_t>(v)); }
@@ -53,7 +58,6 @@ namespace tw::net
                 d |= a[i] ^ b[i];
             return d == 0;
         }
-        bool homeAddress(uint32_t ip) { return ip >> 24 == 10 || ip >> 20 == 0xAC1 || ip >> 16 == 0xC0A8; }
         // Each number counts once; up to 64 may come late.
         bool fresh(uint32_t n, uint32_t &newest, uint64_t &window)
         {
@@ -166,7 +170,7 @@ namespace tw::net
         random_ = rd() | 1;
         relayNumber_ = relayNewest_ = 0;
         relayWindow_ = hello_ = welcome_ = 0;
-        outside_ = inside_ = {};
+        outside_ = inside_ = mapped_ = {};
         if (ticket.relay.valid())
         {
             // Which of our addresses leads to the relay? Connecting a UDP socket asks the system and sends nothing.
@@ -175,6 +179,13 @@ namespace tw::net
             socklen mn = sizeof me;
             if (!connect(ask, reinterpret_cast<sockaddr *>(&r), sizeof r) && !getsockname(ask, reinterpret_cast<sockaddr *>(&me), &mn)) inside_ = {ntohl(me.sin_addr.s_addr), port_};
             closeSocket(static_cast<intptr_t>(ask));
+            if (!homeNetwork(inside_.ip)) // the server runs on this very PC: then the way that leads out of the home
+            {
+                const auto out = ::socket(AF_INET, SOCK_DGRAM, 0);
+                r.sin_port = htons(53), r.sin_addr.s_addr = htonl(0x01010101), mn = sizeof me;
+                if (!connect(out, reinterpret_cast<sockaddr *>(&r), sizeof r) && !getsockname(out, reinterpret_cast<sockaddr *>(&me), &mn) && homeNetwork(ntohl(me.sin_addr.s_addr))) inside_ = {ntohl(me.sin_addr.s_addr), port_};
+                closeSocket(static_cast<intptr_t>(out));
+            }
         }
         peers_.clear();
         late_.clear();
@@ -230,9 +241,7 @@ namespace tw::net
         if (p.heardDirect) s.address = p.address;
         const uint64_t t = now();
         if (p.heard && t - p.heard < 2000)
-            s.way = p.told && t - p.told < 1000 ? Way::Direct : Way::Relay;
-        if (s.way == Way::Relay && !ticket_.relay.valid())
-            s.way = Way::Direct;
+            s.way = p.told && t - p.told < 1000 ? Way::Direct : ticket_.relays ? Way::Relay : p.passed && t - p.passed < 2000 ? Way::Player : Way::Direct;
         return s;
     }
 
@@ -240,6 +249,16 @@ namespace tw::net
     {
         const std::lock_guard lock(m_);
         return outside_;
+    }
+    Endpoint Link::inside() const
+    {
+        const std::lock_guard lock(m_);
+        return inside_;
+    }
+    void Link::mapped(uint32_t ip, uint16_t port)
+    {
+        const std::lock_guard lock(m_);
+        mapped_ = {ip, port}, hello_ = 0; // the server hears of it at once
     }
 
     void Link::raw(const std::vector<uint8_t> &packet, Endpoint to)
@@ -299,10 +318,19 @@ namespace tw::net
         if (size)
             std::memcpy(in + kInner, data, size);
         p.sent = t;
-        if (!only.valid() && ticket_.relay.valid() && !(p.told && t - p.told < 400))
-            sendRelay(3, static_cast<uint8_t>(slot), in, kInner + size);
+        if (!only.valid() && !(p.told && t - p.told < 400))
+        {
+            if (ticket_.relays) sendRelay(3, static_cast<uint8_t>(slot), in, kInner + size);
+            else if (const int h = flags & (kPass | kFrom) ? -1 : helper(slot, t); h >= 0)
+            {
+                std::vector<uint8_t> w(1 + kInner + size);
+                w[0] = static_cast<uint8_t>(slot);
+                std::memcpy(&w[1], in, kInner + size);
+                sendLocked(h, peers_[h], w.data(), w.size(), t, kPass);
+            }
+        }
         const Endpoint to = only.valid() ? only : p.address;
-        if (to.valid() && directOpen(t))
+        if (to.valid() && directOpen(t) && slot != test_.deafTo)
         {
             std::memcpy(b.data(), "TWD1", 4);
             b[4] = static_cast<uint8_t>(slot);
@@ -314,12 +342,33 @@ namespace tw::net
         }
     }
 
+    // A third player whom we reach and who reaches `slot`. Always the same one while he is there: the lowest.
+    int Link::helper(int slot, uint64_t t) const
+    {
+        for (const auto &[k, p] : peers_)
+            if (k != slot && both(p, t) && t - p.reachAt < 2000 && (p.reach >> slot & 1)) return k;
+        return -1;
+    }
+    // Holding m_. Somebody of the match whom we hear directly asks us to hand this to another one. We do not read it, and not too much of it.
+    void Link::pass(int from, Peer &p, const uint8_t *b, size_t n, uint64_t t)
+    {
+        const int to = b[0];
+        const auto q = peers_.find(to);
+        if (to == from || q == peers_.end() || !both(q->second, t)) return;
+        p.allowance = std::min(kPassRate, p.allowance + static_cast<double>(t - p.allowanceAt) * kPassRate / 1000), p.allowanceAt = t;
+        if (p.allowance < static_cast<double>(n + 60)) return;
+        p.allowance -= static_cast<double>(n + 60);
+        std::vector<uint8_t> w(b, b + n);
+        w[0] = static_cast<uint8_t>(from);
+        sendLocked(to, q->second, w.data(), w.size(), t, kFrom);
+    }
+
     // Two PCs behind the same router often cannot reach each other at the router's own address. They tell each other, and nobody
     // else, where they are inside, and try it for a few seconds. Other homes can share an address too: then nothing answers.
     void Link::sameHome(int slot, Peer &p, uint64_t t)
     {
         if (!outside_.valid() || (p.heardDirect && t - p.heardDirect < 2000)) return;
-        if (p.address.ip == outside_.ip && homeAddress(inside_.ip) && t - p.homeTold >= 1000)
+        if (p.address.ip == outside_.ip && homeNetwork(inside_.ip) && t - p.homeTold >= 1000)
         {
             uint8_t a[6];
             put32(a, inside_.ip), put16(a + 4, inside_.port);
@@ -343,7 +392,7 @@ namespace tw::net
         if (size > kMaxPayload)
             return;
         const std::lock_guard lock(m_);
-        if (socket_ == -1 || !ticket_.relay.valid())
+        if (socket_ == -1 || !ticket_.relays)
             return;
         std::vector<uint8_t> in(kInner + size);
         put32(in.data(), session_);
@@ -352,9 +401,10 @@ namespace tw::net
         sendRelay(3, 255, in.data(), in.size());
     }
 
-    void Link::inner(int slot, const uint8_t *b, size_t n, Endpoint direct, uint64_t t)
+    void Link::inner(int slot, const uint8_t *b, size_t n, Endpoint direct, uint64_t t, bool through)
     {
-        if (n < kInner || n > kInner + kMaxPayload)
+        const bool wrapped = n > kInner && (b[8] & (kPass | kFrom));
+        if (n < kInner || n > kInner + kMaxPayload + (wrapped ? kInner + 1 : 0) || (through && (b[8] & (4 | 8 | kPass | kReach | kFrom))))
             return;
         {
             const std::lock_guard lock(m_);
@@ -365,7 +415,7 @@ namespace tw::net
             const uint32_t session = get32(b);
             if (session != p.session)
             {
-                if (!session || std::find(p.old.begin(), p.old.end(), session) != p.old.end())
+                if (!session || p.old.size() >= 64 || std::find(p.old.begin(), p.old.end(), session) != p.old.end()) // nobody starts his game anew so often: he only wants our memory
                     return;
                 if (p.session)
                     p.old.push_back(p.session);
@@ -393,6 +443,7 @@ namespace tw::net
             if (!isFresh)
                 return;
             p.heard = t;
+            if (through) p.passed = t;
             if (newest)
             {
                 p.told = b[8] & 1 ? t : 0;
@@ -407,10 +458,25 @@ namespace tw::net
             if (b[8] & 8)
             {
                 const Endpoint e = n == kInner + 6 ? Endpoint{get32(b + kInner), get16(b + kInner + 4)} : Endpoint{};
-                if (e.valid() && homeAddress(e.ip) && p.address.ip == outside_.ip && !(e == p.home)) p.home = e, p.homeSince = t;
+                if (e.valid() && homeNetwork(e.ip) && p.address.ip == outside_.ip && !(e == p.home)) p.home = e, p.homeSince = t;
+                return;
+            }
+            if (b[8] & kReach)
+            {
+                if (n == kInner + 1 && direct.valid()) p.reach = b[kInner], p.reachAt = t;
+                return;
+            }
+            if (b[8] & kPass)
+            {
+                if (n > kInner + 1 + kInner - 1 && direct.valid()) pass(slot, p, b + kInner, n - kInner, t);
                 return;
             }
             }
+        }
+        if (b[8] & kFrom)
+        {
+            if (direct.valid() && n >= 2 * kInner + 1 && b[kInner] != slot) inner(b[kInner], b + kInner + 1, n - kInner - 1, {}, t, true);
+            return;
         }
         if (n > kInner)
             if (handler_.receive) handler_.receive(slot, b + kInner, n - kInner);
@@ -432,7 +498,12 @@ namespace tw::net
                 if (b[4] == 2)
                 {
                     welcome_ = t;
-                    outside_ = Endpoint::parse(std::string(reinterpret_cast<const char *>(b) + kRelayHeader, n - kRelayHeader));
+                    // Our address outside as text, a 0, and then seven bytes for each player of the same home: slot, his address and port inside.
+                    const uint8_t *const text = b + kRelayHeader, *const last = b + n, *at = std::find(text, last, uint8_t{0});
+                    outside_ = Endpoint::parse(std::string(text, at));
+                    for (at += at != last; last - at >= 7; at += 7)
+                        if (const auto q = peers_.find(at[0]); q != peers_.end())
+                            if (const Endpoint e{get32(at + 1), get16(at + 5)}; e.valid() && homeNetwork(e.ip) && (!(e == q->second.home) || t - q->second.homeSince >= 5000)) q->second.home = e, q->second.homeSince = t;
                 }
             }
             if (b[4] == 4)
@@ -440,7 +511,7 @@ namespace tw::net
         }
         else if (n >= kDirectHeader + kInner && !std::memcmp(b, "TWD1", 4))
         {
-            if (!directOpen(t) || b[4] != ticket_.slot || get32(b + 6) != ticket_.match)
+            if (!directOpen(t) || b[5] == test_.deafTo || b[4] != ticket_.slot || get32(b + 6) != ticket_.match)
                 return;
             const auto mac = hmac(ticket_.matchKey, b, 10, b + kDirectHeader, n - kDirectHeader);
             if (sameMac(mac.data(), b + 10))
@@ -481,12 +552,23 @@ namespace tw::net
                     raw(late_.begin()->second.first, late_.begin()->second.second);
                     late_.erase(late_.begin());
                 }
-                if (ticket_.relay.valid() && t - hello_ > (welcome_ && t - welcome_ < 30000 ? 10000u : 400u))
+                // Often until we are known there, then every two seconds while somebody is not reached yet, else just so that the router keeps the way open.
+                const bool missing = std::any_of(peers_.begin(), peers_.end(), [&](const auto &x) { return !x.second.heardDirect || t - x.second.heardDirect > 2000; });
+                if (ticket_.relay.valid() && t - hello_ > (!welcome_ || t - welcome_ > 30000 ? 400u : missing ? 2000u : 10000u))
                 {
-                    const uint8_t empty[48]{};
+                    uint8_t empty[96]{}; // as long as the answer can get
+                    if (homeNetwork(inside_.ip)) put32(empty + 2, inside_.ip), put16(empty + 6, inside_.port);
+                    // Only when that router is the last one before the internet: its address outside is the one the server sees. A server in our own home
+                    // sees us inside; then the router's word has to do, if it names an address that exists outside.
+                    const auto inHouse = [](uint32_t ip) { return homeNetwork(ip) || ip >> 24 == 127; };
+                    if (mapped_.valid() && (mapped_.ip == outside_.ip || (inHouse(outside_.ip) && !inHouse(mapped_.ip) && mapped_.ip >> 22 != 0x64400000 >> 22))) put16(empty, mapped_.port);
                     sendRelay(1, static_cast<uint8_t>(ticket_.slot), empty, sizeof empty);
                     hello_ = t;
                 }
+                uint8_t reach = 0;
+                for (const auto &[slot, p] : peers_) if (both(p, t)) reach |= static_cast<uint8_t>(1 << slot);
+                for (auto &[slot, p] : peers_) // whom we reach: so the others know whom they can ask to pass something on
+                    if (!ticket_.relays && peers_.size() > 1 && p.address.valid() && t - p.reachTold >= 500) p.reachTold = t, sendLocked(slot, p, &reach, 1, t, kReach, p.address);
                 for (auto &[slot, p] : peers_) // says that we are here and how we hear him, also while the game is quiet
                 {
                     sameHome(slot, p, t);

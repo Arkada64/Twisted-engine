@@ -621,6 +621,8 @@ namespace tmb::twod
             {
                 const WorldDraws worldDraws(kWorldPoint, getRegU32(ctx, 6)); // its health bars over the cars
                 tmb::original(BuildRadarStuff__3HudP6QwDatai_0x13eb40, rdram, ctx, runtime);
+                if (ctx->leaving) // leaves/wait: the resumed original finishes; the flag is cosmetic (next frame sets it)
+                    return;
             }
             if (on())
                 setWord(rdram, hud + 4u, 1u);
@@ -634,7 +636,7 @@ namespace tmb::twod
             const int32_t x = static_cast<int32_t>(getRegU32(ctx, 6)), y = static_cast<int32_t>(getRegU32(ctx, 7));
             const int32_t w = static_cast<int32_t>(getRegU32(ctx, 8)), h = static_cast<int32_t>(getRegU32(ctx, 9));
             const uint32_t gp = noteGp(getRegU32(ctx, 28));
-            tmb::original(BuildHealthBar__3HudP6QwDataiiiiP7Vehicle_0x141af0, rdram, ctx, runtime);
+            tmb::originalWhole(BuildHealthBar__3HudP6QwDataiiiiP7Vehicle_0x141af0, rdram, ctx, runtime);
             if (!on())
                 return;
             const uint32_t game = word(rdram, gp + kGpGame);
@@ -667,6 +669,8 @@ namespace tmb::twod
         {
             const uint32_t hud = getRegU32(ctx, 4), gp = noteGp(getRegU32(ctx, 28));
             tmb::original(BuildSeparator__3HudP6QwData_0x13e140, rdram, ctx, runtime);
+            if (ctx->leaving) // waits: the resumed original finishes; this frame's native line is skipped
+                return;
             if (!on())
                 return;
             setWord(rdram, hud + 4u, 1u);
@@ -696,7 +700,7 @@ namespace tmb::twod
         void rearViewEdgeOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             const uint32_t hud = getRegU32(ctx, 4), viewIndex = getRegU32(ctx, 6);
-            tmb::original(BuildRearViewEdge__3HudP6QwDatai_0x13e3e0, rdram, ctx, runtime);
+            tmb::originalWhole(BuildRearViewEdge__3HudP6QwDatai_0x13e3e0, rdram, ctx, runtime);
             if (!on())
                 return;
             setWord(rdram, hud + 4u, 1u);
@@ -740,7 +744,7 @@ namespace tmb::twod
         void laserOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             const uint32_t hud = getRegU32(ctx, 4), gp = noteGp(getRegU32(ctx, 28));
-            tmb::original(BuildLaserStuff__3HudP6QwData_0x1425b8, rdram, ctx, runtime);
+            tmb::originalWhole(BuildLaserStuff__3HudP6QwData_0x1425b8, rdram, ctx, runtime);
             if (!on())
                 return;
             setWord(rdram, hud + 4u, 1u);
@@ -780,7 +784,7 @@ namespace tmb::twod
             const uint32_t hud = getRegU32(ctx, 4), gp = noteGp(getRegU32(ctx, 28));
             const int32_t x = static_cast<int32_t>(getRegU32(ctx, 6)), y = static_cast<int32_t>(getRegU32(ctx, 7));
             const int32_t w = static_cast<int32_t>(getRegU32(ctx, 8)), h = static_cast<int32_t>(getRegU32(ctx, 9));
-            tmb::original(build4PTurboBar__3HudP6QwDataiiii_0x141338, rdram, ctx, runtime);
+            tmb::originalWhole(build4PTurboBar__3HudP6QwDataiiii_0x141338, rdram, ctx, runtime);
             if (!on())
                 return;
             setWord(rdram, hud + 4u, 1u);
@@ -793,7 +797,7 @@ namespace tmb::twod
             const uint32_t hud = getRegU32(ctx, 4), gp = noteGp(getRegU32(ctx, 28));
             const int32_t x = static_cast<int32_t>(getRegU32(ctx, 6)), y = static_cast<int32_t>(getRegU32(ctx, 7));
             const int32_t w = static_cast<int32_t>(getRegU32(ctx, 8)), h = static_cast<int32_t>(getRegU32(ctx, 9));
-            tmb::original(build4PEnergyBar__3HudP6QwDataiiii_0x1418a8, rdram, ctx, runtime);
+            tmb::originalWhole(build4PEnergyBar__3HudP6QwDataiiii_0x1418a8, rdram, ctx, runtime);
             if (!on())
                 return;
             setWord(rdram, hud + 4u, 1u);
@@ -809,7 +813,7 @@ namespace tmb::twod
             const uint32_t hud = getRegU32(ctx, 4), gp = noteGp(getRegU32(ctx, 28));
             const int32_t x = static_cast<int32_t>(getRegU32(ctx, 6)), y = static_cast<int32_t>(getRegU32(ctx, 7));
             const int32_t w = static_cast<int32_t>(getRegU32(ctx, 8)), h = static_cast<int32_t>(getRegU32(ctx, 9));
-            tmb::original(build4PHealthBar__3HudP6QwDataiiii_0x1415a0, rdram, ctx, runtime);
+            tmb::originalWhole(build4PHealthBar__3HudP6QwDataiiii_0x1415a0, rdram, ctx, runtime);
             if (!on())
                 return;
             setWord(rdram, hud + 4u, 1u);
@@ -833,7 +837,7 @@ namespace tmb::twod
         void chargeUpOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             const uint32_t hud = getRegU32(ctx, 4), gp = noteGp(getRegU32(ctx, 28));
-            tmb::original(BuildChargeUpBar__3HudP6QwData_0x140aa8, rdram, ctx, runtime);
+            tmb::originalWhole(BuildChargeUpBar__3HudP6QwData_0x140aa8, rdram, ctx, runtime);
             if (!on())
                 return;
             setWord(rdram, hud + 4u, 1u);
@@ -860,7 +864,7 @@ namespace tmb::twod
         void overheatOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             const uint32_t hud = getRegU32(ctx, 4), gp = noteGp(getRegU32(ctx, 28));
-            tmb::original(BuildOverheatBar__3HudP6QwData_0x140df8, rdram, ctx, runtime);
+            tmb::originalWhole(BuildOverheatBar__3HudP6QwData_0x140df8, rdram, ctx, runtime);
             if (!on())
                 return;
             setWord(rdram, hud + 4u, 1u);
@@ -877,7 +881,7 @@ namespace tmb::twod
         void separator4pOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             const uint32_t hud = getRegU32(ctx, 4);
-            tmb::original(Build4pSeparater__3HudP6QwDatai_0x13e838, rdram, ctx, runtime);
+            tmb::originalWhole(Build4pSeparater__3HudP6QwDatai_0x13e838, rdram, ctx, runtime);
             if (on())
                 setWord(rdram, hud + 4u, 1u);
         }
@@ -946,6 +950,8 @@ namespace tmb::twod
         {
             const uint32_t gp = getRegU32(ctx, 28);
             tmb::original(informProgressBar__Ff_0x1fc8d0, rdram, ctx, runtime);
+            if (ctx->leaving) // waits/loads: the bar's vblank callback draws it; the resumed original finishes
+                return;
             if (!on())
                 return;
             // Without a bar shown (gp - 0x3280 zero) the game's informProgressBar returns at once: nothing drawn either.
@@ -1284,6 +1290,8 @@ namespace tmb::twod
             }
             g_imageReplaced.store(false, std::memory_order_relaxed);
             tmb::original(vblankHandler__Fi_0x1c1890, rdram, ctx, runtime);
+            if (ctx->leaving) // waits: the resumed original finishes; skip the diagnostic count release
+                return;
             if (!g_imageReplaced.exchange(false, std::memory_order_relaxed))
                 return;
             const uint32_t held = getRegU32(ctx, 28) + static_cast<uint32_t>(kImageHeld);
@@ -1581,6 +1589,13 @@ namespace tmb::twod
         for (uint32_t i = 0; i < corners; ++i)
             v[i] = vertex(2048.0f - 320.0f + xy[i * 2u], 2048.0f - 224.0f + xy[i * 2u + 1u], rgba[i]);
         hudTriangles(v.data(), corners, true);
+    }
+
+    // A box on a match's picture: GS pixels from the view's middle, as the HUD's own bars.
+    void overlayBox(float x0, float y0, float x1, float y1, uint32_t rgba)
+    {
+        if (on())
+            hudSprite(2048.0f + x0, 2048.0f + y0, 2048.0f + x1, 2048.0f + y1, rgba, true);
     }
 
     void install(tmb::Registry &runtime)

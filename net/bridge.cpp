@@ -11,6 +11,7 @@
 
 #if TMB_NET_HOOKS >= 4
 namespace tmb::rules { void setTamed(bool on); }     // runtime/tmb_rules.cpp
+namespace tmb::level { void setTraffic(bool on); void setOnlineStart(bool on); void reset(); } // runtime/tmb_level_options.cpp
 #endif
 
 namespace tw::net
@@ -111,10 +112,14 @@ namespace tw::net
 #if TMB_NET_HOOKS >= 3
         // The game keeps a copy of each of these while it runs, so the match may end in one.
         hud_->reset(), wanted_ = {};
+        hud_->tell = [](const std::string &s) { hook::showMessage(s); };
         hook::setOverlayCallback([this](std::vector<hook::OverlayText> &out)
         {
             if (!room_ || !hud_) return;
-            for (Hud::Text &t : hud_->draw(*room_, Link::now())) out.push_back({t.x, t.y, t.size, t.color, t.align, std::move(t.text)});
+            int stats = 1;
+            bool limits = true;
+            hook::hudPanels(stats, limits), hud_->panels(stats, limits);
+            for (Hud::Text &t : hud_->draw(*room_, Link::now())) out.push_back({t.x, t.y, t.size, t.color, t.align, std::move(t.text), t.side, t.w, t.h});
             want();
         });
         hook::setMenuCallback([this] { if (hud_) hud_->menu(), want(); });
@@ -142,6 +147,12 @@ namespace tw::net
         tmb::rules::setTamed(on);
 #endif
     }
+    void Bridge::traffic([[maybe_unused]] bool on)
+    {
+#if TMB_NET_HOOKS >= 4
+        tmb::level::setTraffic(on);
+#endif
+    }
     bool Bridge::start([[maybe_unused]] const std::array<Car, kCars> &cars, [[maybe_unused]] int mine, [[maybe_unused]] const std::string &map, [[maybe_unused]] const std::string &mode)
     {
         special_.fill(false);
@@ -151,7 +162,12 @@ namespace tw::net
         for (int i = 0; i < kCars; ++i) c[i] = {true, cars[i].kind, of(cars[i].owner)};
         std::string big = map;
         for (char &x : big) if (x >= 'a' && x <= 'z') x = static_cast<char>(x - 32);
+#if TMB_NET_HOOKS >= 4
+        tmb::level::setOnlineStart(true);            // the boat of PRISON SHIP lies at the prison
+        if (!hook::startMatch(c.data(), mine, big.c_str(), mode.c_str())) { tmb::level::reset(); return false; }
+#else
         if (!hook::startMatch(c.data(), mine, big.c_str(), mode.c_str())) return false;
+#endif
         listen();
         return true;
 #else
@@ -162,6 +178,9 @@ namespace tw::net
     {
 #if TMB_NET_HOOKS >= 2
         if (room_) hook::endMatch();                 // detached: the program closes, the game is already gone
+#endif
+#if TMB_NET_HOOKS >= 4
+        tmb::level::reset();
 #endif
     }
     void Bridge::hold([[maybe_unused]] bool on)

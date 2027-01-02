@@ -431,6 +431,54 @@ namespace tmb::particles
             batch.open = false;
         }
 
+        // The level's particle textures as particleParseTexture left them: slot -> TEX0 and texture number. Kept here because
+        // in matches with eight cars systems have been seen whose texture number was no longer one (0, 0x3f80, the halves of
+        // an address), which drew their sprites as plain white squares.
+        struct ParticleTextures
+        {
+            uint32_t count = 0;
+            std::array<uint64_t, 128> tex0{};
+            std::array<uint16_t, 128> id{};
+            uint32_t told = 0;
+        } g_textures;
+        uint32_t g_drawnSystem = 0;
+        constexpr uint32_t kTexIndex = 0x4fb9c4u; // sdata texIndex: the slots in use
+        constexpr uint64_t kTex0Same = ~(uint64_t{0x3fff} | uint64_t{7} << 61); // without the VRAM place and the CLUT load bits
+        void noteTextures(const uint8_t *rdram)
+        {
+            ParticleTextures &t = g_textures;
+            const uint32_t count = u32(rdram, kTexIndex);
+            if (count != t.count || (count != 0u && (u64(rdram, kSlotTex0) & kTex0Same) != t.tex0[0]))
+            {
+                t.count = count;
+                for (uint32_t i = 0; i < 128u; ++i)
+                    t.tex0[i] = i < count ? u64(rdram, kSlotTex0 + i * 8u) & kTex0Same : 0u, t.id[i] = i < count ? u16(rdram, kSlotIds + i * 2u) : 0u;
+                std::fprintf(stderr, "[tmb:particles] %u particle textures%s\n", count, count > 128u ? ": more than the game's table holds (128)" : "");
+                return;
+            }
+            for (uint32_t i = 0; i < count && i < 128u && t.told < 12u; ++i)
+                if (const uint16_t now = u16(rdram, kSlotIds + i * 2u); now != t.id[i])
+                    ++t.told, std::fprintf(stderr, "[tmb:particles] texture slot %u: number %u was overwritten with %u\n", i, t.id[i], now);
+        }
+        std::shared_ptr<const bozo::render::Texture> textureAgain(const uint8_t *rdram, uint32_t id, uint64_t tex0, uint64_t texa)
+        {
+            static uint32_t s_told = 0;
+            const ParticleTextures &t = g_textures;
+            for (uint32_t i = 0; i < t.count && i < 128u; ++i)
+                if (t.tex0[i] == (tex0 & kTex0Same))
+                    if (std::shared_ptr<const bozo::render::Texture> found = tmb::textures::lookupId(t.id[i], tex0, texa))
+                    {
+                        if (s_told++ < 16u)
+                            std::fprintf(stderr, "[tmb:particles] system %#x type %u set %u (slot %u, %u textures) alpha %#x, %u particles: number %u, is slot %u's %u\n",
+                                         g_drawnSystem, u32(rdram, g_drawnSystem + kType), u32(rdram, g_drawnSystem + kTexType),
+                                         u16(rdram, kTypeTextures + u32(rdram, g_drawnSystem + kTexType) * 8u + 2u),
+                                         u16(rdram, kTypeTextures + u32(rdram, g_drawnSystem + kTexType) * 8u), u32(rdram, g_drawnSystem + kAlpha),
+                                         u32(rdram, g_drawnSystem + kCount), id, i, t.id[i]);
+                        return found;
+                    }
+            return nullptr;
+        }
+
         // A batch for this texture (a new one when it differs from the open one).
         void useTexture(Batch &batch, const Material &base, const uint8_t *rdram, uint32_t id, uint64_t tex0)
         {
@@ -441,11 +489,12 @@ namespace tmb::particles
             batch.material = base;
             batch.material.tex0 = key;
             batch.texture = tmb::textures::lookupId(id, tex0, kTexa);
+            if (!batch.texture)
+                batch.texture = textureAgain(rdram, id, tex0, kTexa);
             batch.material.textured = batch.texture != nullptr;
             if (!batch.texture)
                 ++g_stats.missingTextures;
             batch.open = true;
-            (void)rdram;
         }
 
         void pushQuad(Batch &batch, const Vertex corner[4])
@@ -871,7 +920,7 @@ namespace tmb::particles
         void postInitOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             const uint32_t ps = getRegU32(ctx, 5);
-            gamePostInit(rdram, ctx, runtime);
+            tmb::originalWhole(particlePostInitFx__FP8_fvectorP13_ParticleTypef_0x1e64a0, rdram, ctx, runtime);
             if (u32(rdram, ps + kType) != 4u)
                 return;
             StripeState &state = g_stripes[ps];
@@ -1808,6 +1857,7 @@ namespace tmb::particles
 
         bool drawNatively(const uint8_t *rdram, uint32_t gp, uint32_t ps, uint32_t type, const ViewConstants &view)
         {
+            g_drawnSystem = ps;
             switch (type)
             {
             case 1: drawLines(rdram, gp, ps, view); return true;
@@ -1893,8 +1943,9 @@ namespace tmb::particles
         // viewGetWH / 2) and not behind the camera (w >= 1) kept in place at the list's front (screen x, y, z / w, then
         // w, or 100 when the light's flags have bit 7), the others dropped from the count; two random numbers per light,
         // a third per kept one (the game's LCG, nothing else of them used). The 4 x 4 Z samples the game reads back from
-        // (x - 2, y) of the field (its StoreImages' TRXPOS: x - 0x6c2, y - 0x790) go in the samples' buffer, from the
-        // native frame's depth. Returns the count left (particleDraw adds it to its kick count).
+        // (x - 2, y) in the screen's own GS place (its StoreImages' TRXPOS read the 640 field at x - 0x6c2, y - 0x790)
+        // go in the samples' buffer, from the native frame's depth. Returns the count left (particleDraw adds it to its
+        // kick count).
         int32_t lensFlareTest(uint8_t *rdram, uint32_t gp, uint32_t view)
         {
             const uint32_t parity = view & 1u;
@@ -2362,7 +2413,7 @@ namespace tmb::particles
                 const uint32_t ra = getRegU32(ctx, 31);
                 ctx->pc = kLensTest;
                 gameLensTest(rdram, ctx, runtime);
-                if (ctx->pc != ra) // left midway (its DMA wait, a GS readback): compared only when it ran through
+                if (ctx->leaving || ctx->pc != ra) // left midway (its DMA wait, a GS readback): compared only when it ran through
                     ++g_flareCheck[0].unfinished;
                 else
                     compareFlares(0, mine, saveFlares(rdram, gp, view), mineResult, static_cast<int32_t>(getRegU32(ctx, 2)));
@@ -2394,7 +2445,7 @@ namespace tmb::particles
                 const uint32_t ra = getRegU32(ctx, 31);
                 ctx->pc = kLensRender;
                 gameLensRender(rdram, ctx, runtime);
-                if (ctx->pc != ra)
+                if (ctx->leaving || ctx->pc != ra)
                     ++g_flareCheck[1].unfinished;
                 else
                     compareFlares(1, mine, saveFlares(rdram, gp, view), count, count);
@@ -2452,6 +2503,7 @@ namespace tmb::particles
                 tmb::ownpass::withOwnLens(rdram, ctx, runtime, &ownParticles);
             const uint32_t view = getRegU32(ctx, 4), gp = getRegU32(ctx, 28);
             g_view = view;
+            noteTextures(rdram);
             const bool toggledAll = toggledOff() && !settings().toggleFlares;
             // Without native graphics (only the reference checker, tmb-check) as the reference chose (checkedEffects).
             if (!settings().on || (!bozo::port::nativeGraphics(runtime) && !tmb::native::checkedEffects()) ||
@@ -2650,6 +2702,8 @@ namespace tmb::particles
             g_flaresNative = flaresNative; // its tail's lensTestOverride and lensRenderOverride
             g_flaresCheck = settings().check && settings().flares && tmb::native::flareDepthNative();
             gameParticleDraw(rdram, ctx, runtime);
+            if (ctx->leaving) // the resumed tail still needs the flags; the next draw sets them again
+                return;
             g_flaresNative = g_flaresCheck = false;
         }
     }

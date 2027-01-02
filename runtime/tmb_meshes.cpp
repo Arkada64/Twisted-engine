@@ -1164,6 +1164,40 @@ namespace tmb::meshes
             }
         }
 
+        // For the log: the skinned objects drawn without an instance (Shadow's special, its middle part), where they come to
+        // lie in the picture, and with what: each one a few times.
+        void noteRestPose(const Ee &ee, const Drawn &drawn, uint32_t obj, uint32_t file, uint32_t offset, const float *tint, bool opaque)
+        {
+            struct Told { uint32_t frame = 0, times = 0; };
+            static std::unordered_map<uint32_t, Told> s_told;
+            Told &told = s_told[obj];
+            if (told.times >= 6u || (told.times != 0u && g_frame - told.frame < 30u) || s_told.size() > 64u)
+                return;
+            told.frame = g_frame, ++told.times;
+            std::fprintf(stderr, "[tmb:mesh] rest pose: object %#x (file %u + %#x, %s), skeleton %#x, flags %#x, tint %.2f %.2f %.2f %.2f, context %s alpha %#llx test %#llx, %zu batches\n", obj,
+                         file, offset, opaque ? "opaque" : "alpha", ee.u32(obj + 0x64u), ee.u16(obj + 0xcu), tint[0], tint[1], tint[2], tint[3], drawn.hasContext ? "own" : "none",
+                         static_cast<unsigned long long>(drawn.hasContext ? drawn.context.alpha : 0u), static_cast<unsigned long long>(drawn.hasContext ? drawn.context.test : 0u),
+                         drawn.batches.size());
+            for (const Batch &batch : drawn.batches)
+            {
+                float low[3] = {1e9f, 1e9f, 1e9f}, high[3] = {-1e9f, -1e9f, -1e9f};
+                uint32_t darkest = ~0u, lightest = 0u, leastAlpha = 255u, mostAlpha = 0u;
+                const float *m = drawn.matrix;
+                for (const bozo::render::Vertex &v : batch.vertices)
+                {
+                    const float w = m[3] * v.x + m[7] * v.y + m[11] * v.z + m[15];
+                    const float at[3] = {(m[0] * v.x + m[4] * v.y + m[8] * v.z + m[12]) / (w != 0.0f ? w : 1.0f), (m[1] * v.x + m[5] * v.y + m[9] * v.z + m[13]) / (w != 0.0f ? w : 1.0f), w};
+                    for (int k = 0; k < 3; ++k)
+                        low[k] = std::min(low[k], at[k]), high[k] = std::max(high[k], at[k]);
+                    const uint32_t light = (v.rgba & 0xffu) + ((v.rgba >> 8) & 0xffu) + ((v.rgba >> 16) & 0xffu), alpha = v.rgba >> 24;
+                    darkest = std::min(darkest, light), lightest = std::max(lightest, light), leastAlpha = std::min(leastAlpha, alpha), mostAlpha = std::max(mostAlpha, alpha);
+                }
+                std::fprintf(stderr, "[tmb:mesh]   %zu vertices, texture %s tex0 %#llx%s%s, alpha %#llx, x %.0f to %.0f, y %.0f to %.0f, w %.1f to %.1f, light %u to %u of 765, alpha %u to %u\n", batch.vertices.size(),
+                             batch.textured ? (batch.texture ? "there" : "MISSING") : "none", static_cast<unsigned long long>(batch.tex0), batch.blended ? ", blended" : "", batch.fogged ? ", fogged" : "",
+                             static_cast<unsigned long long>(batch.setsAlpha ? batch.alpha : 0u), low[0], high[0], low[1], high[1], low[2], high[2], darkest, lightest, leastAlpha, mostAlpha);
+            }
+        }
+
         void pktAddVu1ObjAsmOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             // Its arguments as the caller set them (it walks s4 through the extra qwords it copies).
@@ -1293,6 +1327,8 @@ namespace tmb::meshes
             // Selected native point-light records, packed for the existing shading adapter (original context in checker).
             const bool pointLights = ee.u32(spr + 0x9cu) != 0u && (bozo::port::nativeGraphics(runtime)
                 ? tmb::scene::get(runtime).lighting.enabled : ctx->vi[14] != 0u);
+            if (ee.u32(spr + 0x9cu) != 0u && bozo::port::nativeGraphics(runtime))
+                tmb::scene::noteObjectLights(runtime, obj, inst, pointLights); // the log only
             if (pointLights)
             {
                 if (bozo::port::nativeGraphics(runtime)) parameters.point = tmb::scene::get(runtime).lighting;
@@ -1318,7 +1354,7 @@ namespace tmb::meshes
             const uint32_t skeleton = ee.u32(obj + 0x64u);
             const bool skinned = skeleton != 0u;
             const uint32_t boneLists = skinned && inst != 0u ? ee.u32(inst + 0x14u) : 0u;
-            uint32_t bones = boneLists != 0u ? ee.u32(boneLists + 4u * ee.u32(obj + 0x68u)) : 0u;
+            const uint32_t bones = boneLists != 0u ? ee.u32(boneLists + 4u * ee.u32(obj + 0x68u)) : 0u;
             // A skinned object under a coordinate system of its own (a weapon model's effect node) has no
             // animCharInstance (inst == 0): the middleware's skeleton_traverse then gets a null instance and
             // writes no bone matrices. Draw the mesh's stored positions, the bind pose, instead of leaving the
@@ -1327,7 +1363,7 @@ namespace tmb::meshes
             // have an instance but no bone matrices yet still take the old path (not drawn) rather than pop in
             // at rest.
             const bool restPose = skinned && inst == 0u;
-            const uint32_t pc = setupFor(fp, s6, pointLights, skinned);
+            const uint32_t pc = skinned && bones == 0u && !restPose ? 0u : setupFor(fp, s6, pointLights, skinned);
             // An opaque object this path does not draw: a resume after it is left to the stream too.
             const Previous previous = g_previous;
             if (opaque)
@@ -1492,6 +1528,8 @@ namespace tmb::meshes
                         clip[j * 4] /= widening;
             }
             buildStrips(parameters, ee, obj, fileBase, *it, drawPc, drawn, screen, it->kind == 4u ? bones : 0u, it->kind == 4u && restPose);
+            if (it->kind == 4u && restPose)
+                noteRestPose(ee, drawn, obj, fileIndex, offset, tint, opaque); // the log only
             std::memcpy(drawn.clip, clip, sizeof(clip));
             drawn.hasClip = !drawn.screenSpace && it->kind != 4u; // (the skinned programs: not modelled)
             // For interpolation (Renderer::setParts): the matrix as camera (VU 9-12, the view's projection, its z row

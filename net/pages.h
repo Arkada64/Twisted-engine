@@ -65,7 +65,7 @@ namespace tw::net
         void map(const std::string &id) { for (const Choice &m : choices_.maps) if (m.id == id) { if (at_ == At::Create) setup_.map = id; else if (at_ == At::Lobby) lobbyMap(id); } }
 
     private:
-        struct Item { enum What { Title, Match, NewMatch, Refresh, Again, Mode, Map, Balance, Scoring, Kills, Points, Minutes, Players, Late, Password, Make, Ready, Start, Car, Setup, Leave, Enter } what; uint32_t id = 0; };
+        struct Item { enum What { Title, Match, NewMatch, Refresh, Again, Mode, Map, Balance, Scoring, Kills, Points, Minutes, Players, Bots, Traffic, Late, Password, Make, Ready, Start, Car, Setup, Leave, Enter } what; uint32_t id = 0; };
         std::vector<Item> items() const;
         void follow();
         void go(At at) { if (at_ != at) at_ = at, focus_ = 0, sure_ = false; }
@@ -73,7 +73,8 @@ namespace tw::net
         void lobbyMap(const std::string &id);            // the host's, in the lobby: at once for everybody
         void ok(const Item &i);
         std::string name(const std::vector<Choice> &c, const std::string &id) const;
-        bool everybodyReady() const, enough() const { return now_.match.members.size() > 1 || choices_.alone; }
+        bool everybodyReady() const;
+        bool enough() const { return now_.match.members.size() > 1 || choices_.alone; }
         std::string option(const char *name) const;
 
         const Desk desk_;

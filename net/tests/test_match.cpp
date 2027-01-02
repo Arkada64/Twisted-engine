@@ -156,7 +156,7 @@ static void eight(unsigned loss, unsigned delay, unsigned jitter)
     // Things on the map break once, on every PC.
     w.m(2).broke(700, w.own(2)); w.m(5).broke(700, w.own(5)); w.run(1500); for (int i = 0; i < 8; ++i) CHECK(w.g(i).objects.size() == (i != 2 && i != 5));
     // Somebody is thrown out: his car vanishes, nothing explodes.
-    w.leave(7, true); w.run(1000); for (int i = 0; i < 7; ++i) CHECK(!w.g(i).c[7].in && !w.g(i).c[7].blown); AGREE(w);
+    w.leave(7, true); w.run(1000); for (int i = 0; i < 7; ++i) CHECK(w.g(i).c[7].own == (i == 0 ? Owner::MyBot : Owner::HostBot) && !w.g(i).c[7].blown); AGREE(w); // the host wanted bots: one takes his place
 }
 
 static void relics()
@@ -186,7 +186,7 @@ static void migration(bool back)
     CHECK(std::hypot(w.g(1).c[bot].at.x - was.x, w.g(1).c[bot].at.y - was.y) > 100); // it drove on
     int same = 0; for (int p = 0; p < 40; ++p) same += w.g(1).shown[p] == shown[p]; CHECK(same >= 38);
     w.m(1).death(bot, w.own(1)); w.g(1).c[bot].dead = true; w.run(9000); CHECK(!w.m(1).dead(bot)); // the new host brings it back
-    if (!back) { w.lobby(0); w.run(1000); CHECK(Match::botSlots({1}, 0xC0) != bots); for (int k = 0; k < kCars; ++k) CHECK(w.g(1).c[k].in == (k == 1 || (Match::botSlots({1}, 0xC0) >> k & 1))); return; }
+    if (!back) { w.lobby(0); w.run(1000); CHECK(Match::botSlots({1}, 0xC0) == bots && Match::botSlots({1, 7}, 0xC0) == 0x40 && !Match::botSlots({0}, 0)); for (int k = 0; k < kCars; ++k) CHECK(w.g(1).c[k].in == (k == 1 || (Match::botSlots({1}, 0xC0) >> k & 1))); return; }
     w.cut = [](int, int) { return false; }; w.run(3000);
     CHECK(w.pc[1]->s->isHost() && !w.pc[0]->s->isHost() && w.g(1).c[0].in && w.g(0).c[bot].own == Owner::HostBot); AGREE(w);
 }

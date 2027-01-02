@@ -1,7 +1,7 @@
 // The way to the other players of a match: packets, not guaranteed, by player slot. Every packet goes straight to the other
-// PC when its address is known, and through the server's relay (docs/API.md of the server) until that player says that he
-// hears us directly. If the direct way breaks, the relay takes over within half a second. All packets are signed, so
-// nobody outside the match can take part. One thread of its own; nothing here knows the game.
+// PC when its address is known. The server only tells everybody's address (docs/API.md of the server). When two cannot reach each
+// other, a third player of the match whom both reach passes their packets on. A server with a relay (ours has none: it costs
+// money) does that instead, until the direct way works. All packets are signed, so nobody outside the match can take part. One thread of its own; nothing here knows the game.
 #pragma once
 
 #include "sha256.h"
@@ -37,10 +37,11 @@ namespace tw::net
         uint32_t match = 0;
         int slot = 0;
         Key relayKey{}, matchKey{};
-        Endpoint relay; // not valid: no relay (LAN)
+        Endpoint relay; // the server, which tells where everybody is; not valid: none (LAN)
+        bool relays = false; // it passes packets on too
     };
 
-    enum class Way { None, Direct, Relay };
+    enum class Way { None, Direct, Relay, Player }; // Player: a third one passes it on
 
     struct TestNet // a bad connection, for tests
     {
@@ -48,6 +49,7 @@ namespace tw::net
         unsigned delay = 0;    // ms, one way
         unsigned jitter = 0;   // ms on top, packets overtake each other
         int directUntil = -1;  // ms after open() the direct way breaks (0: there is none; -1: never)
+        int deafTo = -1;       // no direct way to and from this slot
         bool onlyThisPc = false; // takes packets from this PC only
     };
 
@@ -79,6 +81,8 @@ namespace tw::net
         State state(int slot) const;
         uint16_t port() const { return port_; }
         Endpoint outside() const; // our own address as the relay sees it
+        Endpoint inside() const;  // in our own network; not valid: not known
+        void mapped(uint32_t ip, uint16_t port); // the router lets everybody in at this address (Upnp); 0, 0: no more
         static uint64_t now();    // ms
 
     private:
@@ -95,12 +99,19 @@ namespace tw::net
             double rtt = 0;
             Endpoint home;                     // his address inside the home we share, as he says
             uint64_t homeSince = 0, homeTried = 0, homeTold = 0;
+            uint8_t reach = 0;                 // whom he reaches directly, a bit for each slot
+            uint64_t reachAt = 0, reachTold = 0, passed = 0; // passed: something of his came through a third player
+            double allowance = 0;              // bytes we still pass on for him
+            uint64_t allowanceAt = 0;
         };
         void loop();
         void receive(const uint8_t *b, size_t n, Endpoint from, uint64_t now);
-        void inner(int slot, const uint8_t *b, size_t n, Endpoint direct, uint64_t now);
+        void inner(int slot, const uint8_t *b, size_t n, Endpoint direct, uint64_t now, bool through = false);
+        void pass(int from, Peer &p, const uint8_t *b, size_t n, uint64_t now);
+        int helper(int slot, uint64_t now) const;
         void sendLocked(int slot, Peer &p, const uint8_t *data, size_t size, uint64_t now, uint8_t flags = 0, Endpoint only = {});
         void sameHome(int slot, Peer &p, uint64_t now);
+        static bool both(const Peer &p, uint64_t now) { return p.heardDirect && p.told && now - p.heardDirect < 1000 && now - p.told < 1000; }
         void sendRelay(uint8_t kind, uint8_t to, const uint8_t *data, size_t size);
         void out(const std::vector<uint8_t> &packet, Endpoint to);
         void raw(const std::vector<uint8_t> &packet, Endpoint to);
@@ -118,7 +129,7 @@ namespace tw::net
         uint32_t session_ = 0, relayNumber_ = 0, relayNewest_ = 0;
         uint64_t relayWindow_ = 0;
         uint64_t hello_ = 0, welcome_ = 0, opened_ = 0;
-        Endpoint outside_, inside_;            // our own address as the relay sees it; in our own network
+        Endpoint outside_, inside_, mapped_;   // our own address as the relay sees it; in our own network; what the router promised
         std::multimap<uint64_t, std::pair<std::vector<uint8_t>, Endpoint>> late_; // test: on their way
         uint32_t random_ = 1;
     };

@@ -7,6 +7,30 @@ under "Unreleased" as they land, then move them under the new version's heading 
 
 ## [Unreleased]
 
+## [0.15.0] - 2027-01-02
+
+The first playtest of Twisted Engine, a fork of The Bozos' TMB_Recomp 0.14.0.
+
+### Added
+- Online matches for up to 8 players with lobbies, a chat and computer cars, and LAN matches. Online needs the Discord log-in
+  in the launcher and the server line you get in our Discord.
+- The launcher installs new versions by itself: it asks this repository for a newer release and shows an Update button.
+- CONTROLS AND VIDEO in the launcher: the settings window, without the game.
+
+### Changed
+- F2 opens nothing in the game any more. Video settings are still in PC SETTINGS in the game's Options.
+
+### Fixed
+- Widescreen: no ghost picture in the heat haze behind a turbo, and headlights no longer shine through walls.
+- The menu's music after a match is no longer distorted, and the pause menu stops the sounds of the match.
+- Online: the orange flicker over the whole map, missing missile trails, and the camera after you come back into a match.
+
+### Known problems
+- Street lights, trees and cars can still flicker when lights near them change.
+- The middle part of Shadow's special is not drawn.
+- A computer car can stand still for some seconds after the start.
+- Relics are marked with a small jet of water for now.
+
 ## [0.14.0] - 2026-12-31
 
 ### Added

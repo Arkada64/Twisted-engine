@@ -534,6 +534,7 @@ TMB_ROUTINE(0x18e768, "spawn__15HighwayDirectorPQ27Highway8Waypoint", calls, v0)
     call.leave(v0, 1);
     finish();
 }
+TMB_PORT_ORIGINAL(0x18e768);
 TMB_RESUMES(0x18e768, 0x18e7acu, 0x18e7b4u, 0x18e7c0u, 0x18e7ccu);
 TMB_WAITS(0x18e768);
 

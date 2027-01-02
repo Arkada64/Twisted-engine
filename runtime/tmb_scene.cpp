@@ -123,6 +123,7 @@ namespace tmb::scene
         std::array<Vector,4> directions{},positions{},colours{};
         const auto centre=addXYZ(position,sphere);
         unsigned kept=0;
+        chosen.fill(-1);
         for(unsigned i=0;i<pointCount && kept<4;++i)
         {
             const auto &light=points[i];
@@ -148,7 +149,7 @@ namespace tmb::scene
             directions[kept]=ambient?Vector{{0,0,0,0x3f800000}}:scaled;
             // The shipped eight-light layout shares its last input colour with the first selected colour.
             // It is cleared before selection, then replaced by the first accepted light; retain that data alias.
-            positions[kept]=fromEye;colours[kept]=i==7?colours[0]:light.colour;++kept;
+            positions[kept]=fromEye;colours[kept]=i==7?colours[0]:light.colour;chosen[kept]=static_cast<int8_t>(i);++kept;
         }
         lighting={};lighting.enabled=kept!=0;lighting.count=kept;
         for (unsigned i = 0; i < 4; ++i)

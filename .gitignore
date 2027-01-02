@@ -48,3 +48,6 @@ __pycache__/
 
 # Retired local checkout (not a dependency; preserves untracked local files during migration)
 /PS2Recomp/
+
+# The server's address: at home it is somebody's own address, never commit
+/online/server.txt

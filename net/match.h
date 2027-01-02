@@ -21,6 +21,7 @@ namespace tw::net
         virtual ~Game() = default;
         // All eight cars before the level loads (Nobody: loaded, but not in the match); then the game loads it and calls Room::before() and after() in every 1/60 s step.
         struct Car { uint16_t kind = 0; Owner owner = Owner::Nobody; };
+        virtual void traffic(bool) {}                // before start(), the host's choice: cars on the road
         virtual void tamed(bool) {}                  // before start(): TMB Online's balance, or the same with its three car patches
         virtual bool start(const std::array<Car, kCars> &cars, int mine, const std::string &map, const std::string &mode) = 0;
         virtual void end() = 0;
@@ -98,7 +99,12 @@ namespace tw::net
         bool dead(int car) const { return cars_[car].dead; }
         bool here(int car) const { return cars_[car].here; }
         Owner owner(int car) const;
-        // Fewer than three players: bots, as TMB Online does. Which slots: the same answer on every PC.
+        uint16_t kind(int car) const { return cars_[car].kind; }
+        // Who was wrecked, and by whom (-1 or himself: his own fault), for the line on the picture.
+        struct Fall { int car = -1, by = -1; };
+        std::optional<Fall> fell() { if (falls_.empty()) return {}; const Fall f = falls_.front(); falls_.pop_front(); return f; }
+        // The host's bots (Garage::bots: as many as the match's settings say). A player who comes takes the slot of one. Which
+        // slots: the same answer on every PC.
         static uint8_t botSlots(const std::vector<int> &players, uint8_t botCars);
         static uint16_t spareKind(uint32_t seed, int slot); // for a slot nobody has chosen a car for
         static constexpr bool isKind(int k) { return k >= 0x20 && k <= 0x1E0 && !(k & 0x1F); }
@@ -161,6 +167,7 @@ namespace tw::net
         std::array<std::array<float, kCars>, kCars> life_{}; // [car][by]: damage since he came back
         std::array<float, kCars> had_{};             // his health just before a hit
         std::deque<Reward> rewards_;
+        std::deque<Fall> falls_;
         std::array<uint64_t, kCars> rowTold_{};
         uint8_t rowNew_ = 0;                         // bit: to be told
         bool held_ = true, started_ = false, holding_ = false;

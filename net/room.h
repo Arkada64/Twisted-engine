@@ -45,7 +45,6 @@ namespace tw::net
         Stage stage() const { return stage_; }
         Match *match() { return match_.get(); }
         Chat &chat() { return chat_; }
-        void stopMatch() { if (state_.match.isHost() && options_.stop) options_.stop(); } // the lobby's host, before its time
         const std::string &error() const { return error_; } // why no match began
         const Lobby::State &lobby() const { return state_; }
 

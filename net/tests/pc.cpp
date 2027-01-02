@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
 
 using namespace tw::net;
@@ -56,7 +57,7 @@ template <class Make> static int play(Make make, const char *name)
             for (const auto &i : session->poll(now)) if (const auto *w = i.what.index() ? std::get_if<Say>(&std::get<1>(i.what).event) : nullptr) chat.heard(i.from, *w, now); else ++(i.what.index() ? events : cars)[i.from];
             chat.follow(s.match.members, s.match.slot, session->host(), session->alone(now), now);
             { const auto l = chat.lines(100, true, now); for (; spoken < l.size(); ++spoken) std::printf("CHAT %s%s\n", l[spoken].news ? "* " : (l[spoken].name + ": ").c_str(), l[spoken].text.c_str()); }
-            if (now - told > 500) { told = now; std::string o = "PLAY"; for (const auto &[k, v] : in) if (k != s.match.slot) o += " " + std::to_string(k) + ":" + std::to_string(cars[k]) + "/" + std::to_string(events[k]) + "/" + (lobby.link().state(k).way == Way::Direct ? "direct" : lobby.link().state(k).way == Way::Relay ? "relay" : "none"); std::printf("%s dropped %llu\n", o.c_str(), static_cast<unsigned long long>(session->counters().dropped)); }
+            if (now - told > 500) { told = now; std::string o = "PLAY"; for (const auto &[k, v] : in) if (k != s.match.slot) o += " " + std::to_string(k) + ":" + std::to_string(cars[k]) + "/" + std::to_string(events[k]) + "/" + (lobby.link().state(k).way == Way::Direct ? "direct" : lobby.link().state(k).way == Way::Relay ? "relay" : lobby.link().state(k).way == Way::Player ? "player" : "none"); std::printf("%s dropped %llu\n", o.c_str(), static_cast<unsigned long long>(session->counters().dropped)); }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
@@ -80,5 +81,5 @@ int main(int argc, char **argv)
     }
     ServerAddress a;
     if (!ServerAddress::parse(argv[1], a)) return std::puts("bad address"), 2;
-    return play([&] { return std::make_unique<Lobby>(a, "test-build"); }, argv[2]);
+    return play([&] { const char *p = std::getenv("TMB_PASS"); return std::make_unique<Lobby>(a, "test-build", p ? p : ""); }, argv[2]);
 }

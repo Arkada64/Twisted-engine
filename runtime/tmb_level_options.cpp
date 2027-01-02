@@ -1,7 +1,10 @@
 // Level options (REVIEW_9 part 4), from the research in docs/LEVEL_OPTIONS.md and decomp/src. Every option is off or
 // as in retail until called; endMatch calls reset().
 //
-// Pedestrians (the player's own setting):
+// Pedestrians (the player's own setting, for online and LAN matches only):
+// - The player's wish (setPlayerPedestrians, from --pedestrians 0/1) is kept apart from the match switch; reset()
+//   restores the wish, so it holds for each online/LAN match in a row. The options act only while tmb::rules::online()
+//   is true: offline matches stay as in retail.
 // - PedWorldManager::update (0x10d5b0) is skipped in a match while off, and active groups are deactivated once with
 //   deactivateAllGroups (0x10dce0), so no AttractPed is spawned or left in the world. Attract mode (gameMode 0) keeps
 //   the game's pedestrians.
@@ -66,9 +69,18 @@ namespace tmb::level
         constexpr uint32_t kPedestrianCs = 0x4u, kCsDrawMe = 0xcu;
         constexpr uint32_t kElectroState = 0xcu, kElectroLight = 0x10u, kElectroTimer = 0x14u, kElectroChairTimes = 0x18u;
 
+        // g_pedestrians: this match's switch; g_playerPedestrians: the player's own wish (REVIEW_10 1). reset() puts
+        // the match switch back to the wish, so the wish holds for each online or LAN match in a row.
         std::atomic<bool> g_pedestrians{true};
+        std::atomic<bool> g_playerPedestrians{true};
         std::atomic<bool> g_traffic{true};
         std::atomic<bool> g_onlineStart{false};
+
+        // Pedestrians are hidden only while a match runs under the online/LAN rules: offline stays as in retail.
+        bool pedestriansOff()
+        {
+            return !g_pedestrians.load(std::memory_order_relaxed) && tmb::rules::online();
+        }
 
         // PRISON electrocution peds hidden while pedestrians are off (game thread): their cs records, put back when on.
         uint32_t g_hiddenElectroCs[3] = {};
@@ -142,7 +154,7 @@ namespace tmb::level
         void pedWorldUpdateOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             const uint32_t manager = getRegU32(ctx, 4);
-            if (!g_pedestrians.load(std::memory_order_relaxed) && manager != 0u)
+            if (pedestriansOff() && manager != 0u)
             {
                 const uint32_t game = manager - kPedWorldManagerOffset;
                 // Attract mode and the menus (gameMode 0) keep the game's pedestrians.
@@ -162,7 +174,7 @@ namespace tmb::level
 
         void spawnBurningManOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
-            if (!g_pedestrians.load(std::memory_order_relaxed))
+            if (pedestriansOff())
             {
                 returnToCaller(ctx);
                 return;
@@ -172,7 +184,7 @@ namespace tmb::level
 
         void spawnBurningPedOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
-            if (!g_pedestrians.load(std::memory_order_relaxed))
+            if (pedestriansOff())
             {
                 returnToCaller(ctx);
                 return;
@@ -183,7 +195,7 @@ namespace tmb::level
         void updateBurningManOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             const uint32_t game = getRegU32(ctx, 4);
-            if (!g_pedestrians.load(std::memory_order_relaxed))
+            if (pedestriansOff())
             {
                 bool any = false;
                 for (uint32_t i = 0u; game != 0u && i < 3u; ++i)
@@ -205,7 +217,7 @@ namespace tmb::level
 
         void startShockingOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
-            if (!g_pedestrians.load(std::memory_order_relaxed))
+            if (pedestriansOff())
             {
                 setReturnS32(ctx, 0);
                 returnToCaller(ctx);
@@ -260,7 +272,7 @@ namespace tmb::level
         void electrocutionUpdateOverride(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
         {
             const uint32_t self = getRegU32(ctx, 4);
-            if (!g_pedestrians.load(std::memory_order_relaxed))
+            if (pedestriansOff())
             {
                 hideElectrocutionPeds(rdram, ctx, runtime, self);
                 returnToCaller(ctx);
@@ -435,12 +447,19 @@ namespace tmb::level
     }
 
     void setPedestrians(bool on) { g_pedestrians.store(on, std::memory_order_relaxed); }
+    void setPlayerPedestrians(bool on)
+    {
+        g_playerPedestrians.store(on, std::memory_order_relaxed);
+        g_pedestrians.store(on, std::memory_order_relaxed);
+    }
     void setTraffic(bool on) { g_traffic.store(on, std::memory_order_relaxed); }
     void setOnlineStart(bool on) { g_onlineStart.store(on, std::memory_order_relaxed); }
 
     void reset()
     {
-        g_pedestrians.store(true, std::memory_order_relaxed);
+        // Back to the player's wish: a match switch set for one match does not stick, and the wish applies to the next
+        // online or LAN match too (net/bridge.cpp calls reset() at the end of every match).
+        g_pedestrians.store(g_playerPedestrians.load(std::memory_order_relaxed), std::memory_order_relaxed);
         g_traffic.store(true, std::memory_order_relaxed);
         g_onlineStart.store(false, std::memory_order_relaxed);
     }

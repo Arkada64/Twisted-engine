@@ -46,7 +46,7 @@ namespace tw::net
         if (!choices_.modes.empty()) setup_.mode = choices_.modes[0].id;
         if (!choices_.maps.empty()) setup_.map = choices_.maps[0].id;
         if (!choices_.cars.empty()) car_ = choices_.cars[0].id;
-        setup_.options = {{"scoring", "kills"}, {"kills", "10"}, {"minutes", "10"}, {"balance", "tmbo"}};
+        setup_.options = {{"scoring", "kills"}, {"kills", "10"}, {"minutes", "10"}, {"balance", "tmbo"}, {"bots", "2"}, {"traffic", "1"}};
     }
 
     std::string Pages::name(const std::vector<Choice> &c, const std::string &id) const
@@ -104,7 +104,7 @@ namespace tw::net
             if (setup_.mode == "deathmatch") r.push_back({Item::Scoring});
             if (setup_.mode != "deathmatch" || option("scoring") != "dogeatdog") r.push_back({Item::Kills}); // points only, as in the original
             if (setup_.mode == "deathmatch" && byDamage(option("scoring"))) r.push_back({Item::Points});
-            r.insert(r.end(), {{Item::Minutes}, {Item::Players}, {Item::Late}, {Item::Balance}, {Item::Make}});
+            r.insert(r.end(), {{Item::Minutes}, {Item::Players}, {Item::Bots}, {Item::Traffic}, {Item::Late}, {Item::Balance}, {Item::Make}});
             break;
         case At::Password: r = {{Item::Enter}}; break;
         case At::Lobby: if (now_.match.isHost()) r = {{Item::Start}, {Item::Map}, {Item::Setup}, {Item::Leave}}; else r = {{Item::Ready}, {Item::Leave}};
@@ -149,6 +149,8 @@ namespace tw::net
             if (setup_.players > kMaxPlayers) setup_.players = least;
             if (setup_.players < least) setup_.players = kMaxPlayers;
         }
+        else if (what == Item::Traffic) setup_.options["traffic"] = option("traffic") == "0" ? "1" : "0";
+        else if (what == Item::Bots) setup_.options["bots"] = std::to_string((std::atoi(option("bots").c_str()) + by + kMaxPlayers) % kMaxPlayers); // 0 to 7
         else if (what == Item::Late) setup_.lateJoin = !setup_.lateJoin;
     }
 
@@ -171,7 +173,7 @@ namespace tw::net
         case Item::Enter: if (!now_.busy && !password_.empty()) desk_.join(wanted_, password_); break;
         case Item::Car: if (desk_.chooseCar) desk_.chooseCar(); break;
         case Item::Map: if (desk_.chooseMap) { desk_.chooseMap(at_ == At::Lobby ? now_.match.setup.map : setup_.map); break; } [[fallthrough]];
-        case Item::Balance: case Item::Mode: case Item::Scoring: case Item::Kills: case Item::Points: case Item::Minutes: case Item::Players: case Item::Late: for (const Item &m : items()) if (m.what == Item::Make) { ok(m); break; } break; // left and right change them; X goes on
+        case Item::Balance: case Item::Mode: case Item::Scoring: case Item::Kills: case Item::Points: case Item::Minutes: case Item::Players: case Item::Bots: case Item::Traffic: case Item::Late: for (const Item &m : items()) if (m.what == Item::Make) { ok(m); break; } break; // left and right change them; X goes on
         case Item::Title: case Item::Password: for (const Item &m : items()) if (m.what == Item::Make) { ok(m); break; } break;
         case Item::Make:
             if (now_.busy) break;
@@ -286,6 +288,8 @@ namespace tw::net
                 break;
             }
             case Item::Players: r.left = "PLAYERS", r.right = std::to_string(setup_.players), r.setting = true; break;
+            case Item::Traffic: r.left = "TRAFFIC", r.right = option("traffic") == "0" ? "OFF" : "ON", r.setting = true; if (r.chosen) g.help = "THE OTHER CARS ON THE ROAD"; break;
+            case Item::Bots: r.left = "BOTS", r.right = option("bots").empty() ? "2" : option("bots") == "0" ? "NONE" : option("bots"), r.setting = true; if (r.chosen) g.help = "A PLAYER WHO JOINS TAKES THE PLACE OF A BOT"; break;
             case Item::Late: r.left = "JOIN MID MATCH", r.right = setup_.lateJoin ? "YES" : "NO", r.setting = true; break;
             case Item::Title: r.left = "NAME", r.right = title_ + (r.chosen ? "_" : ""); if (r.chosen) g.help = "TYPE ON THE KEYBOARD"; break;
             case Item::Password: r.left = "PASSWORD", r.right = password_.empty() ? "NONE" : std::string(password_.size(), '*'); if (r.chosen) g.help = "TYPE ON THE KEYBOARD"; break;
@@ -312,6 +316,7 @@ namespace tw::net
                 if (const std::string v = value(o); !v.empty()) g.info.push_back({what, v + unit});
             if (!value("scoring").empty()) g.info.push_back({"SCORING", name(scorings(), value("scoring"))});
             g.info.push_back({"BALANCE", value("balance").empty() ? "TMB ONLINE" : name(balances(), value("balance"))});
+            { const auto i = s.options.find("bots"); g.info.push_back({"BOTS", i == s.options.end() ? "2" : i->second == "0" ? "NONE" : i->second}); }
             g.info.push_back({"JOIN MID MATCH", s.lateJoin ? "YES" : "NO"});
             std::vector<Member> all8 = now_.match.members;
             std::sort(all8.begin(), all8.end(), [](const Member &a, const Member &b) { return a.slot < b.slot; });

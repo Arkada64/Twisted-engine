@@ -183,7 +183,7 @@ namespace tw::net
             {
                 if (size != 16 || slot != host_) return drop();
                 const uint64_t sent = get(data, 8), his = get(data + 8, 8);
-                if (sent > now || now - sent > 5000) return drop();
+                if (sent > now || now - sent > 5000 || his > 0xFFFFFFFFull) return drop(); // a match clock of more than 49 days
                 const uint64_t rtt = now - sent;
                 samples_.push_back({rtt, static_cast<int64_t>(his + rtt / 2) - static_cast<int64_t>(now)});
                 if (samples_.size() > 8) samples_.pop_front();

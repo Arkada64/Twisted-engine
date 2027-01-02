@@ -25,12 +25,10 @@ namespace tw::net
 
     uint8_t Match::botSlots(const std::vector<int> &players, uint8_t botCars)
     {
-        uint8_t in = 0, out = 0;
+        uint8_t in = 0;
         for (const int p : players) if (good(p)) in |= static_cast<uint8_t>(1 << p);
         if (players.empty()) return 0;
-        for (int left = 3 - static_cast<int>(players.size()), s = kCars - 1; left > 0 && s >= 0; --s)
-            if (botCars >> s & 1 && !(in >> s & 1)) out |= static_cast<uint8_t>(1 << s), --left;
-        return out;
+        return static_cast<uint8_t>(botCars & ~in);
     }
     uint16_t Match::spareKind(uint32_t seed, int slot) { return static_cast<uint16_t>((1 + mix(seed + static_cast<uint32_t>(slot) * 977) % 14) * 0x20); } // not Minion
 
@@ -348,6 +346,7 @@ namespace tw::net
     void Match::score(int car, int killer, const std::array<uint8_t, kCars> &grade, uint64_t now)
     {
         scores_.died(car, killer, grade);
+        if (falls_.size() < 16) falls_.push_back({car, killer});
         if (scores_.rules().scoring == Scoring::DogEatDog && car != self_ && grade[self_] && grade[self_] < kWorth.size() && rewards_.size() < 16)
             rewards_.push_back({grade[self_], kWorth[grade[self_]], car, now});
     }

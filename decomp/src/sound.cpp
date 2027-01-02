@@ -6041,6 +6041,7 @@ TMB_ROUTINE(0x186920, "soundPlayPickupSound__FP7Vehiclei", calls, none)
         return;
     call.close64(0x10, {{ra, 0}});
 }
+TMB_PORT_ORIGINAL(0x186920);
 TMB_RESUMES(0x186920, 0x186980u, 0x1869a8u);
 TMB_WAITS(0x186920);
 

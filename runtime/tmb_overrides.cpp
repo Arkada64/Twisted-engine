@@ -6,6 +6,7 @@
 #include "tmb_menu.h"
 #include "tmb_multiplayer.h"
 #include "tmb_level_options.h"
+#include "tmb_traffic.h"
 #include "tmb_native_blocks.h"
 #include "tmb_original.h"
 #include "tmb_port.h"
@@ -1333,6 +1334,7 @@ namespace
         tmb::level::install(runtime); // pedestrians, traffic, online start (runtime/tmb_level_options.cpp)
         tmb::maps::install(runtime); // online map pickups, points and respawn times (runtime/tmb_online_maps.cpp)
         tmb::net::install(runtime); // test match, car access and events (runtime/tmb_net_hooks.cpp)
+        tmb::traffic::install(runtime); // traffic sync, the game's side: off until the net layer calls setRole() (REVIEW_10 part 4)
         tmb::widescreen::install(runtime); // the dialogs over a widescreen match back at 640 (runtime/tmb_widescreen.cpp)
         if (const char *fx = std::getenv("TMB_FX_TEST"); fx && *fx)
         {

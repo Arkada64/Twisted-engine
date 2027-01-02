@@ -61,10 +61,12 @@ bool LauncherConfig::load(const std::string &file)
         return false;
     disc = v["disc"];
     language = v["language"];
+    updateCheck = v["update_check"] != "0";
     playerName = v["player_name"];
     if (!validPlayerName(playerName))
         playerName.clear(); // an edited or old file must not carry an invalid name into the next save
     motion = v.count("motion") ? v["motion"] != "0" : true;
+    pedestrians = v.count("pedestrians") ? v["pedestrians"] != "0" : true;
     buildPending = v["build_pending"] == "1";
     built = v["built"] == "1";
     lastBuildSeconds = std::atof(v["last_build_seconds"].c_str());
@@ -79,8 +81,10 @@ bool LauncherConfig::save(const std::string &file) const
     std::string text = "# TMB Launcher's settings (the launcher writes this file).\n[launcher]\n";
     text += "disc = " + disc + "\n";
     text += "language = " + language + "\n";
+    text += std::string("update_check = ") + (updateCheck ? "1" : "0") + "\n";
     text += "player_name = " + playerName + "\n";
     text += std::string("motion = ") + (motion ? "1" : "0") + "\n";
+    text += std::string("pedestrians = ") + (pedestrians ? "1" : "0") + "\n";
     text += std::string("build_pending = ") + (buildPending ? "1" : "0") + "\n";
     text += std::string("built = ") + (built ? "1" : "0") + "\n";
     text += std::string("last_build_seconds = ") + seconds + "\n";
