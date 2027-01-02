@@ -1789,6 +1789,7 @@ done:
 }
 TMB_RESUMES(0x10d5b0, 0x10d5fcu, 0x10d620u, 0x10d640u, 0x10d648u, 0x10d668u);
 TMB_WAITS(0x10d5b0);
+TMB_PORT_ORIGINAL(0x10d5b0);
 
 // The behaviours' update members (8-byte GCC 2 pointers to member, as AttractPed::behaviorUpdate calls the one at
 // +0x88), in the rodata from 0x4fa908 (no symbol): the test, stander, runner, guard and skater ones.

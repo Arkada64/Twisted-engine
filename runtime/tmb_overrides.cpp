@@ -5,6 +5,7 @@
 #include "bozo/state.h"
 #include "tmb_menu.h"
 #include "tmb_multiplayer.h"
+#include "tmb_level_options.h"
 #include "tmb_native_blocks.h"
 #include "tmb_original.h"
 #include "tmb_port.h"
@@ -1329,6 +1330,7 @@ namespace
         tmb::menu::install(runtime); // PC SETTINGS in the game's Options screen (runtime/tmb_menu.cpp)
         tmb::multiplayer::install(runtime); // MULTIPLAYER's page: ONLINE / LAN / SPLIT SCREEN (runtime/tmb_multiplayer.cpp)
         tmb::rules::install(runtime); // online/LAN balance switch (runtime/tmb_rules.cpp)
+        tmb::level::install(runtime); // pedestrians, traffic, online start (runtime/tmb_level_options.cpp)
         tmb::maps::install(runtime); // online map pickups, points and respawn times (runtime/tmb_online_maps.cpp)
         tmb::net::install(runtime); // test match, car access and events (runtime/tmb_net_hooks.cpp)
         tmb::widescreen::install(runtime); // the dialogs over a widescreen match back at 640 (runtime/tmb_widescreen.cpp)

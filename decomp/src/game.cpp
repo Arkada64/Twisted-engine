@@ -1356,6 +1356,7 @@ TMB_ROUTINE(0x134bf8, "gameSpawnBurningMan__7TheGameP7Vehicle", calls, none)
 }
 TMB_RESUMES(0x134bf8, 0x134c08u, 0x134c44u);
 TMB_WAITS(0x134bf8);
+TMB_PORT_ORIGINAL(0x134bf8);
 
 // void TheGame::spawnBurningPed(Vehicle *vehicle, _fvector *at): the first free burn man spawned there
 // (BurnMan::SpawnLoc). t1 this, a3 the slot, t0 0x50.
@@ -1370,6 +1371,7 @@ TMB_ROUTINE(0x134c50, "spawnBurningPed__7TheGameP7VehicleP8_fvector", calls, non
 }
 TMB_RESUMES(0x134c50, 0x134c60u, 0x134c9cu);
 TMB_WAITS(0x134c50);
+TMB_PORT_ORIGINAL(0x134c50);
 
 // void TheGame::gameUpdateBurningMan(void): each burn man in use updated (BurnMan::Update).
 TMB_ROUTINE(0x134ca8, "gameUpdateBurningMan__7TheGame", calls, none)
@@ -1379,6 +1381,7 @@ TMB_ROUTINE(0x134ca8, "gameUpdateBurningMan__7TheGame", calls, none)
 }
 TMB_RESUMES(0x134ca8, 0x134cc8u, 0x134cdcu);
 TMB_WAITS(0x134ca8);
+TMB_PORT_ORIGINAL(0x134ca8);
 
 // void TheGame::gameTerminateAllBurningMen(void): each burn man in use terminated (BurnMan::Terminate).
 TMB_ROUTINE(0x134d00, "gameTerminateAllBurningMen__7TheGame", calls, none)
@@ -6432,6 +6435,7 @@ done:
 }
 TMB_RESUMES(0x131600, 0x131708u, 0x131714u, 0x131740u, 0x13179cu, 0x1317bcu, 0x131820u);
 TMB_WAITS(0x131600);
+TMB_PORT_ORIGINAL(0x131600);
 
 // void TheGame::gameResolveCollisions(void): four passes over the vehicles (count +0x1b3db4, records 0x2d00 apart
 // from the game), each taking only the active ones (+0x580 not 0) that are not out of play (+0x210c 0): 1.
