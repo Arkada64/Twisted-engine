@@ -4,6 +4,8 @@
 
 # Twisted Engine
 
+**[Join our Discord](https://discord.gg/565gwZAJtU)** for playtests, help and news.
+
 **_Twisted Metal: Black_ as a real PC game: single player, split screen and, in the making, online for up to eight players, in one package.**
 
 A fork of [TMB_Recomp](https://github.com/TheBozos/TMB_Recomp) by **The Bozos**, on their [BozoEngine](https://github.com/TheBozos/BozoEngine).
