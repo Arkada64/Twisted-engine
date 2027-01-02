@@ -76,6 +76,7 @@ namespace tmb::native
     uint64_t nextStreamGroup();
     bool flareDepthNative();
     bool flareDepthBlock(int32_t x0, int32_t y0, uint32_t z[16]);
+    bozo::render::Screen frameScreen();
 }
 
 namespace tmb::textures
@@ -1462,7 +1463,10 @@ namespace tmb::particles
             const float(&c5)[4] = view.vu[5];
             const float(&c6)[4] = view.vu[6];
             const float sizeX = c5[0] * size, sizeY = c5[1] * size;
-            const float originX = 524288.0f - 522560.0f, originY = 524288.0f - originTerm;
+            // The frame grab's u is taken from the left edge of the screen in use (wide, split or the own-view pass),
+            // not the 640 field's 1728: a fixed 1728 sampled 106.7 GS pixels too far left in widescreen (a ghost of
+            // what the heat haze bent, runtime/tmb_native.cpp screen()).
+            const float originX = tmb::native::frameScreen().originX, originY = 524288.0f - originTerm;
             const uint32_t base = ps + kPositions;
             const auto seed = [&](int32_t vuIndex)
             {
